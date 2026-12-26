@@ -1,4 +1,5 @@
-import type { LevelPlan, Opening, Plan, Rect, Room, RoomFloor, RoomUse } from '../types/app';
+import type { FurnitureItem, FurnitureType, LevelPlan, Opening, Plan, Rect, Room, RoomFloor, RoomUse } from '../types/app';
+import { generate } from './layoutGen';
 
 export interface TraceOptions {
   /** Standard structural wall thickness in meters (0.10, 0.15, 0.20). */
@@ -36,6 +37,7 @@ export interface TraceResult {
   wallCount: number;
   openingCount: number;
   roomCount: number;
+  itemCount: number;
 }
 
 interface RawRun {
@@ -294,6 +296,7 @@ export function analyzeFloorplanPixels(
   const wallCount = ls.reduce((s, l) => s + l.walls.length, 0);
   const openingCount = ls.reduce((s, l) => s + l.openings.length, 0);
   const roomCount = ls.reduce((s, l) => s + l.rooms.length, 0);
+  const itemCount = ls.reduce((s, l) => s + l.items.length, 0);
 
   return {
     imgW,
@@ -309,6 +312,7 @@ export function analyzeFloorplanPixels(
     wallCount,
     openingCount,
     roomCount,
+    itemCount,
   };
 }
 
@@ -390,7 +394,7 @@ function buildPlanFromTraceInternal(
     const openings = inferOpenings(cleanWalls, wallT);
     const rooms = inferRooms(cleanWalls, idx, bands.length);
 
-    return {
+    const level: LevelPlan = {
       id: `t${idx + 1}`,
       name: band.suggestedName,
       ceil: idx === 0 ? 3.2 : idx === bands.length - 1 && bands.length >= 3 ? 2.8 : 3.0,
@@ -399,6 +403,8 @@ function buildPlanFromTraceInternal(
       rooms,
       items: [],
     };
+    level.items = populateLevelFurniture(level, idx);
+    return level;
   });
 
   if (levels.length === 1) {
@@ -615,6 +621,128 @@ function inferRooms(walls: Rect[], lvIdx: number, totalLevels: number): Room[] {
   }
 
   return rooms.slice(0, 8);
+}
+
+function mkItem(
+  type: FurnitureType,
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  rot = 0,
+): FurnitureItem {
+  return {
+    type,
+    x: +x.toFixed(3),
+    z: +z.toFixed(3),
+    w: +w.toFixed(3),
+    d: +d.toFixed(3),
+    rot,
+  };
+}
+
+/**
+ * Automatically populates fixed room fixtures (kitchen, WC, balcony greenery, terrace plants/washer)
+ * and runs layoutGen.generate() so every room in an auto-traced plan is fully furnished and readable.
+ */
+export function populateLevelFurniture(level: LevelPlan, lvIdx: number): FurnitureItem[] {
+  const fixed: FurnitureItem[] = level.items.filter((i) => i.type === 'stair');
+  const extras: FurnitureItem[] = [];
+  let hasKitchen = false;
+  const hasTypeInRoom = (list: FurnitureItem[], r: Rect, types: FurnitureType[]) =>
+    list.some(
+      (it) =>
+        types.includes(it.type) &&
+        it.x >= r.x0 &&
+        it.x <= r.x1 &&
+        it.z >= r.z0 &&
+        it.z <= r.z1,
+    );
+
+  for (const r of level.rooms) {
+    const rw = r.x1 - r.x0;
+    const rd = r.z1 - r.z0;
+    const cx = (r.x0 + r.x1) / 2;
+    const cz = (r.z0 + r.z1) / 2;
+
+    if (r.use === 'kitchen' && !hasTypeInRoom(fixed, r, ['counter', 'sink', 'stove'])) {
+      if (!hasKitchen) {
+        hasKitchen = true;
+        const cw = clamp(rw - 0.9, 1.4, 2.4);
+        const cd = Math.min(0.58, rd * 0.28);
+        const xCounter = r.x0 + 0.14 + cw / 2;
+        const zCounter = r.z0 + 0.08 + cd / 2;
+        fixed.push(mkItem('counter', xCounter, zCounter, cw, cd, 0));
+        fixed.push(mkItem('sink', xCounter - cw * 0.22, zCounter, Math.min(0.7, cw * 0.32), Math.min(0.44, cd * 0.78), 0));
+        fixed.push(mkItem('stove', xCounter + cw * 0.22, zCounter, Math.min(0.6, cw * 0.28), Math.min(0.44, cd * 0.78), 0));
+        if (rw >= cw + 0.95) {
+          fixed.push(mkItem('fridge', r.x1 - 0.42, zCounter + 0.02, 0.66, Math.min(0.6, cd), 0));
+        } else if (rd >= 2.2) {
+          fixed.push(mkItem('fridge', r.x1 - 0.4, r.z1 - 0.45, 0.64, 0.6, 270));
+        }
+        if (rw >= 2.2 && rd >= 2.4) {
+          const dx = cx - 0.1;
+          const dz = Math.min(r.z1 - 0.85, cz + 0.45);
+          extras.push(mkItem('dining', dx, dz, Math.min(1.2, rw * 0.52), Math.min(1.25, rd * 0.46), 0));
+          extras.push(mkItem('pendant', dx, dz, 0.55, 0.55, 0));
+        }
+      } else if (rw >= 1.8 && rd >= 1.8) {
+        extras.push(mkItem('dining', cx, cz, Math.min(1.25, rw * 0.6), Math.min(1.3, rd * 0.6), 0));
+        extras.push(mkItem('pendant', cx, cz, 0.55, 0.55, 0));
+      }
+    } else if (r.use === 'wc' && !hasTypeInRoom(fixed, r, ['basin', 'toilet', 'shower'])) {
+      const topZ = r.z0 + 0.32;
+      if (rw >= 1.5) {
+        fixed.push(mkItem('basin', r.x0 + 0.42, topZ, 0.62, 0.44, 0));
+        fixed.push(mkItem('toilet', Math.min(r.x1 - 0.35, r.x0 + 1.15), topZ + 0.08, 0.42, 0.66, 0));
+        if (rd >= 1.65) {
+          fixed.push(mkItem('shower', r.x1 - 0.48, r.z1 - 0.56, Math.min(0.8, rw * 0.45), Math.min(0.95, rd * 0.52), 0));
+        }
+      } else {
+        fixed.push(mkItem('basin', cx, r.z0 + 0.3, Math.min(0.58, rw - 0.18), 0.42, 0));
+        fixed.push(mkItem('toilet', cx, Math.min(r.z1 - 0.4, r.z0 + 1.05), 0.42, 0.64, 0));
+      }
+    } else if (r.use === 'balcony' && !hasTypeInRoom(extras, r, ['plant'])) {
+      extras.push(mkItem('plant', r.x0 + 0.38, r.z0 + 0.42, 0.46, 0.46, 0));
+      if (rw >= 2.2) extras.push(mkItem('plant', r.x1 - 0.42, r.z0 + 0.42, 0.48, 0.48, 0));
+      if (rd >= 2.0) extras.push(mkItem('plant', r.x0 + 0.42, r.z1 - 0.45, 0.5, 0.5, 0));
+      if (rw >= 3.2 && rd >= 2.8) {
+        extras.push(mkItem('plant', r.x1 - 0.45, r.z1 - 0.45, 0.5, 0.5, 0));
+      }
+    } else if (r.use === 'work' && !hasTypeInRoom(fixed, r, ['washer', 'desk'])) {
+      fixed.push(mkItem('washer', r.x0 + 0.42, r.z0 + 0.42, 0.6, 0.6, 0));
+    }
+  }
+
+  // Run full layout generator for living, bedroom, work, entry furniture + rugs + curtains + art
+  const seeded: LevelPlan = { ...level, items: fixed };
+  const gen = generate(seeded, 'std', 1 + lvIdx * 17, 'vua');
+  const out = [...gen.items, ...extras];
+
+  // Fallback: ensure no living or bedroom ever remains empty if walls were irregular
+  for (const r of level.rooms) {
+    const rw = r.x1 - r.x0;
+    const rd = r.z1 - r.z0;
+    const cx = (r.x0 + r.x1) / 2;
+    const cz = (r.z0 + r.z1) / 2;
+    if (r.use === 'living' && !hasTypeInRoom(out, r, ['sofa']) && rw >= 2.0 && rd >= 1.8) {
+      const sw = clamp(rw * 0.55, 1.5, 2.2);
+      out.push(mkItem('sofa', cx, r.z1 - 0.58, sw, 0.85, 180));
+      out.push(mkItem('coffee', cx, r.z1 - 1.4, Math.min(1.0, sw * 0.5), 0.6, 0));
+      out.push(mkItem('rug', cx, r.z1 - 1.25, Math.min(2.2, sw + 0.2), 1.5, 0));
+      if (rd >= 2.7) out.push(mkItem('tvunit', cx, r.z0 + 0.28, Math.min(1.5, sw * 0.72), 0.34, 0));
+      out.push(mkItem('plant', r.x0 + 0.35, r.z1 - 0.38, 0.44, 0.44, 0));
+    } else if (r.use === 'bed' && !hasTypeInRoom(out, r, ['bed']) && rw >= 1.9 && rd >= 2.1) {
+      const bw = clamp(rw * 0.48, 1.35, 1.7);
+      const bd = Math.min(1.95, rd * 0.62);
+      out.push(mkItem('bed', cx, r.z1 - bd / 2 - 0.14, bw, bd, 180));
+      out.push(mkItem('nightstand', Math.max(r.x0 + 0.26, cx - bw / 2 - 0.22), r.z1 - 0.32, 0.34, 0.34, 180));
+      if (rw >= 2.8) out.push(mkItem('wardrobe', r.x1 - 0.42, r.z0 + 0.68, 1.1, 0.52, 270));
+      if (rd >= 2.8) out.push(mkItem('art', cx, r.z1 - 0.08, 1.0, 0.05, 180));
+    }
+  }
+
+  return out;
 }
 
 /**

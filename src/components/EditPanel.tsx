@@ -305,7 +305,8 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               <strong>
                 {traceResult.widthM} × {traceResult.depthM} m
               </strong>{' '}
-              ({traceResult.wallCount} tường, {traceResult.openingCount} cửa, {traceResult.roomCount} phòng).
+              ({traceResult.wallCount} tường, {traceResult.openingCount} cửa, {traceResult.roomCount} phòng,{' '}
+              <strong>{traceResult.itemCount} vật dụng</strong>).
             </p>
             {traceResult.scaleSource === 'heuristic_clamped' && (
               <p className="text-[10px] leading-snug text-[#8a4b10]">

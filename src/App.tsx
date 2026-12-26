@@ -26,6 +26,7 @@ import {
 import {
   analyzeFloorplanImage,
   buildPlanFromTrace,
+  populateLevelFurniture,
   type TraceResult,
 } from './core/floorplanTrace';
 import {
@@ -367,7 +368,8 @@ export default function App() {
       setOptionNote('Chưa có phòng trên tầng này. Vào "Sửa mặt bằng" và vẽ từng phòng trước.');
       return;
     }
-    const opts = makeOptions(lv, goal, nextSeed, ui.density);
+    const targetLevel = lv.items.length === 0 ? { ...lv, items: populateLevelFurniture(lv, activeIdx(plan)) } : lv;
+    const opts = makeOptions(targetLevel, goal, nextSeed, ui.density);
     setNextSeed((s) => s + 60);
     setOptions(opts);
     if (!opts.length) {
@@ -581,9 +583,11 @@ export default function App() {
     });
     const saved = savePlanToLibrary(built, built.name);
     setSavedPlans(saved.list);
+    const lsBuilt = built.levels || [built];
+    const totalItems = lsBuilt.reduce((s, l) => s + l.items.length, 0);
     applyLoadedPlan(
       built,
-      `Đã tự dựng ${traceResult.levelCount} tầng (${traceResult.wallCount} tường, ${traceResult.roomCount} phòng)` +
+      `Đã tự dựng ${traceResult.levelCount} tầng (${traceResult.wallCount} tường, ${traceResult.roomCount} phòng, ${totalItems} vật dụng)` +
         (saved.ok ? ' và lưu vào Thư viện.' : '. (Bộ nhớ trình duyệt đầy, chưa lưu được vào Thư viện).'),
     );
   };
