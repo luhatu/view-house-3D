@@ -1,5 +1,6 @@
-import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
+  Aperture,
   Camera,
   ChevronDown,
   ChevronLeft,
@@ -8,13 +9,19 @@ import {
   Download,
   X,
 } from 'lucide-react';
-import { Engine3D } from '../core/engine3d';
+import { computeLevelBeautyShots } from '../core/beautyShots';
+import { Engine3D, PHOTO_SAMPLES } from '../core/engine3d';
 import { activeIdx, levelsOf } from '../core/plan';
 import type {
   AppMode,
+  BeautyShot,
   EffectivePalette,
+  GraphicsQuality,
   OrbitPreset,
   OrbitView,
+  PhotoCaptureResult,
+  PhotoFormat,
+  PhotoQuality,
   Plan,
   UiPrefs,
 } from '../types/app';
@@ -32,6 +39,7 @@ interface Viewport3DProps {
   ui: UiPrefs;
   mode: AppMode;
   night: boolean;
+  graphics: GraphicsQuality;
   foldOpen: boolean;
   slideOpen: boolean;
   walkLevel: number;
@@ -42,6 +50,7 @@ interface Viewport3DProps {
   onSelectLevel: (lv: number) => void;
   onOrbitViewChange: (v: OrbitView) => void;
   onJumpRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
+  onEnsureWalk?: () => void;
   onPhotoStateChange: (active: boolean) => void;
 }
 
@@ -53,6 +62,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       ui,
       mode,
       night,
+      graphics,
       foldOpen,
       slideOpen,
       walkLevel,
@@ -63,6 +73,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onSelectLevel,
       onOrbitViewChange,
       onJumpRoom,
+      onEnsureWalk,
       onPhotoStateChange,
     },
     ref,
@@ -73,11 +84,17 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const prevBuildKeyRef = useRef<string>('');
 
     const [photoActive, setPhotoActive] = useState(false);
+    const [photoQuality, setPhotoQuality] = useState<PhotoQuality>('good');
     const [photoStatus, setPhotoStatus] = useState('');
+    const [photoPct, setPhotoPct] = useState(0);
+    const [photoCounts, setPhotoCounts] = useState<[number, number]>([0, PHOTO_SAMPLES.good]);
+    const [photoDone, setPhotoDone] = useState(false);
     const [photoError, setPhotoError] = useState('');
-    const [shotUrl, setShotUrl] = useState<string | null>(null);
+    const [shot, setShot] = useState<PhotoCaptureResult | null>(null);
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
+    const [activeRoomName, setActiveRoomName] = useState<string>('');
+    const [activeShotId, setActiveShotId] = useState<string | null>(null);
 
     // Mount Three.js engine once
     useEffect(() => {
@@ -87,9 +104,10 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       try {
         engine = new Engine3D(
           cv,
-          { plan, pal: palette, ui, mode, night, foldOpen, slideOpen, walkLevel, orbitView },
+          { plan, pal: palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView },
           {
             onWalkLevelChange,
+            onBeautyShotChange: (id) => setActiveShotId(id),
             onContextLost: () => setContextLost(true),
             onContextRestored: () => setContextLost(false),
           },
@@ -111,6 +129,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         acc: palette.acc,
         dens: ui.density,
         night,
+        graphics,
         foldOpen,
         slideOpen,
       });
@@ -184,45 +203,75 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         acc: palette.acc,
         dens: ui.density,
         night,
+        graphics,
         foldOpen,
         slideOpen,
       });
       const needsRebuild = buildKey !== prevBuildKeyRef.current;
       prevBuildKeyRef.current = buildKey;
       engine.updateConfig(
-        { plan, pal: palette, ui, mode, night, foldOpen, slideOpen, walkLevel, orbitView },
+        { plan, pal: palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView },
         needsRebuild,
       );
-    }, [plan, palette, ui, mode, night, foldOpen, slideOpen, walkLevel, orbitView]);
+    }, [plan, palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView]);
 
     const startPhoto = () => {
       const engine = engineRef.current;
       if (!engine || photoActive) return;
+      const target = PHOTO_SAMPLES[photoQuality];
       setPhotoActive(true);
       setPhotoError('');
+      setPhotoPct(0);
+      setPhotoCounts([0, target]);
+      setPhotoDone(false);
       setPhotoStatus('Đang chuẩn bị…');
       onPhotoStateChange(true);
-      engine.startPhoto({
-        onStatus: (t) => setPhotoStatus(t),
-        onError: (err) => {
-          setPhotoError(err);
-          setPhotoActive(false);
-          onPhotoStateChange(false);
+      engine.startPhoto(
+        {
+          onStatus: (text, pct, samples, tgt, done) => {
+            setPhotoStatus(text);
+            setPhotoPct(pct);
+            setPhotoCounts([samples, tgt]);
+            setPhotoDone(done);
+          },
+          onError: (err) => {
+            setPhotoError(err);
+            setPhotoActive(false);
+            setPhotoDone(false);
+            onPhotoStateChange(false);
+          },
         },
-      });
+        photoQuality,
+      );
+    };
+
+    const handleQualityChange = (q: PhotoQuality) => {
+      setPhotoQuality(q);
+      if (photoActive) {
+        engineRef.current?.setPhotoQuality(q);
+        const tgt = PHOTO_SAMPLES[q];
+        setPhotoCounts(([cur]) => {
+          const nextPct = cur >= tgt ? 100 : Math.min(99, Math.round((cur / tgt) * 100));
+          setPhotoPct(nextPct);
+          setPhotoDone(cur >= tgt);
+          return [cur, tgt];
+        });
+      }
     };
 
     const stopPhoto = () => {
       engineRef.current?.stopPhoto();
       setPhotoActive(false);
-      setShotUrl(null);
+      setShot(null);
       setPhotoStatus('');
+      setPhotoPct(0);
+      setPhotoDone(false);
       onPhotoStateChange(false);
     };
 
-    const capturePhoto = () => {
-      const url = engineRef.current?.capturePhoto();
-      if (url) setShotUrl(url);
+    const capturePhoto = (format: PhotoFormat = 'jpeg') => {
+      const res = engineRef.current?.capturePhoto(format);
+      if (res) setShot(res);
     };
 
     useImperativeHandle(ref, () => ({
@@ -255,6 +304,18 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const uniqueRooms = lv.rooms.filter(
       (rm, idx, arr) => arr.findIndex((x) => x.name === rm.name) === idx,
     );
+    const beautyMap = useMemo(() => computeLevelBeautyShots(lv, lvIdx), [lv, lvIdx]);
+    const currentRoomName =
+      uniqueRooms.some((r) => r.name === activeRoomName)
+        ? activeRoomName
+        : uniqueRooms[1]?.name || uniqueRooms[0]?.name || '';
+    const activeShots: BeautyShot[] = currentRoomName ? beautyMap.get(currentRoomName) || [] : [];
+
+    const handlePickBeautyShot = (shot: BeautyShot) => {
+      setActiveRoomName(shot.roomName);
+      if (mode !== 'walk') onEnsureWalk?.();
+      window.setTimeout(() => engineRef.current?.goToBeautyShot(shot), mode !== 'walk' ? 20 : 0);
+    };
 
     const hidden = mode === 'edit';
     const rightOffset = drawerOpen ? 'md:right-[316px]' : 'md:right-4';
@@ -279,67 +340,112 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Quick Level & Room Dock */}
+        {/* Quick Level, Room & Beauty-Shot Dock */}
         {!photoActive && (
-          <div className="clean-scroll absolute top-2.5 right-2.5 left-2.5 z-10 flex max-w-full flex-row items-center gap-1.5 overflow-x-auto md:top-3 md:right-auto md:left-3 md:max-h-[calc(100%-210px)] md:flex-col md:items-start md:overflow-x-visible md:overflow-y-auto">
-            {ls.length > 1 && (
-              <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1 shadow-xs md:flex-wrap">
-                {ls.map((l, i) => {
-                  const isActive =
-                    mode === 'orbit' ? orbitView === 'level' && activeIdx(plan) === i : walkLevel === i;
-                  return (
+          <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5 md:top-3 md:right-auto md:left-3 md:max-h-[calc(100%-210px)] md:overflow-y-auto">
+            <div className="clean-scroll pointer-events-auto flex max-w-full flex-row items-center gap-1.5 overflow-x-auto md:flex-col md:items-start md:overflow-x-visible">
+              {ls.length > 1 && (
+                <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1 shadow-xs md:flex-wrap">
+                  {ls.map((l, i) => {
+                    const isActive =
+                      mode === 'orbit' ? orbitView === 'level' && activeIdx(plan) === i : walkLevel === i;
+                    return (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          onOrbitViewChange('level');
+                          onSelectLevel(i);
+                        }}
+                        className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                        }`}
+                      >
+                        {l.name || `Tầng ${i + 1}`}
+                      </button>
+                    );
+                  })}
+                  {mode === 'orbit' && (
                     <button
-                      key={i}
-                      onClick={() => {
-                        onOrbitViewChange('level');
-                        onSelectLevel(i);
-                      }}
+                      onClick={() => onOrbitViewChange('all')}
                       className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        isActive
+                        orbitView === 'all'
                           ? 'bg-[var(--accent)] text-white'
                           : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
                       }`}
                     >
-                      {l.name || `Tầng ${i + 1}`}
+                      Cả nhà
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {uniqueRooms.length > 0 && (
+                <div className="flex shrink-0 items-center gap-1 md:flex-col md:items-start md:gap-1">
+                  {uniqueRooms.map((r) => {
+                    const isRoomSelected = r.name === currentRoomName;
+                    return (
+                      <button
+                        key={r.name}
+                        onClick={() => {
+                          setActiveRoomName(r.name);
+                          onJumpRoom(
+                            r.view || [
+                              (r.x0 + r.x1) / 2,
+                              (r.z0 + r.z1) / 2,
+                              (r.x0 + r.x1) / 2,
+                              r.z1,
+                            ],
+                            lvIdx,
+                          );
+                        }}
+                        className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-xs transition-colors ${
+                          isRoomSelected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                        }`}
+                      >
+                        {r.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Auto-computed architectural "Góc đẹp" buttons for active room */}
+            {activeShots.length > 0 && (
+              <div className="clean-scroll pointer-events-auto flex max-w-full flex-row items-center gap-1 overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1 shadow-xs md:flex-col md:items-stretch md:overflow-x-visible">
+                <div className="flex shrink-0 items-center gap-1 px-1.5 text-[10px] font-semibold tracking-wide text-[var(--mute)] uppercase">
+                  <Aperture className="h-3 w-3 text-[var(--accent)]" />
+                  <span className="whitespace-nowrap">Góc đẹp</span>
+                </div>
+                {activeShots.map((shot) => {
+                  const isActive = activeShotId === shot.id;
+                  return (
+                    <button
+                      key={shot.id}
+                      onClick={() => handlePickBeautyShot(shot)}
+                      className={`whitespace-nowrap rounded-md px-2 py-1 text-left text-[11px] font-semibold transition-colors ${
+                        isActive
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                      }`}
+                      title={`Cao ${shot.eyeY.toFixed(2)} m · FOV ${shot.fov}° · Ngang (pitch 0°)${shot.hideBackWall ? ' · Ẩn tường sau' : ''}`}
+                    >
+                      {shot.label}
                     </button>
                   );
                 })}
-                {mode === 'orbit' && (
+                {activeShotId && (
                   <button
-                    onClick={() => onOrbitViewChange('all')}
-                    className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                      orbitView === 'all'
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                    }`}
+                    onClick={() => engineRef.current?.exitBeautyShot(false)}
+                    className="whitespace-nowrap rounded-md border border-[var(--line)] bg-white px-2 py-1 text-center text-[10px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
                   >
-                    Cả nhà
+                    Thoát góc
                   </button>
                 )}
-              </div>
-            )}
-
-            {uniqueRooms.length > 0 && (
-              <div className="flex shrink-0 items-center gap-1 md:flex-col md:items-start md:gap-1">
-                {uniqueRooms.map((r) => (
-                  <button
-                    key={r.name}
-                    onClick={() =>
-                      onJumpRoom(
-                        r.view || [
-                          (r.x0 + r.x1) / 2,
-                          (r.z0 + r.z1) / 2,
-                          (r.x0 + r.x1) / 2,
-                          r.z1,
-                        ],
-                        lvIdx,
-                      )
-                    }
-                    className="whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  >
-                    {r.name}
-                  </button>
-                ))}
               </div>
             )}
           </div>
@@ -437,56 +543,122 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
         {/* Photo Mode Progress Bar */}
         {photoActive && (
-          <div className="absolute bottom-4 left-1/2 z-20 flex max-w-[94%] -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3.5 py-2 shadow-md">
-            <Camera className="h-4 w-4 text-[var(--accent)]" />
-            <span className="tabular-nums text-xs font-medium text-[var(--ink)]">{photoStatus}</span>
-            <button
-              onClick={capturePhoto}
-              className="rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-            >
-              Lưu ảnh
-            </button>
-            <button
-              onClick={stopPhoto}
-              className="rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
-            >
-              Quay lại
-            </button>
+          <div className="absolute right-2.5 bottom-3 left-2.5 z-20 mx-auto flex max-w-xl flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-3 shadow-md sm:left-1/2 sm:right-auto sm:w-auto sm:-translate-x-1/2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Camera className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <span className="tabular-nums text-xs font-semibold text-[var(--ink)]">
+                  {photoStatus}
+                </span>
+                <span className="tabular-nums text-[11px] text-[var(--mute)]">
+                  ({photoCounts[0]}/{photoCounts[1]} mẫu)
+                </span>
+              </div>
+              <div className="flex items-center gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
+                {(
+                  [
+                    ['fast', 'Nhanh'],
+                    ['good', 'Đẹp'],
+                    ['best', 'Rất đẹp'],
+                  ] as [PhotoQuality, string][]
+                ).map(([q, lbl]) => (
+                  <button
+                    key={q}
+                    onClick={() => handleQualityChange(q)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      photoQuality === q
+                        ? 'bg-white text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                    title={`${PHOTO_SAMPLES[q]} mẫu`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]">
+              <div
+                className="h-full bg-[var(--accent)] transition-all duration-150"
+                style={{ width: `${Math.min(100, photoPct)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => capturePhoto('jpeg')}
+                disabled={photoCounts[0] < 1}
+                className="rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
+              >
+                {photoDone ? 'Lưu ảnh' : 'Lưu tạm'}
+              </button>
+              <button
+                onClick={stopPhoto}
+                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              >
+                Quay lại
+              </button>
+            </div>
           </div>
         )}
 
         {/* Captured Photo Modal */}
-        {shotUrl && (
+        {shot && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-4">
             <div className="flex max-h-[90%] w-full max-w-4xl flex-col gap-3 rounded-2xl border border-[var(--line)] bg-white p-4 shadow-xl">
-              <div className="flex items-center justify-between">
-                <h4 className="font-display text-sm font-semibold text-[var(--ink)]">
-                  Ảnh chân thực của góc đang xem
-                </h4>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <h4 className="font-display text-sm font-semibold text-[var(--ink)]">
+                    Ảnh chân thực của góc đang xem
+                  </h4>
+                  <span className="tabular-nums text-[11px] text-[var(--mute)]">
+                    {shot.width}×{shot.height} px · {shot.format.toUpperCase()}
+                  </span>
+                </div>
                 <button
-                  onClick={() => setShotUrl(null)}
+                  onClick={() => setShot(null)}
                   className="rounded-lg p-1 text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
               <img
-                src={shotUrl}
+                src={shot.url}
                 alt="Ảnh chân thực của góc đang xem"
                 className="min-h-0 flex-1 rounded-lg bg-[#f3f1ed] object-contain"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--mute)]">
-                <span>Bấm chuột phải (hoặc giữ ngón tay) lên ảnh, hoặc bấm Tải xuống.</span>
-                <div className="flex gap-2">
-                  <a
-                    href={shotUrl}
-                    download="can-ho-3d.jpg"
+                <span>Bấm chuột phải (hoặc giữ ngón tay) lên ảnh, hoặc bấm tải xuống (tối đa 1920 px).</span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => {
+                      const jpg = shot.format === 'jpeg' ? shot : engineRef.current?.capturePhoto('jpeg');
+                      if (!jpg) return;
+                      setShot(jpg);
+                      const a = document.createElement('a');
+                      a.href = jpg.url;
+                      a.download = 'can-ho-3d.jpg';
+                      a.click();
+                    }}
                     className="flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
                   >
-                    <Download className="h-3.5 w-3.5" /> Tải ảnh JPG
-                  </a>
+                    <Download className="h-3.5 w-3.5" /> Tải JPG
+                  </button>
                   <button
-                    onClick={() => setShotUrl(null)}
+                    onClick={() => {
+                      const png = shot.format === 'png' ? shot : engineRef.current?.capturePhoto('png');
+                      if (!png) return;
+                      setShot(png);
+                      const a = document.createElement('a');
+                      a.href = png.url;
+                      a.download = 'can-ho-3d.png';
+                      a.click();
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Tải PNG
+                  </button>
+                  <button
+                    onClick={() => setShot(null)}
                     className="rounded-lg border border-[var(--line)] px-3 py-1.5 font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                   >
                     Đóng

@@ -1,15 +1,24 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import type {
   AppMode,
+  BeautyShot,
   EffectivePalette,
+  GraphicsQuality,
   OrbitPreset,
   OrbitView,
+  PhotoCaptureResult,
+  PhotoFormat,
+  PhotoQuality,
   Plan,
   Rect,
   UiPrefs,
 } from '../types/app';
-import { box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
+import { addContactShadow, box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
 import {
   activeIdx,
   bounds,
@@ -34,6 +43,7 @@ export interface SceneConfig {
   ui: UiPrefs;
   mode: AppMode;
   night: boolean;
+  graphics: GraphicsQuality;
   foldOpen: boolean;
   slideOpen: boolean;
   walkLevel: number;
@@ -41,20 +51,48 @@ export interface SceneConfig {
 }
 
 export interface PhotoCallbacks {
-  onStatus: (text: string) => void;
+  onStatus: (text: string, pct: number, samples: number, target: number, done: boolean) => void;
   onError: (text: string) => void;
 }
 
 interface PhotoJob {
   ready: boolean;
+  done: boolean;
   w: number;
   h: number;
+  quality: PhotoQuality;
+  targetSamples: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sky?: any;
   cb: PhotoCallbacks;
 }
 
-const SAMPLES = 240;
+export const PHOTO_SAMPLES: Record<PhotoQuality, number> = {
+  fast: 100,
+  good: 300,
+  best: 800,
+};
+
+const DEFAULT_EYE_Y = 1.44;
+const DEFAULT_FOV = 70;
+const DEFAULT_PITCH = -0.14;
+
+interface CamAnim {
+  start: number;
+  dur: number;
+  fromX: number;
+  fromZ: number;
+  fromY: number;
+  fromYaw: number;
+  fromPitch: number;
+  fromFov: number;
+  toX: number;
+  toZ: number;
+  toY: number;
+  toYaw: number;
+  toPitch: number;
+  toFov: number;
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -82,14 +120,19 @@ export class Engine3D {
   private root = new THREE.Group();
   private ceilingGroups: THREE.Group[] = [];
   private levelGroups: THREE.Group[] = [];
+  private wallEntries: { obj: THREE.Object3D; rect: Rect; lvIdx: number }[] = [];
   private levelBlockers: Rect[][] = [[]];
   private config: SceneConfig;
   private onWalkLevelChange: (lv: number) => void;
+  private onBeautyShotChange: (id: string | null) => void;
   private onContextLost: () => void;
   private onContextRestored: () => void;
 
   // Camera state
-  eye = { x: 3, z: 3, yaw: Math.PI, pitch: -0.14 };
+  eye = { x: 3, z: 3, yaw: Math.PI, pitch: DEFAULT_PITCH };
+  private curEyeY = DEFAULT_EYE_Y;
+  private activeBeautyShot: BeautyShot | null = null;
+  private camAnim: CamAnim | null = null;
   orb = { th: 0.58, ph: 0.68, r: 9.5 };
   private orbTarget = { th: 0.58, ph: 0.68, r: 9.5 };
   private orbAnimating = false;
@@ -113,11 +156,18 @@ export class Engine3D {
   private denoise: any = null;
   private photoJob: PhotoJob | null = null;
 
+  // Post-processing AO pipeline (only used outside photo mode on 'high' graphics)
+  private composer: EffectComposer | null = null;
+  private gtaoPass: GTAOPass | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private rebuildGen = 0;
+
   constructor(
     canvas: HTMLCanvasElement,
     initialConfig: SceneConfig,
     callbacks: {
       onWalkLevelChange: (lv: number) => void;
+      onBeautyShotChange?: (id: string | null) => void;
       onContextLost?: () => void;
       onContextRestored?: () => void;
     },
@@ -125,6 +175,7 @@ export class Engine3D {
     this.canvas = canvas;
     this.config = initialConfig;
     this.onWalkLevelChange = callbacks.onWalkLevelChange;
+    this.onBeautyShotChange = callbacks.onBeautyShotChange || (() => {});
     this.onContextLost = callbacks.onContextLost || (() => {});
     this.onContextRestored = callbacks.onContextRestored || (() => {});
     this.isSoftwareGl = detectSoftwareGl();
@@ -140,20 +191,24 @@ export class Engine3D {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 0.8;
     this.pool.setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
-    // Procedural studio environment reflections
+    // Procedural studio environment reflections (intensity tuned in rebuild)
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTex;
+      this.scene.environmentIntensity = initialConfig.night ? 0.2 : 0.3;
       pmrem.dispose();
     } catch {
       // ignore if unsupported
     }
 
     this.scene.add(this.root);
+    if (!this.isSoftwareGl) {
+      this.initComposer();
+    }
     this.bindEvents();
     this.rebuild();
 
@@ -169,6 +224,76 @@ export class Engine3D {
     this.scheduleNextFrame();
   }
 
+  private initComposer(): void {
+    try {
+      const parent = this.canvas.parentElement;
+      const w = Math.max(1, parent?.clientWidth || this.canvas.clientWidth || 640);
+      const h = Math.max(1, parent?.clientHeight || this.canvas.clientHeight || 480);
+      const pr = this.renderer.getPixelRatio();
+      const target = new THREE.WebGLRenderTarget(Math.floor(w * pr), Math.floor(h * pr), {
+        type: THREE.HalfFloatType,
+      });
+      const composer = new EffectComposer(this.renderer, target);
+      composer.setPixelRatio(pr);
+      composer.setSize(w, h);
+
+      const renderPass = new RenderPass(this.scene, this.camera);
+      composer.addPass(renderPass);
+
+      const gtaoPass = new GTAOPass(this.scene, this.camera, Math.floor(w * pr), Math.floor(h * pr));
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = this.config.night ? 0.52 : 0.65;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.42,
+        distanceExponent: 1.5,
+        thickness: 1.2,
+        scale: 1.0,
+        samples: 16,
+      });
+      gtaoPass.updatePdMaterial({
+        lumaPhi: 10,
+        depthPhi: 2,
+        normalPhi: 3,
+        radius: 5,
+        rings: 2,
+        samples: 12,
+      });
+
+      // Prevent transparent decals & window glass from stamping dark boxes into AO buffer
+      const origOverride = gtaoPass.overrideVisibility.bind(gtaoPass);
+      gtaoPass.overrideVisibility = () => {
+        origOverride();
+        this.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mat = obj.material as THREE.Material | undefined;
+            if (
+              obj.userData.contactShadow ||
+              obj.userData.ledWash ||
+              obj.userData.pane ||
+              obj.userData.glassCab ||
+              (mat?.transparent && !mat.depthWrite)
+            ) {
+              obj.visible = false;
+            }
+          }
+        });
+      };
+      composer.addPass(gtaoPass);
+
+      const outputPass = new OutputPass();
+      composer.addPass(outputPass);
+
+      this.composerTarget = target;
+      this.gtaoPass = gtaoPass;
+      this.composer = composer;
+    } catch {
+      this.composer = null;
+      this.gtaoPass = null;
+      this.composerTarget?.dispose();
+      this.composerTarget = null;
+    }
+  }
+
   setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
     this.miniCanvas = canvas;
   }
@@ -179,10 +304,21 @@ export class Engine3D {
     if (needsRebuild && !this.photoJob) {
       this.rebuild();
     }
+    if (next.mode !== 'walk' && prevMode === 'walk') {
+      this.camAnim = null;
+      if (this.activeBeautyShot) {
+        this.activeBeautyShot = null;
+        this.applyHiddenBackWalls(null);
+        this.onBeautyShotChange(null);
+      }
+      this.curEyeY = DEFAULT_EYE_Y;
+      this.camera.fov = DEFAULT_FOV;
+      this.camera.updateProjectionMatrix();
+    }
     if (next.mode === 'walk' && prevMode !== 'walk') {
       const lv = levelsOf(next.plan)[next.walkLevel] || curLevel(next.plan);
       const b = bounds(next.plan, lv);
-      if (!inside(b, this.eye.x, this.eye.z, 0) || !this.free(this.eye.x, this.eye.z, next.walkLevel)) {
+      if (!this.activeBeautyShot && (!inside(b, this.eye.x, this.eye.z, 0) || !this.free(this.eye.x, this.eye.z, next.walkLevel))) {
         const rm = lv.rooms[0];
         if (rm) {
           this.goTo(
@@ -197,17 +333,123 @@ export class Engine3D {
     }
   }
 
+  private applyHiddenBackWalls(shot: BeautyShot | null): void {
+    for (const entry of this.wallEntries) entry.obj.visible = true;
+    if (!shot || !shot.hideBackWall) return;
+    const dxT = shot.tx - shot.x;
+    const dzT = shot.tz - shot.z;
+    const lenT = Math.hypot(dxT, dzT) || 1;
+    const fx = dxT / lenT;
+    const fz = dzT / lenT;
+    const rr = shot.roomRect;
+
+    for (const entry of this.wallEntries) {
+      if (entry.lvIdx !== shot.lvIdx) continue;
+      const r = entry.rect;
+      const hor = r.x1 - r.x0 >= r.z1 - r.z0;
+      // Only hide a wall whose normal faces roughly along the camera forward ray
+      if (hor && Math.abs(fz) < 0.45) continue;
+      if (!hor && Math.abs(fx) < 0.45) continue;
+      // Wall must touch this room's boundary
+      const wx = (r.x0 + r.x1) / 2;
+      const wz = (r.z0 + r.z1) / 2;
+      const dRoomX = wx - Math.max(rr.x0, Math.min(wx, rr.x1));
+      const dRoomZ = wz - Math.max(rr.z0, Math.min(wz, rr.z1));
+      if (Math.hypot(dRoomX, dRoomZ) > 0.48) continue;
+
+      const px = Math.max(r.x0, Math.min(shot.x, r.x1));
+      const pz = Math.max(r.z0, Math.min(shot.z, r.z1));
+      const dist = Math.hypot(px - shot.x, pz - shot.z);
+      const dot = (px - shot.x) * fx + (pz - shot.z) * fz;
+      if (dist < 0.72 && dot <= 0.42) {
+        entry.obj.visible = false;
+      }
+    }
+  }
+
+  goToBeautyShot(shot: BeautyShot): void {
+    const clamped = Math.max(0, Math.min(levelsOf(this.config.plan).length - 1, shot.lvIdx));
+    if (clamped !== this.config.walkLevel) {
+      this.config.walkLevel = clamped;
+      this.onWalkLevelChange(clamped);
+    }
+    const rawYaw = Math.atan2(shot.x - shot.tx, shot.z - shot.tz);
+    const diff = Math.atan2(Math.sin(rawYaw - this.eye.yaw), Math.cos(rawYaw - this.eye.yaw));
+    const toYaw = this.eye.yaw + diff;
+
+    this.activeBeautyShot = shot;
+    this.onBeautyShotChange(shot.id);
+    this.applyHiddenBackWalls(shot);
+
+    this.camAnim = {
+      start: performance.now(),
+      dur: 500,
+      fromX: this.eye.x,
+      fromZ: this.eye.z,
+      fromY: this.curEyeY,
+      fromYaw: this.eye.yaw,
+      fromPitch: this.eye.pitch,
+      fromFov: this.camera.fov,
+      toX: shot.x,
+      toZ: shot.z,
+      toY: shot.eyeY,
+      toYaw,
+      toPitch: shot.pitch,
+      toFov: shot.fov,
+    };
+  }
+
+  exitBeautyShot(immediate = false): void {
+    if (!this.activeBeautyShot && !this.camAnim) return;
+    this.activeBeautyShot = null;
+    this.applyHiddenBackWalls(null);
+    this.onBeautyShotChange(null);
+    if (immediate) {
+      this.camAnim = null;
+      this.curEyeY = DEFAULT_EYE_Y;
+      this.eye.pitch = DEFAULT_PITCH;
+      this.camera.fov = DEFAULT_FOV;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+    this.camAnim = {
+      start: performance.now(),
+      dur: 320,
+      fromX: this.eye.x,
+      fromZ: this.eye.z,
+      fromY: this.curEyeY,
+      fromYaw: this.eye.yaw,
+      fromPitch: this.eye.pitch,
+      fromFov: this.camera.fov,
+      toX: this.eye.x,
+      toZ: this.eye.z,
+      toY: DEFAULT_EYE_Y,
+      toYaw: this.eye.yaw,
+      toPitch: DEFAULT_PITCH,
+      toFov: DEFAULT_FOV,
+    };
+  }
+
   goTo(v: [number, number, number, number] | undefined, lvIdx = this.config.walkLevel): void {
     const clamped = Math.max(0, Math.min(levelsOf(this.config.plan).length - 1, lvIdx));
     if (clamped !== this.config.walkLevel) {
       this.config.walkLevel = clamped;
       this.onWalkLevelChange(clamped);
     }
+    this.camAnim = null;
+    if (this.activeBeautyShot) {
+      this.activeBeautyShot = null;
+      this.applyHiddenBackWalls(null);
+      this.onBeautyShotChange(null);
+    }
+    this.curEyeY = DEFAULT_EYE_Y;
+    this.camera.fov = DEFAULT_FOV;
+    this.camera.updateProjectionMatrix();
     if (!v) return;
     this.eye.x = v[0];
     this.eye.z = v[1];
     this.eye.yaw = Math.atan2(v[0] - v[2], v[1] - v[3]);
-    this.eye.pitch = -0.14;
+    this.eye.pitch = DEFAULT_PITCH;
   }
 
   setOrbitPreset(preset: OrbitPreset): void {
@@ -243,14 +485,16 @@ export class Engine3D {
     const x = ((clientX - r.left) * k - 6) / this.mm.s + this.mm.b.x0;
     const z = ((clientY - r.top) * k - 6) / this.mm.s + this.mm.b.z0;
     if (this.free(x, z, this.config.walkLevel)) {
+      this.exitBeautyShot(false);
       this.eye.x = x;
       this.eye.z = z;
     }
   }
 
   rebuild(): void {
+    const gen = ++this.rebuildGen;
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.geometry?.dispose();
+      if (o instanceof THREE.Mesh && !o.userData.sharedGeo) o.geometry?.dispose();
     });
     this.scene.remove(this.root);
     this.pool.dispose();
@@ -258,8 +502,10 @@ export class Engine3D {
     this.scene.add(this.root);
     this.ceilingGroups = [];
     this.levelGroups = [];
+    this.wallEntries = [];
 
-    const { plan, pal, night, foldOpen, slideOpen, ui } = this.config;
+    const { plan, pal, night, graphics, foldOpen, slideOpen, ui } = this.config;
+    const isHighGfx = graphics === 'high' && !this.isSoftwareGl;
     const st = pal.st;
     const fabKind = st.materials.fabric === 'da' ? 'da_fabric' : st.materials.fabric;
     const fullPal = {
@@ -280,26 +526,30 @@ export class Engine3D {
     };
 
     const wallTex = st.materials.wall === 'son_phang' ? null : this.pool.texture('#ffffff', st.materials.wall);
-    const wallBump = st.materials.wall === 'son_phang' ? null : this.pool.bumpTexture(st.materials.wall).clone();
+    const wallNorm =
+      st.materials.wall === 'son_phang'
+        ? null
+        : this.pool.normalTexture(st.materials.wall, st.materials.wall === 'op_go' ? 1.8 : 1.0).clone();
     const wallRough = st.materials.wall === 'son_phang' ? null : this.pool.roughnessTexture(st.materials.wall).clone();
-    if (wallTex && wallBump && wallRough) {
+    if (wallTex && wallNorm && wallRough) {
       const rep = st.materials.wall === 'op_go' ? 1.5 : 1;
       wallTex.repeat.set(rep, 1);
-      wallBump.repeat.set(rep, 1);
-      wallBump.needsUpdate = true;
+      wallNorm.repeat.set(rep, 1);
+      wallNorm.needsUpdate = true;
       wallRough.repeat.set(rep, 1);
       wallRough.needsUpdate = true;
-      this.pool.texPool.push(wallBump, wallRough);
+      this.pool.texPool.push(wallNorm, wallRough);
     }
     const wall = this.pool.mat(
       pal.wall,
-      wallTex && wallBump && wallRough
+      wallTex && wallNorm && wallRough
         ? {
             map: wallTex,
-            bumpMap: wallBump,
-            bumpScale: st.materials.wall === 'op_go' ? 0.022 : 0.008,
+            normalMap: wallNorm,
+            normalScale:
+              st.materials.wall === 'op_go' ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(0.35, 0.35),
             roughnessMap: wallRough,
-            roughness: st.materials.wall === 'op_go' ? 0.72 : 0.94,
+            roughness: st.materials.wall === 'op_go' ? 1.0 : 1.05,
           }
         : { roughness: 0.92 },
     );
@@ -313,9 +563,10 @@ export class Engine3D {
     const frame = this.pool.mat(pal.metal, { metalness: 0.58, roughness: 0.32 });
     const wood = this.pool.mat(pal.wood, {
       map: fullPal.grain,
-      bumpMap: this.pool.bumpTexture('go_thang'),
-      bumpScale: 0.008,
-      roughness: 0.62,
+      normalMap: this.pool.normalTexture('go_thang', 1.3),
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughnessMap: this.pool.roughnessTexture('go_thang'),
+      roughness: 1.0,
     });
     const ls = levelsOf(plan);
     this.levelBlockers = ls.map(() => []);
@@ -378,9 +629,11 @@ export class Engine3D {
 
       // Walls + baseboards
       for (const r of cut(lv.walls, lv.openings)) {
-        slab(lg, r, 0, H, wall);
+        const wMesh = slab(lg, r, 0, H, wall);
+        if (wMesh) this.wallEntries.push({ obj: wMesh, rect: r, lvIdx: li });
         blk.push(r);
-        slab(lg, { x0: r.x0 - 0.008, z0: r.z0 - 0.008, x1: r.x1 + 0.008, z1: r.z1 + 0.008 }, 0.012, 0.07, this.pool.mat(pal.wood));
+        const bbMesh = slab(lg, { x0: r.x0 - 0.008, z0: r.z0 - 0.008, x1: r.x1 + 0.008, z1: r.z1 + 0.008 }, 0.012, 0.07, this.pool.mat(pal.wood));
+        if (bbMesh) this.wallEntries.push({ obj: bbMesh, rect: r, lvIdx: li });
       }
 
       // Openings (door, slide door, fold, window, rail)
@@ -392,6 +645,7 @@ export class Engine3D {
         g.position.set((o.x0 + o.x1) / 2, 0, (o.z0 + o.z1) / 2);
         if (!hor) g.rotation.y = -Math.PI / 2;
         lg.add(g);
+        this.wallEntries.push({ obj: g, rect: o, lvIdx: li });
 
         if (o.type === 'window') {
           const sill = 0.9;
@@ -461,7 +715,13 @@ export class Engine3D {
       }
 
       // Furniture items
-      const ctx = { pal: fullPal, pool: this.pool, density: ui.density, night };
+      const ctx = {
+        pal: fullPal,
+        pool: this.pool,
+        density: ui.density,
+        night,
+        isCurrent: () => gen === this.rebuildGen && !this.disposed,
+      };
       for (const it of lv.items) {
         const g = new THREE.Group();
         g.position.set(it.x, 0, it.z);
@@ -499,6 +759,7 @@ export class Engine3D {
             pg.position.set(hitCorner[0], 0, hitCorner[1]);
             lg.add(pg);
             buildLushPlant(pg, this.pool, potCol, 0.14, use === 'balcony' ? 0.96 : 1.05, true);
+            addContactShadow(pg, this.pool, 0.42, 0.42, 0.34);
           }
         }
         // Subtle indoor framed vertical green wall accent for 'nhieu' styles or Warm Fluted lounge
@@ -535,6 +796,7 @@ export class Engine3D {
             pg.position.set(hitCorner[0], 0, hitCorner[1]);
             lg.add(pg);
             buildLushPlant(pg, this.pool, potCol, 0.12, 0.78, false);
+            addContactShadow(pg, this.pool, 0.34, 0.34, 0.32);
           }
         }
       }
@@ -543,7 +805,7 @@ export class Engine3D {
       const cg = new THREE.Group();
       lg.add(cg);
       this.ceilingGroups.push(cg);
-      const cm = this.pool.mat('#fbfaf6', { emissive: '#ffffff', emissiveIntensity: night ? 0.04 : 0.14 });
+      const cm = this.pool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0.02, roughness: 0.96 });
       cm.userData.ceiling = true;
       const upperHoles = li < ls.length - 1 ? lv.items.filter((i) => i.type === 'stair').map(foot) : [];
       for (const cr of subtractRects([b], upperHoles)) {
@@ -556,10 +818,10 @@ export class Engine3D {
         const z = (r.z0 + r.z1) / 2;
         const area = (r.x1 - r.x0) * (r.z1 - r.z0);
         const l = new THREE.PointLight(
-          night ? '#ffc88a' : '#fff0dc',
-          (night ? 3.8 : 1.35) * Math.min(2.2, 0.45 + area / 7.5),
+          night ? '#ffc888' : '#fff0da',
+          (night ? 2.45 : 0.52) * Math.min(1.65, 0.42 + area / 8.5),
           8.5,
-          1.55,
+          1.6,
         );
         l.position.set(x, H - 0.35, z);
         lg.add(l);
@@ -576,7 +838,7 @@ export class Engine3D {
               0.018,
               0.018,
               0.01,
-              this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2.4 : 1.05 }),
+              this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2.0 : 0.72 }),
               x + sx,
               H - 0.095,
               z - rd / 2,
@@ -584,7 +846,7 @@ export class Engine3D {
             ).castShadow = false;
           }
           // Subtle warm accent wash under the north magnetic track rail
-          const wash = new THREE.PointLight('#ffdca8', night ? 1.8 : 0.72, 4.8, 1.8);
+          const wash = new THREE.PointLight('#ffdca8', night ? 1.45 : 0.36, 4.6, 1.85);
           wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
           lg.add(wash);
         } else {
@@ -593,7 +855,7 @@ export class Engine3D {
             0.09,
             0.09,
             0.015,
-            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.8 : 0.65 }),
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.48 }),
             x,
             H - 0.015,
             z,
@@ -602,14 +864,51 @@ export class Engine3D {
       }
     });
 
-    // Global warm/cool key + balanced hemisphere + subtle opposite bounce fill rig
+    // Soft daylight SpotLights through up to 2 largest windows (keeps total shadow casters ≤ 3)
+    if (!night) {
+      const activeLv = ls[Math.min(this.config.walkLevel, ls.length - 1)] || ls[0];
+      const activeY = levelFloorY(Math.min(this.config.walkLevel, ls.length - 1), plan);
+      const ab = bounds(plan, activeLv);
+      const amx = (ab.x0 + ab.x1) / 2;
+      const amz = (ab.z0 + ab.z1) / 2;
+      const wins = activeLv.openings
+        .filter((o) => o.type === 'window' || o.type === 'rail')
+        .sort((a, b2) => {
+          const la = Math.max(a.x1 - a.x0, a.z1 - a.z0);
+          const lb = Math.max(b2.x1 - b2.x0, b2.z1 - b2.z0);
+          return lb - la;
+        })
+        .slice(0, 2);
+      for (const o of wins) {
+        const hor = o.x1 - o.x0 >= o.z1 - o.z0;
+        const ox = (o.x0 + o.x1) / 2;
+        const oz = (o.z0 + o.z1) / 2;
+        const nx = hor ? 0 : Math.sign(amx - ox) || 1;
+        const nz = hor ? Math.sign(amz - oz) || 1 : 0;
+        const spot = new THREE.SpotLight('#fff1db', isHighGfx ? 1.25 : 0.72, 10.5, 1.05, 0.92, 1.35);
+        spot.position.set(ox - nx * 0.55, activeY + 2.05, oz - nz * 0.55);
+        spot.target.position.set(ox + nx * 2.8, activeY + 0.15, oz + nz * 2.8);
+        spot.castShadow = isHighGfx;
+        if (isHighGfx) {
+          spot.shadow.mapSize.set(1024, 1024);
+          spot.shadow.bias = -0.0006;
+          spot.shadow.normalBias = 0.025;
+          spot.shadow.radius = 4;
+          spot.shadow.camera.near = 0.3;
+          spot.shadow.camera.far = 11;
+        }
+        this.root.add(spot, spot.target);
+      }
+    }
+
+    // Balanced daylight / night key + hemisphere + opposite bounce fill rig (no white-255 blowout)
     const cx = (bAll.x0 + bAll.x1) / 2;
     const cz = (bAll.z0 + bAll.z1) / 2;
     const halfSpan = Math.max(7.5, Math.max(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0) * 0.72);
     this.root.add(
-      new THREE.HemisphereLight(night ? '#7a86ab' : '#eef4ff', night ? '#2c221b' : '#b39d82', night ? 0.26 : 0.76),
+      new THREE.HemisphereLight(night ? '#7a86ab' : '#e8f0fb', night ? '#261d17' : '#9c876e', night ? 0.16 : 0.32),
     );
-    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#ffecd2', night ? 0.22 : 1.75);
+    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#ffecd2', night ? 0.14 : 0.95);
     sun.position.set(cx - 5.2, 13.5, cz + 6.8);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
@@ -617,17 +916,25 @@ export class Engine3D {
     Object.assign(sun.shadow.camera, { left: -halfSpan, right: halfSpan, top: halfSpan, bottom: -halfSpan, far: 48 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.022;
+    sun.shadow.radius = 4;
     this.root.add(sun, sun.target);
 
-    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#dfeaf6', night ? 0.12 : 0.28);
+    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#d8e5f2', night ? 0.07 : 0.14);
     fillBounce.position.set(cx + 6.5, 6.5, cz - 5.5);
     fillBounce.castShadow = false;
     this.root.add(fillBounce);
 
-    const bgHex = night ? '#151a27' : '#d8e3ea';
+    const bgHex = night ? '#151a27' : '#d2dde4';
     this.scene.background = new THREE.Color(bgHex);
     this.scene.fog = new THREE.Fog(bgHex, 26, 70);
-    this.renderer.toneMappingExposure = night ? 1.12 : 1.04;
+    this.scene.environmentIntensity = night ? 0.2 : 0.3;
+    this.renderer.toneMappingExposure = night ? 0.96 : 0.8;
+    if (this.gtaoPass) {
+      this.gtaoPass.blendIntensity = night ? 0.52 : 0.65;
+    }
+    if (this.activeBeautyShot && this.config.mode === 'walk') {
+      this.applyHiddenBackWalls(this.activeBeautyShot);
+    }
   }
 
   private currentEyeY(): number {
@@ -640,9 +947,9 @@ export class Engine3D {
           if (t > 0.88) {
             this.config.walkLevel = wl + 1;
             this.onWalkLevelChange(wl + 1);
-            return levelFloorY(wl + 1, this.config.plan) + 1.44;
+            return levelFloorY(wl + 1, this.config.plan) + this.curEyeY;
           }
-          return levelFloorY(wl, this.config.plan) + t * ((ls[wl].ceil || 3) + SLAB_THICK) + 1.44;
+          return levelFloorY(wl, this.config.plan) + t * ((ls[wl].ceil || 3) + SLAB_THICK) + this.curEyeY;
         }
       }
     }
@@ -653,13 +960,13 @@ export class Engine3D {
           if (t < 0.12) {
             this.config.walkLevel = wl - 1;
             this.onWalkLevelChange(wl - 1);
-            return levelFloorY(wl - 1, this.config.plan) + 1.44;
+            return levelFloorY(wl - 1, this.config.plan) + this.curEyeY;
           }
-          return levelFloorY(wl - 1, this.config.plan) + t * ((ls[wl - 1].ceil || 3) + SLAB_THICK) + 1.44;
+          return levelFloorY(wl - 1, this.config.plan) + t * ((ls[wl - 1].ceil || 3) + SLAB_THICK) + this.curEyeY;
         }
       }
     }
-    return levelFloorY(wl, this.config.plan) + 1.44;
+    return levelFloorY(wl, this.config.plan) + this.curEyeY;
   }
 
   free(x: number, z: number, lvIdx = this.config.walkLevel): boolean {
@@ -677,6 +984,11 @@ export class Engine3D {
     const f = (this.keys.f ? 1 : 0) - (this.keys.b ? 1 : 0);
     const s = (this.keys.r ? 1 : 0) - (this.keys.l ? 1 : 0);
     if (!f && !s) return;
+    if (this.activeBeautyShot) {
+      this.exitBeautyShot(false);
+    } else if (this.camAnim && this.camAnim.toY !== DEFAULT_EYE_Y) {
+      this.exitBeautyShot(false);
+    }
     const v = (1.65 * dt) / Math.hypot(f, s);
     const sn = Math.sin(this.eye.yaw);
     const cs = Math.cos(this.eye.yaw);
@@ -729,11 +1041,48 @@ export class Engine3D {
     g.fill();
   }
 
-  async startPhoto(cb: PhotoCallbacks): Promise<void> {
+  setPhotoQuality(quality: PhotoQuality): void {
+    const job = this.photoJob;
+    if (!job) return;
+    job.quality = quality;
+    job.targetSamples = PHOTO_SAMPLES[quality];
+    const n = this.tracer ? Math.floor(this.tracer.samples) : 0;
+    if (n < job.targetSamples) {
+      job.done = false;
+      if (this.tracer) this.tracer.pausePathTracing = false;
+    } else if (job.ready && this.tracer) {
+      this.applyFinalDenoise(n);
+      job.done = true;
+      job.cb.onStatus('Đã hoàn tất & khử hạt.', 100, n, job.targetSamples, true);
+    }
+  }
+
+  private applyFinalDenoise(samples: number): void {
+    if (!this.tracer || !this.denoise) return;
+    const prevPaused = this.tracer.pausePathTracing;
+    this.tracer.pausePathTracing = true;
+    // Stronger clean finish pass that preserves architectural edges
+    this.denoise.sigma = samples < 150 ? 2.6 : samples < 400 ? 2.0 : 1.5;
+    this.denoise.kSigma = 1.15;
+    this.denoise.threshold = samples < 150 ? 0.052 : samples < 400 ? 0.036 : 0.024;
+    this.tracer.renderSample();
+    this.tracer.pausePathTracing = prevPaused;
+  }
+
+  async startPhoto(cb: PhotoCallbacks, quality: PhotoQuality = 'good'): Promise<void> {
     if (this.photoJob) return;
-    const job: PhotoJob = { ready: false, w: 0, h: 0, cb };
+    if (!this.renderer.capabilities.isWebGL2 || this.isSoftwareGl) {
+      cb.onError(
+        this.isSoftwareGl
+          ? 'Máy hiện tại không dùng GPU phần cứng (WebGL phần mềm), giữ nguyên chế độ xem thường để tránh treo trình duyệt.'
+          : 'Trình duyệt không hỗ trợ WebGL2 cho chế độ Ảnh chân thực. Đang giữ nguyên chế độ xem thường.',
+      );
+      return;
+    }
+    const targetSamples = PHOTO_SAMPLES[quality];
+    const job: PhotoJob = { ready: false, done: false, w: 0, h: 0, quality, targetSamples, cb };
     this.photoJob = job;
-    cb.onStatus('Đang chuẩn bị bộ dựng ảnh chân thực…');
+    cb.onStatus('Đang chuẩn bị bộ dựng ảnh…', 0, 0, targetSamples, false);
 
     try {
       this.lib ??= await import('three-gpu-pathtracer');
@@ -760,6 +1109,7 @@ export class Engine3D {
         if (
           o instanceof THREE.HemisphereLight ||
           o instanceof THREE.PointLight ||
+          o instanceof THREE.SpotLight ||
           o.userData.pane ||
           o.userData.contactShadow ||
           o.userData.ledWash
@@ -845,6 +1195,7 @@ export class Engine3D {
       sky.bottomColor.set(night ? '#1b1a22' : '#ece5d9');
       sky.update();
       this.scene.environment = sky;
+      this.scene.environmentIntensity = 1;
       this.scene.background = sky;
       this.scene.fog = null;
       this.renderer.toneMappingExposure = night ? 1.52 : 1.58;
@@ -866,9 +1217,12 @@ export class Engine3D {
         const n = pt.samples;
         const old = quad.material;
         dn.map = target.texture;
-        dn.sigma = n < 60 ? 3.8 : n < 150 ? 2.6 : 1.8;
-        dn.kSigma = 1;
-        dn.threshold = n < 40 ? 0.11 : n < 120 ? 0.06 : 0.032;
+        // Keep preview responsive while accumulating; final pass uses applyFinalDenoise
+        if (!job.done) {
+          dn.sigma = n < 50 ? 3.8 : n < 150 ? 2.8 : 2.1;
+          dn.kSigma = 1;
+          dn.threshold = n < 40 ? 0.11 : n < 120 ? 0.065 : 0.04;
+        }
         quad.material = dn;
         const auto = rd.autoClear;
         rd.autoClear = false;
@@ -881,17 +1235,42 @@ export class Engine3D {
     } catch (e) {
       console.error(e);
       this.stopPhoto();
-      cb.onError('Trình duyệt hoặc GPU hiện tại không chạy được chế độ ảnh chân thực.');
+      cb.onError('Trình duyệt hoặc GPU hiện tại không chạy được chế độ ảnh chân thực. Đang giữ chế độ xem thường.');
     }
   }
 
-  capturePhoto(): string | null {
+  capturePhoto(format: PhotoFormat = 'jpeg'): PhotoCaptureResult | null {
     if (!this.photoJob?.ready || !this.tracer || this.tracer.samples < 1) return null;
-    this.tracer.pausePathTracing = true;
-    this.tracer.renderSample();
-    const url = this.canvas.toDataURL('image/jpeg', 0.93);
-    this.tracer.pausePathTracing = false;
-    return url;
+    const n = Math.floor(this.tracer.samples);
+    this.applyFinalDenoise(n);
+
+    const srcW = this.canvas.width;
+    const srcH = this.canvas.height;
+    const maxW = 1920;
+    const scale = srcW > maxW ? maxW / srcW : 1;
+    const outW = Math.max(1, Math.round(srcW * scale));
+    const outH = Math.max(1, Math.round(srcH * scale));
+
+    const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+    let url: string;
+    if (scale < 1) {
+      const tmp = document.createElement('canvas');
+      tmp.width = outW;
+      tmp.height = outH;
+      const g = tmp.getContext('2d');
+      if (g) {
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(this.canvas, 0, 0, outW, outH);
+        url = tmp.toDataURL(mime, format === 'jpeg' ? 0.92 : undefined);
+      } else {
+        url = this.canvas.toDataURL(mime, format === 'jpeg' ? 0.92 : undefined);
+      }
+    } else {
+      url = this.canvas.toDataURL(mime, format === 'jpeg' ? 0.92 : undefined);
+    }
+
+    return { url, format, width: outW, height: outH };
   }
 
   stopPhoto(skipRebuild = false): void {
@@ -900,6 +1279,7 @@ export class Engine3D {
     this.photoJob = null;
     sky?.dispose?.();
     this.scene.environment = this.envTex;
+    this.scene.environmentIntensity = this.config.night ? 0.2 : 0.3;
     if (!skipRebuild && !this.disposed) this.rebuild();
   }
 
@@ -943,16 +1323,24 @@ export class Engine3D {
           const cb = this.photoJob.cb;
           this.stopPhoto();
           cb.onError('Kích thước cửa sổ thay đổi, đã quay lại chế độ xem thường.');
-        } else if (this.tracer.samples < SAMPLES) {
+        } else if (!this.photoJob.done && this.tracer.samples < this.photoJob.targetSamples) {
           this.tracer.renderSample();
           const n = Math.floor(this.tracer.samples);
-          this.photoJob.cb.onStatus(
-            n < 1
-              ? 'Đang khởi động bộ dựng ảnh…'
-              : n < SAMPLES
-                ? `Đang làm mịn ảnh: ${Math.round((n / SAMPLES) * 100)}%`
-                : 'Ảnh chân thực đã hoàn tất.',
-          );
+          const target = this.photoJob.targetSamples;
+          const pct = Math.min(100, Math.round((n / target) * 100));
+          if (n >= target) {
+            this.photoJob.done = true;
+            this.applyFinalDenoise(n);
+            this.photoJob.cb.onStatus('Hoàn tất & đã khử hạt', 100, n, target, true);
+          } else {
+            this.photoJob.cb.onStatus(
+              n < 1 ? 'Đang khởi động bộ dựng ảnh…' : `Đang dựng ảnh: ${pct}%`,
+              pct,
+              n,
+              target,
+              false,
+            );
+          }
         }
       }
       this.frameId = requestAnimationFrame(() => this.tick());
@@ -966,12 +1354,31 @@ export class Engine3D {
       const pr = this.renderer.getPixelRatio();
       if (w > 0 && h > 0 && (this.canvas.width !== Math.floor(w * pr) || this.canvas.height !== Math.floor(h * pr))) {
         this.renderer.setSize(w, h, false);
+        this.composer?.setPixelRatio(pr);
+        this.composer?.setSize(w, h);
+        this.gtaoPass?.setSize(Math.floor(w * pr), Math.floor(h * pr));
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
       }
     }
 
     if (this.config.mode === 'walk') {
+      if (this.camAnim) {
+        const a = this.camAnim;
+        const rawT = Math.min(1, (now - a.start) / a.dur);
+        const t = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        this.eye.x = a.fromX + (a.toX - a.fromX) * t;
+        this.eye.z = a.fromZ + (a.toZ - a.fromZ) * t;
+        this.curEyeY = a.fromY + (a.toY - a.fromY) * t;
+        this.eye.yaw = a.fromYaw + (a.toYaw - a.fromYaw) * t;
+        this.eye.pitch = a.fromPitch + (a.toPitch - a.fromPitch) * t;
+        const nextFov = a.fromFov + (a.toFov - a.fromFov) * t;
+        if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+          this.camera.fov = nextFov;
+          this.camera.updateProjectionMatrix();
+        }
+        if (rawT >= 1) this.camAnim = null;
+      }
       this.moveWalk(dt);
       this.camera.position.set(this.eye.x, this.currentEyeY(), this.eye.z);
       this.camera.rotation.set(this.eye.pitch, this.eye.yaw, 0, 'YXZ');
@@ -1017,7 +1424,11 @@ export class Engine3D {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.config.graphics === 'high' && !this.isSoftwareGl && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.scheduleNextFrame();
   }
 
@@ -1025,6 +1436,7 @@ export class Engine3D {
     this.canvas.setPointerCapture(e.pointerId);
     this.pts.set(e.pointerId, [e.clientX, e.clientY]);
     this.orbAnimating = false;
+    this.camAnim = null;
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -1098,8 +1510,11 @@ export class Engine3D {
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.geometry?.dispose();
+      if (o instanceof THREE.Mesh && !o.userData.sharedGeo) o.geometry?.dispose();
     });
+    this.gtaoPass?.dispose();
+    this.composerTarget?.dispose();
+    this.composer?.dispose();
     this.pool.dispose();
     this.envTex?.dispose();
     this.renderer.dispose();

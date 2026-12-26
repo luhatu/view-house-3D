@@ -41,6 +41,7 @@ import type {
   EditTool,
   FurnitureItem,
   FurnitureType,
+  GraphicsQuality,
   InteriorStyle,
   LayoutOption,
   OrbitView,
@@ -50,11 +51,15 @@ import type {
   UiPrefs,
 } from './types/app';
 
+const DEFAULT_GRAPHICS: GraphicsQuality =
+  typeof window !== 'undefined' && window.innerWidth < 768 ? 'lite' : 'high';
+
 const INITIAL_UI: UiPrefs = {
   tone: 'mid',
   accentIdx: 0,
   density: 'vua',
   search: '',
+  graphics: DEFAULT_GRAPHICS,
 };
 
 function loadInitialState() {
@@ -70,7 +75,10 @@ function loadInitialState() {
       }
       if (typeof saved.style === 'string') styleId = saved.style;
       if (saved.custom && typeof saved.custom === 'object') custom = saved.custom;
-      if (saved.ui && typeof saved.ui === 'object') ui = { ...ui, ...saved.ui };
+      if (saved.ui && typeof saved.ui === 'object') {
+        ui = { ...ui, ...saved.ui };
+        if (ui.graphics !== 'lite' && ui.graphics !== 'high') ui.graphics = DEFAULT_GRAPHICS;
+      }
     }
   } catch {
     // ignore corrupted localStorage
@@ -138,6 +146,7 @@ export default function App() {
     () => computeEffectivePalette(activeStyle, ui, customColors[activeStyle.id]),
     [activeStyle, ui, customColors],
   );
+  const graphics: GraphicsQuality = ui.graphics === 'lite' || ui.graphics === 'high' ? ui.graphics : DEFAULT_GRAPHICS;
 
   // Persist app state to localStorage (`canho3d.v1`)
   useEffect(() => {
@@ -663,6 +672,7 @@ export default function App() {
         colorOverride={customColors[activeStyle.id]}
         styleStatus={styleStatus}
         night={night}
+        graphics={graphics}
         foldOpen={foldOpen}
         slideOpen={slideOpen}
         currentLevel={curLevel(plan)}
@@ -684,6 +694,7 @@ export default function App() {
         onColorChange={handleColorChange}
         onResetColors={handleResetColors}
         onToggleNight={() => setNight((v) => !v)}
+        onGraphicsChange={(g) => setUi((prev) => ({ ...prev, graphics: g }))}
         onToggleFold={() => setFoldOpen((v) => !v)}
         onToggleSlide={() => setSlideOpen((v) => !v)}
         onImportFiles={handleImportStyleFiles}
@@ -698,14 +709,14 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Compact single-row header */}
-      <header className="z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-white px-3 md:gap-6 md:px-4">
-        <span className="font-display shrink-0 whitespace-nowrap text-[15px] font-bold tracking-tight text-[var(--ink)] md:text-base">
+      {/* Compact responsive header — 2 neat rows on <640px so every button is visible on 390px */}
+      <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[var(--line)] bg-white px-3 py-2 sm:h-13 sm:flex-nowrap sm:gap-4 sm:px-4 sm:py-0">
+        <span className="font-display order-1 shrink-0 whitespace-nowrap text-[15px] font-bold tracking-tight text-[var(--ink)] md:text-base">
           Căn hộ &amp; Nhà 3D
         </span>
 
         {/* Workspace Mode Tabs */}
-        <nav className="flex items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 md:p-1">
+        <nav className="order-3 flex w-full items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 sm:order-2 sm:w-auto sm:p-1">
           {(
             [
               ['walk', 'Đi bộ'],
@@ -716,7 +727,7 @@ export default function App() {
             <button
               key={m}
               onClick={() => handleModeChange(m)}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors md:px-3 ${
+              className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
                 mode === m
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -728,7 +739,7 @@ export default function App() {
         </nav>
 
         {/* Actions */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
           <button
             onClick={() => {
               if (mode !== 'walk') handleModeChange('walk');
@@ -738,7 +749,7 @@ export default function App() {
             className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 md:px-3"
           >
             <Camera className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Ảnh chân thực</span>
+            <span>Ảnh chân thực</span>
           </button>
           <button
             onClick={() => setDrawerOpen((v) => !v)}
@@ -760,6 +771,7 @@ export default function App() {
           ui={ui}
           mode={mode}
           night={night}
+          graphics={graphics}
           foldOpen={foldOpen}
           slideOpen={slideOpen}
           walkLevel={walkLevel}
@@ -774,6 +786,9 @@ export default function App() {
           onJumpRoom={(view, lvIdx) => {
             if (mode !== 'walk') setMode('walk');
             viewportRef.current?.goToRoom(view, lvIdx);
+          }}
+          onEnsureWalk={() => {
+            if (mode !== 'walk') setMode('walk');
           }}
           onPhotoStateChange={setPhotoActive}
         />

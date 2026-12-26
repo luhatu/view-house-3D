@@ -6,6 +6,7 @@ import type {
   ColorOverride,
   Density,
   EffectivePalette,
+  GraphicsQuality,
   InteriorStyle,
   LayoutOption,
   LevelPlan,
@@ -22,6 +23,7 @@ interface StylePanelProps {
   colorOverride?: ColorOverride;
   styleStatus: StyleStatus;
   night: boolean;
+  graphics: GraphicsQuality;
   foldOpen: boolean;
   slideOpen: boolean;
   currentLevel: LevelPlan;
@@ -34,6 +36,7 @@ interface StylePanelProps {
   onColorChange: (key: keyof ColorOverride, hex: string) => void;
   onResetColors: () => void;
   onToggleNight: () => void;
+  onGraphicsChange: (g: GraphicsQuality) => void;
   onToggleFold: () => void;
   onToggleSlide: () => void;
   onImportFiles: (files: FileList) => void;
@@ -93,6 +96,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   colorOverride,
   styleStatus,
   night,
+  graphics,
   foldOpen,
   slideOpen,
   currentLevel,
@@ -105,6 +109,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   onColorChange,
   onResetColors,
   onToggleNight,
+  onGraphicsChange,
   onToggleFold,
   onToggleSlide,
   onImportFiles,
@@ -394,6 +399,32 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                     {night ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
                     {night ? 'Chuyển sang ban ngày' : 'Chuyển sang buổi tối'}
                   </button>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-[var(--mute)]">
+                      <span>Đồ họa</span>
+                      <span>{graphics === 'high' ? 'Bật AO & bóng mềm' : 'Tắt AO, mượt hơn'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
+                      {(
+                        [
+                          ['lite', 'Nhẹ'],
+                          ['high', 'Đẹp'],
+                        ] as [GraphicsQuality, string][]
+                      ).map(([g, lbl]) => (
+                        <button
+                          key={g}
+                          onClick={() => onGraphicsChange(g)}
+                          className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                            graphics === g
+                              ? 'bg-white text-[var(--ink)] shadow-xs'
+                              : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       onClick={onToggleFold}

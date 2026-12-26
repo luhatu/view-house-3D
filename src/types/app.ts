@@ -156,6 +156,33 @@ export type OrbitView = 'level' | 'all';
 export type OrbitPreset = 'iso' | 'top' | 'front' | 'side';
 export type EditTool = 'select' | 'wall' | 'door' | 'slidedoor' | 'window' | 'rail' | 'room' | 'furn' | 'scale';
 
+export type PhotoQuality = 'fast' | 'good' | 'best';
+export type PhotoFormat = 'jpeg' | 'png';
+export type GraphicsQuality = 'lite' | 'high';
+
+export interface PhotoCaptureResult {
+  url: string;
+  format: PhotoFormat;
+  width: number;
+  height: number;
+}
+
+export interface BeautyShot {
+  id: string;
+  label: string;
+  roomName: string;
+  lvIdx: number;
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  eyeY: number;
+  fov: number;
+  pitch: number;
+  hideBackWall?: boolean;
+  roomRect: Rect;
+}
+
 export interface SelectedEntity {
   kind: 'items' | 'openings' | 'walls' | 'rooms';
   index: number;
@@ -173,6 +200,7 @@ export interface UiPrefs {
   accentIdx: number;
   density: Density;
   search: string;
+  graphics?: GraphicsQuality;
 }
 
 export interface EffectivePalette extends StyleColors {

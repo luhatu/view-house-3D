@@ -4,6 +4,7 @@ export class MaterialPool {
   mats = new Map<string, THREE.MeshStandardMaterial>();
   texPool: THREE.CanvasTexture[] = [];
   private bumpCache = new Map<string, THREE.CanvasTexture>();
+  private normalCache = new Map<string, THREE.CanvasTexture>();
   private roughCache = new Map<string, THREE.CanvasTexture>();
   private shadowTex: THREE.CanvasTexture | null = null;
   private maxAnisotropy = 4;
@@ -136,6 +137,66 @@ export class MaterialPool {
     const t = this.finishTex(c, false);
     this.bumpCache.set(kind, t);
     return t;
+  }
+
+  /**
+   * True tangent-space linear normal map derived via Sobel gradient from bumpTexture(kind)
+   * so floors, wood, marble, fluted walls, and fabrics catch soft directional light cleanly.
+   */
+  normalTexture(kind: string, strength = 1.6): THREE.CanvasTexture {
+    const key = `${kind}:${strength.toFixed(2)}`;
+    const cached = this.normalCache.get(key);
+    if (cached) return cached;
+
+    const src = this.bumpTexture(kind).image as HTMLCanvasElement;
+    const w = src.width;
+    const h = src.height;
+    const sg = src.getContext('2d')!;
+    const srcData = sg.getImageData(0, 0, w, h).data;
+
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const og = out.getContext('2d')!;
+    const outImg = og.createImageData(w, h);
+    const dst = outImg.data;
+
+    const sample = (x: number, y: number): number => {
+      const xx = ((x % w) + w) % w;
+      const yy = ((y % h) + h) % h;
+      return srcData[(yy * w + xx) * 4] / 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tl = sample(x - 1, y - 1);
+        const t = sample(x, y - 1);
+        const tr = sample(x + 1, y - 1);
+        const l = sample(x - 1, y);
+        const r = sample(x + 1, y);
+        const bl = sample(x - 1, y + 1);
+        const b = sample(x, y + 1);
+        const br = sample(x + 1, y + 1);
+
+        const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+        const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+        const nx = -dX * strength;
+        const ny = -dY * strength;
+        const nz = 1.0;
+        const inv = 1 / Math.hypot(nx, ny, nz);
+
+        const i = (y * w + x) * 4;
+        dst[i] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+        dst[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+        dst[i + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255);
+        dst[i + 3] = 255;
+      }
+    }
+    og.putImageData(outImg, 0, 0);
+
+    const tex = this.finishTex(out, false);
+    this.normalCache.set(key, tex);
+    return tex;
   }
 
   /**
@@ -434,7 +495,13 @@ export class MaterialPool {
     const k =
       color +
       JSON.stringify(opts, (key, v) =>
-        (key === 'map' || key === 'bumpMap' || key === 'roughnessMap' || key === 'alphaMap') && v && typeof v === 'object'
+        (key === 'map' ||
+          key === 'bumpMap' ||
+          key === 'normalMap' ||
+          key === 'roughnessMap' ||
+          key === 'alphaMap') &&
+        v &&
+        typeof v === 'object'
           ? (v as THREE.Texture).uuid
           : v,
       );
@@ -448,9 +515,10 @@ export class MaterialPool {
 
   floorMat(base: string, kind: string, w: number, d: number): THREE.MeshStandardMaterial {
     const t = this.texture(base, kind);
-    const bump = this.bumpTexture(kind).clone();
-    bump.needsUpdate = true;
-    this.texPool.push(bump);
+    const nStrength = kind === 'go_thang' || kind === 'go_xuong_ca' ? 1.5 : kind === 'gach_lon' ? 1.8 : 1.1;
+    const norm = this.normalTexture(kind, nStrength).clone();
+    norm.needsUpdate = true;
+    this.texPool.push(norm);
     const rough = this.roughnessTexture(kind).clone();
     rough.needsUpdate = true;
     this.texPool.push(rough);
@@ -458,12 +526,13 @@ export class MaterialPool {
     const rx = Math.max(0.5, w / s);
     const ry = Math.max(0.5, d / s);
     t.repeat.set(rx, ry);
-    bump.repeat.set(rx, ry);
+    norm.repeat.set(rx, ry);
     rough.repeat.set(rx, ry);
+    const nScale = kind === 'gach_lon' ? 0.85 : kind === 'go_thang' || kind === 'go_xuong_ca' ? 0.72 : 0.55;
     return new THREE.MeshStandardMaterial({
       map: t,
-      bumpMap: bump,
-      bumpScale: kind === 'go_thang' || kind === 'go_xuong_ca' ? 0.012 : kind === 'gach_lon' ? 0.015 : 0.008,
+      normalMap: norm,
+      normalScale: new THREE.Vector2(nScale, nScale),
       roughnessMap: rough,
       roughness: kind === 'gach_lon' || kind === 'da' || kind === 'tile' ? 0.42 : kind === 'be_tong' ? 0.9 : 0.62,
       metalness: kind === 'da' ? 0.06 : 0.0,
@@ -476,6 +545,7 @@ export class MaterialPool {
     this.texPool.forEach((t) => t.dispose());
     this.texPool = [];
     this.bumpCache.clear();
+    this.normalCache.clear();
     this.roughCache.clear();
     this.shadowTex = null;
   }

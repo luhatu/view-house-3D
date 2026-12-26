@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DecorProp, Density, EffectivePalette, FurnitureItem, LevelPlan } from '../types/app';
 import { SLAB_THICK } from './plan';
 import type { MaterialPool } from './textures';
+import { attachGlbModel, MODEL_URLS } from './models';
 
 export interface BuildContext {
   pal: EffectivePalette & {
@@ -13,6 +14,8 @@ export interface BuildContext {
   pool: MaterialPool;
   density: Density;
   night: boolean;
+  /** Guard so async GLB loads only swap into the currently active rebuild generation. */
+  isCurrent?: () => boolean;
 }
 
 export function addMesh(
@@ -97,15 +100,17 @@ function legs(g: THREE.Object3D, w: number, d: number, h: number, m: THREE.Mater
 function fabricMat(ctx: BuildContext, color: string): THREE.MeshStandardMaterial {
   const fab = ctx.pal.st.materials.fabric;
   const bKind = fab === 'da' ? 'son_hieu_ung' : 'vai_tho';
+  const nScale = fab === 'da' ? 0.25 : fab === 'nhung' ? 0.42 : 0.65;
   return ctx.pool.mat(color, {
     map: ctx.pal.weave,
-    bumpMap: ctx.pool.bumpTexture(bKind),
-    bumpScale: fab === 'da' ? 0.004 : 0.012,
-    roughness: fab === 'da' ? 0.42 : fab === 'nhung' ? 0.68 : 0.92,
+    normalMap: ctx.pool.normalTexture(bKind, fab === 'da' ? 0.9 : 1.4),
+    normalScale: new THREE.Vector2(nScale, nScale),
+    roughnessMap: ctx.pool.roughnessTexture(bKind),
+    roughness: fab === 'da' ? 0.55 : fab === 'nhung' ? 0.85 : 1.0,
   });
 }
 
-function addContactShadow(
+export function addContactShadow(
   parent: THREE.Object3D,
   pool: MaterialPool,
   w: number,
@@ -304,25 +309,27 @@ function sculptedUpholsteredChair(
   c.position.set(x, 0, z);
   c.rotation.y = face;
   g.add(c);
+  const fallback = new THREE.Group();
+  c.add(fallback);
   const legMat = ctx.pool.mat('#2e2824', { roughness: 0.42, metalness: 0.18 });
   const sm = fabricMat(ctx, upholsteryHex);
 
   // Subtle splayed tapered legs
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const leg = cyl(c, 0.015, 0.01, 0.44, legMat, sx * 0.175, 0, sz * 0.165, 10);
+      const leg = cyl(fallback, 0.015, 0.01, 0.44, legMat, sx * 0.175, 0, sz * 0.165, 10);
       leg.rotation.z = sx * (sz < 0 ? 0.07 : 0.045);
       leg.rotation.x = sz * 0.065;
     }
   }
   // Plump rounded cushion seat
-  cyl(c, 0.225, 0.205, 0.072, sm, 0, 0.415, 0.015, 24);
+  cyl(fallback, 0.225, 0.205, 0.072, sm, 0, 0.415, 0.015, 24);
   // Curved wrap-around upholstered backrest shell
   const backGeo = new THREE.CylinderGeometry(0.225, 0.215, 0.34, 24, 1, false, Math.PI * 0.56, Math.PI * 0.88);
-  addMesh(c, backGeo, sm, 0, 0.65, -0.02, true);
+  addMesh(fallback, backGeo, sm, 0, 0.65, -0.02, true);
   // Outer thick curved backrest rim cushion
   const topArch = addMesh(
-    c,
+    fallback,
     new THREE.TorusGeometry(0.22, 0.032, 10, 24, Math.PI * 0.88),
     sm,
     0,
@@ -334,7 +341,7 @@ function sculptedUpholsteredChair(
   topArch.rotation.z = -Math.PI * 0.44;
   // Sleek dark rear support collar connecting backrest
   const rail = addMesh(
-    c,
+    fallback,
     new THREE.TorusGeometry(0.232, 0.013, 8, 22, Math.PI * 0.82),
     legMat,
     0,
@@ -344,6 +351,24 @@ function sculptedUpholsteredChair(
   );
   rail.rotation.x = Math.PI / 2;
   rail.rotation.z = -Math.PI * 0.41;
+  addContactShadow(c, ctx.pool, 0.5, 0.5, 0.28);
+
+  const guard = ctx.isCurrent ?? (() => true);
+  attachGlbModel(
+    c,
+    fallback,
+    {
+      id: 'chair-upholstered',
+      url: MODEL_URLS.chairUpholstered,
+      w: 0.46,
+      d: 0.54,
+      h: 0.85,
+      tintRole: 'fabric',
+      tintColor: upholsteryHex,
+      tintStrength: 0.7,
+    },
+    guard,
+  );
 }
 
 function chair(ctx: BuildContext, g: THREE.Object3D, x: number, z: number, face: number): void {
@@ -356,19 +381,27 @@ function chair(ctx: BuildContext, g: THREE.Object3D, x: number, z: number, face:
   c.position.set(x, 0, z);
   c.rotation.y = face;
   g.add(c);
-  const wood = ctx.pool.mat(ctx.pal.wood, { map: ctx.pal.grain });
+  const fallback = new THREE.Group();
+  c.add(fallback);
+  const wood = ctx.pool.mat(ctx.pal.wood, {
+    map: ctx.pal.grain,
+    normalMap: ctx.pool.normalTexture('go_thang', 1.2),
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: ctx.pool.roughnessTexture('go_thang'),
+    roughness: 1.0,
+  });
   const seat = fabricMat(ctx, kind === 'may' ? '#c79b5c' : ctx.pal.sofa);
-  legs(c, 0.4, 0.4, 0.44, kind === 'nhua_cong' ? ctx.pool.mat(ctx.pal.metal, { metalness: 0.5, roughness: 0.35 }) : wood, 0.017);
+  legs(fallback, 0.4, 0.4, 0.44, kind === 'nhua_cong' ? ctx.pool.mat(ctx.pal.metal, { metalness: 0.5, roughness: 0.35 }) : wood, 0.017);
   if (kind === 'go') {
-    box(c, 0.42, 0.04, 0.42, wood, 0, 0.43);
-    for (const i of [-0.18, 0.18]) box(c, 0.03, 0.42, 0.03, wood, i, 0.47, -0.19);
-    for (let k = -2; k <= 2; k++) box(c, 0.025, 0.28, 0.02, wood, k * 0.065, 0.5, -0.19);
-    box(c, 0.43, 0.08, 0.03, wood, 0, 0.81, -0.19);
+    box(fallback, 0.42, 0.04, 0.42, wood, 0, 0.43);
+    for (const i of [-0.18, 0.18]) box(fallback, 0.03, 0.42, 0.03, wood, i, 0.47, -0.19);
+    for (let k = -2; k <= 2; k++) box(fallback, 0.025, 0.28, 0.02, wood, k * 0.065, 0.5, -0.19);
+    box(fallback, 0.43, 0.08, 0.03, wood, 0, 0.81, -0.19);
   } else if (kind === 'nhua_cong') {
     const sh = ctx.pool.mat(ctx.pal.sofa, { roughness: 0.35 });
-    cyl(c, 0.21, 0.19, 0.04, sh, 0, 0.43, 0, 24);
+    cyl(fallback, 0.21, 0.19, 0.04, sh, 0, 0.43, 0, 24);
     addMesh(
-      c,
+      fallback,
       new THREE.CylinderGeometry(0.21, 0.2, 0.34, 20, 1, true, Math.PI * 0.6, Math.PI * 0.8),
       ctx.pool.mat(ctx.pal.sofa, { roughness: 0.35, side: THREE.DoubleSide }),
       0,
@@ -376,10 +409,46 @@ function chair(ctx: BuildContext, g: THREE.Object3D, x: number, z: number, face:
       0,
     );
   } else if (kind === 'may') {
-    soft(c, 0.43, 0.05, 0.43, seat, 0, 0.43, 0, 0.02);
-    for (const i of [-0.19, 0.19]) box(c, 0.028, 0.4, 0.028, wood, i, 0.47, -0.19);
-    box(c, 0.42, 0.32, 0.03, ctx.pool.mat('#c79b5c', { map: ctx.pal.weave }), 0, 0.52, -0.19);
-    box(c, 0.44, 0.04, 0.04, wood, 0, 0.83, -0.19);
+    soft(fallback, 0.43, 0.05, 0.43, seat, 0, 0.43, 0, 0.02);
+    for (const i of [-0.19, 0.19]) box(fallback, 0.028, 0.4, 0.028, wood, i, 0.47, -0.19);
+    box(fallback, 0.42, 0.32, 0.03, ctx.pool.mat('#c79b5c', { map: ctx.pal.weave }), 0, 0.52, -0.19);
+    box(fallback, 0.44, 0.04, 0.04, wood, 0, 0.83, -0.19);
+  }
+  addContactShadow(c, ctx.pool, 0.48, 0.48, 0.26);
+
+  const guard = ctx.isCurrent ?? (() => true);
+  if (kind === 'nhua_cong') {
+    attachGlbModel(
+      c,
+      fallback,
+      {
+        id: 'chair-upholstered',
+        url: MODEL_URLS.chairUpholstered,
+        w: 0.46,
+        d: 0.54,
+        h: 0.85,
+        tintRole: 'fabric',
+        tintColor: ctx.pal.sofa,
+        tintStrength: 0.7,
+      },
+      guard,
+    );
+  } else {
+    attachGlbModel(
+      c,
+      fallback,
+      {
+        id: 'chair-wood',
+        url: MODEL_URLS.chairWood,
+        w: 0.45,
+        d: 0.52,
+        h: 0.86,
+        tintRole: 'wood',
+        tintColor: ctx.pal.wood,
+        tintStrength: 0.62,
+      },
+      guard,
+    );
   }
 }
 
@@ -559,6 +628,7 @@ function flutedFeatureWall(
     const scWash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.92), washMat);
     scWash.position.set(sx, 1.69, zBack + 0.031);
     scWash.renderOrder = 2;
+    scWash.userData.ledWash = true;
     p.add(scWash);
   }
 }
@@ -679,8 +749,16 @@ export function buildFurniture(
 ): void {
   const { w, d, type } = it;
   const { pal, pool, density, night } = ctx;
-  const wood = () => pool.mat(pal.wood, { map: pal.grain });
+  const wood = () =>
+    pool.mat(pal.wood, {
+      map: pal.grain,
+      normalMap: pool.normalTexture('go_thang', 1.3),
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughnessMap: pool.roughnessTexture('go_thang'),
+      roughness: 1.0,
+    });
   const metal = (m = 0.55, r = 0.35) => pool.mat(pal.metal, { metalness: m, roughness: r });
+  const guard = ctx.isCurrent ?? (() => true);
   const isLightWoodMulti = pal.st.id === 'hien-dai-go-sang-da-nang';
   const isWarmFluted = pal.st.id === 'hien-dai-am-lam-song';
   const warmLed = () =>
@@ -744,42 +822,58 @@ export function buildFurniture(
         break;
       }
       const k = pal.st.furniture.sofa;
+      const fallback = new THREE.Group();
+      g.add(fallback);
       const legH = k === 'chan_go' ? 0.14 : k === 'module_thap' ? 0.02 : 0.05;
-      if (k === 'chan_go') legs(g, w, d, legH, pool.mat(pal.wood), 0.026);
-      else box(g, w - 0.08, legH, d - 0.08, pool.mat('#222'), 0, 0);
+      if (k === 'chan_go') legs(fallback, w, d, legH, pool.mat(pal.wood), 0.026);
+      else box(fallback, w - 0.08, legH, d - 0.08, pool.mat('#222'), 0, 0);
       const r = k === 'bo_tron' ? 0.09 : k === 'vuong' ? 0.015 : 0.05;
-      soft(g, w, 0.2, d, f, 0, legH, 0, r);
-      soft(g, w, 0.48, 0.19, f, 0, legH + 0.18, -d / 2 + 0.1, r);
+      soft(fallback, w, 0.2, d, f, 0, legH, 0, r);
+      soft(fallback, w, 0.48, 0.19, f, 0, legH + 0.18, -d / 2 + 0.1, r);
       if (k !== 'module_thap') {
         for (const i of [-1, 1]) {
-          soft(g, k === 'bo_tron' ? 0.2 : 0.15, 0.28, d, f, i * (w / 2 - 0.085), legH + 0.18, 0, r);
+          soft(fallback, k === 'bo_tron' ? 0.2 : 0.15, 0.28, d, f, i * (w / 2 - 0.085), legH + 0.18, 0, r);
         }
       }
       const n = Math.max(1, Math.round((w - 0.3) / 0.65));
       const sw = (w - (k === 'module_thap' ? 0.04 : 0.34)) / n;
       for (let i = 0; i < n; i++) {
         const x = -w / 2 + (k === 'module_thap' ? 0.02 : 0.17) + sw * (i + 0.5);
-        soft(g, sw - 0.015, 0.14, d - 0.2, f, x, legH + 0.19, 0.09, r);
-        soft(g, sw - 0.04, 0.3, 0.13, f, x, legH + 0.32, -d / 2 + 0.25, r);
+        soft(fallback, sw - 0.015, 0.14, d - 0.2, f, x, legH + 0.19, 0.09, r);
+        soft(fallback, sw - 0.04, 0.3, 0.13, f, x, legH + 0.32, -d / 2 + 0.25, r);
       }
       if (isWarmFluted) {
         // Layered designer cushions: cream, terracotta, charcoal + cozy throw blanket
         const pCream = fabricMat(ctx, '#e6dfd5');
         const pDark = fabricMat(ctx, '#39383a');
-        soft(g, 0.34, 0.33, 0.095, a, Math.max(0.12, w / 2 - 0.36), legH + 0.33, -d / 2 + 0.35, 0.04).rotation.x = -0.2;
-        soft(g, 0.32, 0.31, 0.085, pCream, Math.max(0.12, w / 2 - 0.64), legH + 0.33, -d / 2 + 0.37, 0.038).rotation.x = -0.14;
-        soft(g, 0.31, 0.29, 0.085, pDark, -Math.max(0.12, w / 2 - 0.38), legH + 0.32, -d / 2 + 0.35, 0.038).rotation.x = -0.18;
-        soft(g, 0.28, 0.24, 0.075, pCream, -Math.max(0.12, w / 2 - 0.62), legH + 0.31, -d / 2 + 0.38, 0.035).rotation.x = -0.12;
+        soft(fallback, 0.34, 0.33, 0.095, a, Math.max(0.12, w / 2 - 0.36), legH + 0.33, -d / 2 + 0.35, 0.04).rotation.x = -0.2;
+        soft(fallback, 0.32, 0.31, 0.085, pCream, Math.max(0.12, w / 2 - 0.64), legH + 0.33, -d / 2 + 0.37, 0.038).rotation.x = -0.14;
+        soft(fallback, 0.31, 0.29, 0.085, pDark, -Math.max(0.12, w / 2 - 0.38), legH + 0.32, -d / 2 + 0.35, 0.038).rotation.x = -0.18;
+        soft(fallback, 0.28, 0.24, 0.075, pCream, -Math.max(0.12, w / 2 - 0.62), legH + 0.31, -d / 2 + 0.38, 0.035).rotation.x = -0.12;
         // Terracotta side console tray accent between modules
-        box(g, 0.24, 0.045, d * 0.42, pool.mat(pal.acc, { roughness: 0.42 }), 0, legH + 0.32, 0.08);
+        box(fallback, 0.24, 0.045, d * 0.42, pool.mat(pal.acc, { roughness: 0.42 }), 0, legH + 0.32, 0.08);
         addContactShadow(g, pool, w + 0.24, d + 0.24, 0.48);
       } else {
         for (const i of [-1, 1]) {
-          soft(g, 0.34, 0.32, 0.09, a, i * Math.max(0.1, w / 2 - 0.38), legH + 0.33, -d / 2 + 0.36, 0.04).rotation.x =
+          soft(fallback, 0.34, 0.32, 0.09, a, i * Math.max(0.1, w / 2 - 0.38), legH + 0.33, -d / 2 + 0.36, 0.04).rotation.x =
             -0.18;
         }
         addContactShadow(g, pool, w + 0.22, d + 0.22, 0.38);
       }
+      attachGlbModel(
+        g,
+        fallback,
+        {
+          id: 'sofa',
+          url: k === 'chan_go' || k === 'bo_tron' ? MODEL_URLS.sofaLegs : MODEL_URLS.sofaLow,
+          w,
+          d,
+          tintRole: 'fabric',
+          tintColor: pal.sofa,
+          tintStrength: 0.72,
+        },
+        guard,
+      );
       break;
     }
 
@@ -792,7 +886,10 @@ export function buildFurniture(
         const r = Math.min(w, d) / 2;
         const darkMarble = pool.mat('#1e1d1e', {
           map: pool.texture('#1f1e20', 'da_van'),
-          roughness: 0.12,
+          normalMap: pool.normalTexture('da_van', 0.8),
+          normalScale: new THREE.Vector2(0.22, 0.22),
+          roughnessMap: pool.roughnessTexture('da_van'),
+          roughness: 0.45,
           metalness: 0.2,
         });
         cyl(g, r, r * 0.98, 0.042, darkMarble, 0, 0.34, 0, 44);
@@ -808,24 +905,57 @@ export function buildFurniture(
         box(g, w * 0.92, 0.032, d * 0.92, top, 0, 0.332);
         legs(g, w * 0.86, d * 0.86, 0.34, top, 0.022);
         box(g, w * 0.78, 0.02, d * 0.78, top, 0, 0.13);
-      } else if (k === 'doi_long_nhau') {
+        addContactShadow(g, pool, w + 0.18, d + 0.18, 0.38);
+        buildPropCluster(ctx, g, 0, 0.395, 0, Math.min(0.32, w * 0.48), 1, 3);
+        break;
+      }
+      const fallback = new THREE.Group();
+      g.add(fallback);
+      if (k === 'doi_long_nhau') {
         const r1 = Math.min(w, d) * 0.34;
         const r2 = r1 * 0.72;
-        cyl(g, r1, r1, 0.035, top, -w * 0.15, 0.36, -d * 0.08, 32);
-        cyl(g, r1 * 0.85, r1 * 0.9, 0.36, metal(), -w * 0.15, 0, -d * 0.08, 16);
-        cyl(g, r2, r2, 0.035, cnt, w * 0.18, 0.28, d * 0.14, 28);
-        cyl(g, r2 * 0.85, r2 * 0.9, 0.28, metal(), w * 0.18, 0, d * 0.14, 16);
+        cyl(fallback, r1, r1, 0.035, top, -w * 0.15, 0.36, -d * 0.08, 32);
+        cyl(fallback, r1 * 0.85, r1 * 0.9, 0.36, metal(), -w * 0.15, 0, -d * 0.08, 16);
+        cyl(fallback, r2, r2, 0.035, cnt, w * 0.18, 0.28, d * 0.14, 28);
+        cyl(fallback, r2 * 0.85, r2 * 0.9, 0.28, metal(), w * 0.18, 0, d * 0.14, 16);
       } else if (k === 'vuong') {
-        box(g, w * 0.92, 0.04, d * 0.92, top, 0, 0.35);
-        legs(g, w * 0.88, d * 0.88, 0.35, metal(), 0.018);
-        box(g, w * 0.78, 0.02, d * 0.78, cnt, 0, 0.13);
+        box(fallback, w * 0.92, 0.04, d * 0.92, top, 0, 0.35);
+        legs(fallback, w * 0.88, d * 0.88, 0.35, metal(), 0.018);
+        box(fallback, w * 0.78, 0.02, d * 0.78, cnt, 0, 0.13);
       } else {
         const r = Math.min(w, d) / 2;
-        cyl(g, r, r, 0.05, top, 0, 0.34, 0, 36);
-        cyl(g, r * 0.45, r * 0.55, 0.34, top);
+        cyl(fallback, r, r, 0.05, top, 0, 0.34, 0, 36);
+        cyl(fallback, r * 0.45, r * 0.55, 0.34, top);
       }
       addContactShadow(g, pool, w + 0.18, d + 0.18, 0.38);
       buildPropCluster(ctx, g, 0, 0.395, 0, Math.min(0.32, w * 0.48), 1, 3);
+      attachGlbModel(
+        g,
+        fallback,
+        k === 'tron'
+          ? {
+              id: 'coffee-round',
+              url: MODEL_URLS.coffeeRound,
+              w: Math.min(w, d),
+              d: Math.min(w, d),
+              h: 0.4,
+              tintRole: 'wood',
+              tintColor: pal.wood,
+              tintStrength: 0.62,
+            }
+          : {
+              id: 'coffee-rect',
+              url: MODEL_URLS.coffeeRect,
+              w,
+              d,
+              h: 0.39,
+              autoRotate90: true,
+              tintRole: 'wood',
+              tintColor: pal.wood,
+              tintStrength: 0.62,
+            },
+        guard,
+      );
       break;
     }
 
@@ -914,7 +1044,10 @@ export function buildFurniture(
         // Oval dark veined marble dining table with sculpted fluted pedestals & curved upholstered chairs
         const darkMarble = pool.mat('#1e1d1e', {
           map: pool.texture('#1f1e20', 'da_van'),
-          roughness: 0.12,
+          normalMap: pool.normalTexture('da_van', 0.8),
+          normalScale: new THREE.Vector2(0.22, 0.22),
+          roughnessMap: pool.roughnessTexture('da_van'),
+          roughness: 0.45,
           metalness: 0.18,
         });
         const top = cyl(g, 0.5, 0.5, 0.044, darkMarble, 0, 0.72, 0, 44);
@@ -940,8 +1073,25 @@ export function buildFurniture(
       }
       if (k === 'tron') {
         const r = Math.min(w, th) / 2;
-        cyl(g, r, r, 0.045, m, 0, 0.72, 0, 36);
-        cyl(g, r * 0.14, r * 0.28, 0.72, m, 0, 0, 0, 20);
+        const tableFallback = new THREE.Group();
+        g.add(tableFallback);
+        cyl(tableFallback, r, r, 0.045, m, 0, 0.72, 0, 36);
+        cyl(tableFallback, r * 0.14, r * 0.28, 0.72, m, 0, 0, 0, 20);
+        attachGlbModel(
+          g,
+          tableFallback,
+          {
+            id: 'dining-round',
+            url: MODEL_URLS.diningRound,
+            w: r * 2,
+            d: r * 2,
+            h: 0.765,
+            tintRole: 'wood',
+            tintColor: pal.wood,
+            tintStrength: 0.6,
+          },
+          guard,
+        );
         for (const [cx, cz, fa] of [
           [0, -r - 0.12, 0],
           [0, r + 0.12, Math.PI],
@@ -1048,6 +1198,7 @@ export function buildFurniture(
       if (isWarmFluted) {
         for (const i of [-1, 1]) soft(g, 0.34, 0.26, 0.09, fabricMat(ctx, pal.acc), i * 0.26, matY + 0.21, -d / 2 + 0.56, 0.04);
       }
+      addContactShadow(g, pool, w + 0.28, d + 0.24, 0.44);
       break;
     }
 
@@ -1083,6 +1234,7 @@ export function buildFurniture(
       }
       const doorM = wk === 'canh_may' ? pool.mat('#c79b5c', { map: pal.weave }) : pool.mat(pal.counter);
       frontPanels(ctx, g, w, h, d - 0.02, 0, Math.max(2, Math.round(w / 0.45)), doorM, wk === 'canh_may' ? 'phang' : wk);
+      addContactShadow(g, pool, w + 0.16, d + 0.18, 0.36);
       break;
     }
 
@@ -1601,12 +1753,30 @@ export function buildFurniture(
                 [0, 0.12, 0.56, false],
               ];
       const potCol = pal.st.furniture.chair === 'may' ? '#b98a4e' : isWarmFluted ? '#694a34' : pal.acc;
-      for (const [px, pz, sc, tall] of spots) {
+      spots.forEach(([px, pz, sc, tall], idx) => {
         const slot = new THREE.Group();
         slot.position.set(px, 0, pz);
         g.add(slot);
-        buildLushPlant(slot, pool, potCol, Math.max(0.11, w * 0.3), sc, tall);
-      }
+        const fallback = new THREE.Group();
+        slot.add(fallback);
+        buildLushPlant(fallback, pool, potCol, Math.max(0.11, w * 0.3), sc, tall);
+        if (idx === 0) {
+          attachGlbModel(
+            slot,
+            fallback,
+            {
+              id: 'plant-tropical',
+              url: MODEL_URLS.plantTropical,
+              w: Math.max(0.45, w),
+              d: Math.max(0.45, d),
+              h: Math.min(0.62, Math.max(0.45, w * 1.1)),
+              tintRole: 'none',
+            },
+            guard,
+          );
+        }
+      });
+      addContactShadow(g, pool, Math.max(0.36, w * 0.9), Math.max(0.36, d * 0.9), 0.34);
       break;
     }
 
@@ -1634,9 +1804,26 @@ export function buildFurniture(
         box(g, 0.9, 0.04, 0.06, me, 0, y);
         box(g, 0.86, 0.008, 0.05, glow, 0, y - 0.008);
       } else if (lk === 'chup_non') {
-        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
-        addMesh(g, new THREE.CylinderGeometry(0.07, 0.28, 0.24, 32, 1, true), pool.mat(pal.acc, { side: THREE.DoubleSide }), 0, y + 0.1, 0, false);
-        addMesh(g, new THREE.SphereGeometry(0.07, 14, 10), glow, 0, y + 0.04, 0, false);
+        const fallback = new THREE.Group();
+        g.add(fallback);
+        cyl(fallback, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
+        addMesh(fallback, new THREE.CylinderGeometry(0.07, 0.28, 0.24, 32, 1, true), pool.mat(pal.acc, { side: THREE.DoubleSide }), 0, y + 0.1, 0, false);
+        addMesh(fallback, new THREE.SphereGeometry(0.07, 14, 10), glow, 0, y + 0.04, 0, false);
+        attachGlbModel(
+          g,
+          fallback,
+          {
+            id: 'pendant-modern',
+            url: MODEL_URLS.pendantModern,
+            w: 0.38,
+            d: 0.38,
+            h: 0.88,
+            baseY: y - 0.1,
+            tintRole: 'lamp',
+            night,
+          },
+          guard,
+        );
       } else if (lk === 'may_dan') {
         cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
         addMesh(
@@ -1650,8 +1837,25 @@ export function buildFurniture(
         );
         addMesh(g, new THREE.SphereGeometry(0.07, 14, 10), glow, 0, y + 0.05, 0, false);
       } else {
-        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
-        addMesh(g, new THREE.SphereGeometry(0.2, 28, 18), glow, 0, y + 0.05, 0, false);
+        const fallback = new THREE.Group();
+        g.add(fallback);
+        cyl(fallback, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
+        addMesh(fallback, new THREE.SphereGeometry(0.2, 28, 18), glow, 0, y + 0.05, 0, false);
+        attachGlbModel(
+          g,
+          fallback,
+          {
+            id: 'pendant-modern',
+            url: MODEL_URLS.pendantModern,
+            w: 0.38,
+            d: 0.38,
+            h: 0.88,
+            baseY: y - 0.1,
+            tintRole: 'lamp',
+            night,
+          },
+          guard,
+        );
       }
       break;
     }
