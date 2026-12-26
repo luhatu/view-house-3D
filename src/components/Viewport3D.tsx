@@ -77,20 +77,28 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [photoError, setPhotoError] = useState('');
     const [shotUrl, setShotUrl] = useState<string | null>(null);
     const [contextLost, setContextLost] = useState(false);
+    const [webglError, setWebglError] = useState('');
 
     // Mount Three.js engine once
     useEffect(() => {
       const cv = canvasRef.current;
       if (!cv) return;
-      const engine = new Engine3D(
-        cv,
-        { plan, pal: palette, ui, mode, night, foldOpen, slideOpen, walkLevel, orbitView },
-        {
-          onWalkLevelChange,
-          onContextLost: () => setContextLost(true),
-          onContextRestored: () => setContextLost(false),
-        },
-      );
+      let engine: Engine3D;
+      try {
+        engine = new Engine3D(
+          cv,
+          { plan, pal: palette, ui, mode, night, foldOpen, slideOpen, walkLevel, orbitView },
+          {
+            onWalkLevelChange,
+            onContextLost: () => setContextLost(true),
+            onContextRestored: () => setContextLost(false),
+          },
+        );
+      } catch (err) {
+        console.error('Engine3D init failed:', err);
+        setWebglError(err instanceof Error ? err.message : 'Không khởi tạo được WebGL trên trình duyệt này.');
+        return;
+      }
       engine.setMinimapCanvas(miniRef.current);
       engineRef.current = engine;
       prevBuildKeyRef.current = JSON.stringify({
@@ -257,14 +265,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         {/* Isolated WebGL canvas */}
         <canvas ref={canvasRef} className="block h-full w-full touch-none" />
 
-        {contextLost && (
+        {(contextLost || webglError) && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#f3f1ed] p-6 text-center">
             <div className="max-w-sm rounded-xl border border-[var(--line)] bg-white p-5 shadow-sm">
               <h3 className="font-display text-sm font-semibold text-[var(--ink)]">
-                Mất kết nối đồ họa WebGL
+                {webglError ? 'Không khởi tạo được đồ họa 3D' : 'Mất kết nối đồ họa WebGL'}
               </h3>
               <p className="mt-1 text-xs text-[var(--mute)]">
-                Vui lòng tải lại trang hoặc thu gọn bớt tab trình duyệt để khôi phục cảnh 3D.
+                {webglError ||
+                  'Vui lòng tải lại trang hoặc thu gọn bớt tab trình duyệt để khôi phục cảnh 3D.'}
               </p>
             </div>
           </div>
