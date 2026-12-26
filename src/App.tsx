@@ -24,6 +24,17 @@ import {
   validPlan,
 } from './core/plan';
 import {
+  analyzeFloorplanImage,
+  buildPlanFromTrace,
+  type TraceResult,
+} from './core/floorplanTrace';
+import {
+  deleteSavedPlan,
+  loadSavedPlans,
+  savePlanToLibrary,
+  type SavedPlanEntry,
+} from './core/savedPlans';
+import {
   BUILTIN_STYLES,
   computeEffectivePalette,
   DEF_STYLE,
@@ -130,6 +141,12 @@ export default function App() {
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [bg, setBg] = useState<BgImage | null>(null);
   const [bgAlpha, setBgAlpha] = useState(0.6);
+  const [traceResult, setTraceResult] = useState<TraceResult | null>(null);
+  const [traceWallM, setTraceWallM] = useState(0.1);
+  const [traceWidthM, setTraceWidthM] = useState('');
+  const [traceDepthM, setTraceDepthM] = useState('');
+  const [traceName, setTraceName] = useState('');
+  const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(() => loadSavedPlans());
   const [editMessage, setEditMessage] = useState('Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.');
   const [resetViewSignal, setResetViewSignal] = useState(0);
 
@@ -211,15 +228,25 @@ export default function App() {
       setDropActive(false);
       const files = e.dataTransfer?.files;
       if (!files?.length) return;
-      if (files.length === 1 && files[0].name.toLowerCase().endsWith('.json')) {
-        try {
-          const parsed = JSON.parse(await files[0].text());
-          if (validPlan(parsed)) {
-            applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${files[0].name}.`);
-            return;
+      if (files.length === 1) {
+        const f = files[0];
+        const lower = f.name.toLowerCase();
+        if (f.type.startsWith('image/') || f.type === 'application/pdf' || lower.endsWith('.pdf')) {
+          setMode('edit');
+          setDrawerOpen(true);
+          handleUploadBg(f);
+          return;
+        }
+        if (lower.endsWith('.json')) {
+          try {
+            const parsed = JSON.parse(await f.text());
+            if (validPlan(parsed)) {
+              applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${f.name}.`);
+              return;
+            }
+          } catch {
+            // fall through to style importer for error reporting
           }
-        } catch {
-          // fall through to style importer for error reporting
         }
       }
       handleImportStyleFiles(files);
@@ -453,8 +480,29 @@ export default function App() {
     setCanUndo(histRef.current.length > 0);
   };
 
+  const runTrace = useCallback(
+    (img: HTMLImageElement, wallM: number, widthStr: string, depthStr: string): TraceResult | null => {
+      try {
+        const tw = Number(widthStr);
+        const td = Number(depthStr);
+        const res = analyzeFloorplanImage(img, {
+          wallThicknessM: wallM,
+          targetWidthM: Number.isFinite(tw) && tw > 1.5 ? tw : undefined,
+          targetDepthM: Number.isFinite(td) && td > 1.5 ? td : undefined,
+        });
+        setTraceResult(res);
+        setBg({ img, m: res.metersPerPx });
+        return res;
+      } catch {
+        setTraceResult(null);
+        return null;
+      }
+    },
+    [],
+  );
+
   const handleUploadBg = async (file: File) => {
-    setEditMessage('Đang đọc bản vẽ nền…');
+    setEditMessage('Đang đọc & tự đo tỷ lệ bản vẽ…');
     try {
       const img = new Image();
       if (file.type === 'application/pdf') {
@@ -483,15 +531,21 @@ export default function App() {
         img.src = URL.createObjectURL(file);
       }
       await img.decode();
-      setBg({ img, m: 10 / Math.max(img.width, img.height) });
-      if (plan.name === 'C-16' && !isMulti(plan)) {
-        mutatePlan(() => {}, false);
-        setPlan({ name: 'Mới', ceil: curLevel(plan).ceil || 3, walls: [], openings: [], rooms: [], items: [] });
-        clearOptions();
+      const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      setTraceName(baseName.slice(0, 40) || 'Bản vẽ mới');
+      setTraceWidthM('');
+      setTraceDepthM('');
+      const res = runTrace(img, traceWallM, '', '');
+      if (!res) {
+        setBg({ img, m: 10 / Math.max(img.width, img.height) });
+        setEditMessage('Đã nạp ảnh. Bấm 2 điểm đầu của một kích thước đã biết để đặt tỷ lệ.');
+      } else {
+        setEditMessage(
+          `Đã đo tự động: ${res.levelCount} tầng · tường ~${res.wallThickPx}px · ước tính ${res.widthM} × ${res.depthM} m. Kiểm tra tỷ lệ rồi bấm “Tự dựng mặt bằng & Lưu”.`,
+        );
       }
-      setTool('scale');
+      setTool('select');
       setResetViewSignal((n) => n + 1);
-      setEditMessage('Đã nạp ảnh. Bấm 2 điểm đầu của một kích thước đã biết để đặt tỷ lệ.');
     } catch {
       setEditMessage('Không đọc được file này. Hãy thử ảnh PNG/JPG chụp rõ mặt bằng.');
     }
@@ -509,10 +563,29 @@ export default function App() {
     g.drawImage(bg.img, -bg.img.width / 2, -bg.img.height / 2);
     const img = new Image();
     img.onload = () => {
-      setBg({ img, m: bg.m });
+      const res = runTrace(img, traceWallM, traceWidthM, traceDepthM);
+      if (!res) setBg({ img, m: bg.m });
       setResetViewSignal((n) => n + 1);
     };
     img.src = c.toDataURL();
+  };
+
+  const handleBuildFromTrace = () => {
+    if (!traceResult) return;
+    const tw = Number(traceWidthM);
+    const td = Number(traceDepthM);
+    const built = buildPlanFromTrace(traceResult, traceName, {
+      wallThicknessM: traceWallM,
+      targetWidthM: Number.isFinite(tw) && tw > 1.5 ? tw : undefined,
+      targetDepthM: Number.isFinite(td) && td > 1.5 ? td : undefined,
+    });
+    const saved = savePlanToLibrary(built, built.name);
+    setSavedPlans(saved.list);
+    applyLoadedPlan(
+      built,
+      `Đã tự dựng ${traceResult.levelCount} tầng (${traceResult.wallCount} tường, ${traceResult.roomCount} phòng)` +
+        (saved.ok ? ' và lưu vào Thư viện.' : '. (Bộ nhớ trình duyệt đầy, chưa lưu được vào Thư viện).'),
+    );
   };
 
   const handleCopyJson = async () => {
@@ -681,6 +754,7 @@ export default function App() {
           histRef.current.push(JSON.stringify(plan));
           setCanUndo(true);
           setBg(null);
+          setTraceResult(null);
           setPlan(sampleC16());
           setSelected(null);
           setWalkLevel(0);
@@ -692,9 +766,57 @@ export default function App() {
         onImportPlanFile={handleImportPlanFile}
         onLoadTownhouse3F={() => {
           setBg(null);
+          setTraceResult(null);
           applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng (Trệt – Lầu 1 – Sân thượng).');
         }}
         onDownloadJson={handleDownloadJson}
+        traceResult={traceResult}
+        traceWallM={traceWallM}
+        traceWidthM={traceWidthM}
+        traceDepthM={traceDepthM}
+        traceName={traceName}
+        onTraceWallMChange={(v) => {
+          setTraceWallM(v);
+          if (bg) runTrace(bg.img, v, traceWidthM, traceDepthM);
+        }}
+        onTraceWidthMChange={(v) => {
+          setTraceWidthM(v);
+          if (bg) runTrace(bg.img, traceWallM, v, traceDepthM);
+        }}
+        onTraceDepthMChange={(v) => {
+          setTraceDepthM(v);
+          if (bg) runTrace(bg.img, traceWallM, traceWidthM, v);
+        }}
+        onTraceNameChange={setTraceName}
+        onBuildFromTrace={handleBuildFromTrace}
+        savedPlans={savedPlans}
+        onSaveCurrentToLibrary={() => {
+          const saved = savePlanToLibrary(plan, plan.name || 'Mặt bằng mới');
+          setSavedPlans(saved.list);
+          setEditMessage(
+            saved.ok
+              ? `Đã lưu “${saved.entry?.name}” vào Thư viện.`
+              : 'Bộ nhớ trình duyệt đã đầy, hãy xuất JSON sao lưu hoặc xóa bớt bản cũ.',
+          );
+        }}
+        onOpenSavedPlan={(entry) => {
+          setBg(null);
+          setTraceResult(null);
+          applyLoadedPlan(entry.plan, `Đã mở “${entry.name}” từ Thư viện.`);
+        }}
+        onDeleteSavedPlan={(id) => {
+          setSavedPlans(deleteSavedPlan(id));
+          setEditMessage('Đã xóa mặt bằng khỏi Thư viện.');
+        }}
+        onExportSavedPlan={(entry) => {
+          const blob = new Blob([JSON.stringify(entry.plan, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${entry.name.toLowerCase().replace(/\s+/g, '-')}.json`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}
       />
     ) : (
       <StylePanel
@@ -889,7 +1011,7 @@ export default function App() {
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[#1b5e4e]/12">
             <Upload className="h-8 w-8 text-[var(--accent)]" />
             <p className="font-display text-base font-semibold text-[var(--accent)]">
-              Thả file .json vào đây (mặt bằng hoặc phong cách)
+              Thả ảnh / PDF bản vẽ hoặc file .json vào đây
             </p>
           </div>
         )}

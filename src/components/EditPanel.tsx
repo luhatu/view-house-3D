@@ -1,16 +1,21 @@
 import React, { useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   Copy,
   Download,
   FilePlus,
+  FolderOpen,
   Layers,
   Plus,
   RotateCw,
+  ScanLine,
   Trash2,
   Undo2,
   Upload,
 } from 'lucide-react';
 import { activeIdx, curLevel, FNAMES, levelsOf } from '../core/plan';
+import type { TraceResult } from '../core/floorplanTrace';
+import type { SavedPlanEntry } from '../core/savedPlans';
 import type {
   BgImage,
   EditTool,
@@ -51,6 +56,23 @@ interface EditPanelProps {
   onImportPlanFile: (file: File) => void;
   onLoadTownhouse3F: () => void;
   onDownloadJson: () => void;
+  // Auto-trace from uploaded image/PDF
+  traceResult: TraceResult | null;
+  traceWallM: number;
+  traceWidthM: string;
+  traceDepthM: string;
+  traceName: string;
+  onTraceWallMChange: (v: number) => void;
+  onTraceWidthMChange: (v: string) => void;
+  onTraceDepthMChange: (v: string) => void;
+  onTraceNameChange: (v: string) => void;
+  onBuildFromTrace: () => void;
+  // Saved plans library
+  savedPlans: SavedPlanEntry[];
+  onSaveCurrentToLibrary: () => void;
+  onOpenSavedPlan: (entry: SavedPlanEntry) => void;
+  onDeleteSavedPlan: (id: string) => void;
+  onExportSavedPlan: (entry: SavedPlanEntry) => void;
 }
 
 const TOOLS: [EditTool, string][] = [
@@ -94,8 +116,24 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   onImportPlanFile,
   onLoadTownhouse3F,
   onDownloadJson,
+  traceResult,
+  traceWallM,
+  traceWidthM,
+  traceDepthM,
+  traceName,
+  onTraceWallMChange,
+  onTraceWidthMChange,
+  onTraceDepthMChange,
+  onTraceNameChange,
+  onBuildFromTrace,
+  savedPlans,
+  onSaveCurrentToLibrary,
+  onOpenSavedPlan,
+  onDeleteSavedPlan,
+  onExportSavedPlan,
 }) => {
   const [jsonText, setJsonText] = useState('');
+  const [showJsonTools, setShowJsonTools] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
   const bgFileRef = useRef<HTMLInputElement | null>(null);
@@ -255,11 +293,88 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <span className="tabular-nums w-8 text-right">{Math.round(bgAlpha * 100)}%</span>
           </label>
         )}
-        <p className="mt-1.5 text-[11px] leading-snug text-[var(--mute)]">
-          Ảnh/PDF chỉ làm nền để đồ lại từng tầng. Để mở bản vẽ nhiều tầng đã dựng sẵn, dùng{' '}
-          <strong className="font-semibold text-[var(--ink)]">Mở file .json</strong> hoặc chọn{' '}
-          <strong className="font-semibold text-[var(--ink)]">Nhà phố 3 tầng</strong> bên dưới.
-        </p>
+        {bg && traceResult && (
+          <div className="mt-2 space-y-2 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/55 p-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent)]">
+              <ScanLine className="h-3.5 w-3.5 shrink-0" />
+              <span>Tự đo &amp; dựng từ ảnh/PDF</span>
+            </div>
+            <p className="text-[11px] leading-snug text-[var(--ink)]">
+              Phát hiện <strong>{traceResult.levelCount} tầng</strong> · tường dày ~
+              <strong>{traceResult.wallThickPx}px</strong> · ước tính{' '}
+              <strong>
+                {traceResult.widthM} × {traceResult.depthM} m
+              </strong>{' '}
+              ({traceResult.wallCount} tường, {traceResult.openingCount} cửa, {traceResult.roomCount} phòng).
+            </p>
+            {traceResult.scaleSource === 'heuristic_clamped' && (
+              <p className="text-[10px] leading-snug text-[#8a4b10]">
+                Ảnh vẽ nét tường dày hơn thực tế — bạn có thể nhập chiều dài hoặc bề ngang nhà (m) bên dưới để khớp hơn.
+              </p>
+            )}
+            <div className="grid grid-cols-3 gap-1">
+              {[0.1, 0.15, 0.2].map((wt) => (
+                <button
+                  key={wt}
+                  onClick={() => onTraceWallMChange(wt)}
+                  className={`rounded-md border py-1 text-[10px] font-semibold ${
+                    Math.abs(traceWallM - wt) < 0.005
+                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                      : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                  }`}
+                >
+                  Tường {Math.round(wt * 1000)}mm
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="block text-[10px] text-[var(--mute)]">
+                Chiều dài nhà (m)
+                <input
+                  type="number"
+                  min={2}
+                  max={60}
+                  step={0.1}
+                  value={traceWidthM}
+                  onChange={(e) => onTraceWidthMChange(e.target.value)}
+                  placeholder={`${traceResult.widthM}`}
+                  className="mt-0.5 w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+              <label className="block text-[10px] text-[var(--mute)]">
+                Bề ngang nhà (m)
+                <input
+                  type="number"
+                  min={2}
+                  max={40}
+                  step={0.1}
+                  value={traceDepthM}
+                  onChange={(e) => onTraceDepthMChange(e.target.value)}
+                  placeholder={`${traceResult.depthM}`}
+                  className="mt-0.5 w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+            </div>
+            <input
+              type="text"
+              value={traceName}
+              onChange={(e) => onTraceNameChange(e.target.value)}
+              placeholder="Tên mặt bằng (vd: Nhà phố Q7)"
+              className="w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              onClick={onBuildFromTrace}
+              className="w-full rounded-lg bg-[var(--accent)] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+            >
+              Tự dựng mặt bằng &amp; Lưu
+            </button>
+          </div>
+        )}
+        {!bg && (
+          <p className="mt-1.5 text-[11px] leading-snug text-[var(--mute)]">
+            Tải ảnh/PDF bản vẽ để app tự đo tỷ lệ, tách tầng, dựng tường/phòng và lưu vào thư viện (không cần chuẩn bị file JSON).
+          </p>
+        )}
       </div>
 
       <hr className="border-[var(--line)]" />
@@ -370,9 +485,76 @@ export const EditPanel: React.FC<EditPanelProps> = ({
 
       <hr className="border-[var(--line)]" />
 
-      {/* Save / Open JSON */}
-      <div className="space-y-2">
-        <h3 className="text-xs font-semibold text-[var(--mute)]">Lưu / mở mặt bằng</h3>
+      {/* Saved Plans Library + JSON export/backup */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mute)]">
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>Thư viện mặt bằng ({savedPlans.length})</span>
+          </h3>
+          <button
+            onClick={onSaveCurrentToLibrary}
+            className="flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+          >
+            <BookmarkPlus className="h-3 w-3" /> Lưu bản này
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={onLoadTownhouse3F}
+            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+          >
+            Mẫu nhà phố 3 tầng
+          </button>
+          <button
+            onClick={onResetSample}
+            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+          >
+            Mẫu C-16
+          </button>
+        </div>
+
+        {savedPlans.length > 0 ? (
+          <div className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+            {savedPlans.map((entry) => (
+              <div
+                key={entry.id}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-white px-2 py-1.5"
+              >
+                <button
+                  onClick={() => onOpenSavedPlan(entry)}
+                  className="min-w-0 flex-1 text-left"
+                  title="Mở mặt bằng này"
+                >
+                  <div className="truncate text-[11px] font-semibold text-[var(--ink)]">{entry.name}</div>
+                  <div className="text-[10px] tabular-nums text-[var(--mute)]">
+                    {entry.levelCount} tầng · {entry.widthM} × {entry.depthM} m
+                  </div>
+                </button>
+                <button
+                  onClick={() => onExportSavedPlan(entry)}
+                  title="Xuất JSON sao lưu"
+                  className="rounded p-1 text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => onDeleteSavedPlan(entry.id)}
+                  title="Xóa khỏi thư viện"
+                  className="rounded p-1 text-[#b42318]/80 hover:bg-red-50 hover:text-[#b42318]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-lg bg-[var(--surface-muted)] px-2.5 py-2 text-[11px] text-[var(--mute)]">
+            Chưa có mặt bằng tự lưu. Dựng từ ảnh/PDF hoặc bấm “Lưu bản này” để dùng lại sau.
+          </p>
+        )}
+
         <input
           ref={planFileRef}
           type="file"
@@ -384,54 +566,55 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             e.target.value = '';
           }}
         />
-        <textarea
-          rows={3}
-          value={jsonText}
-          onChange={(e) => setJsonText(e.target.value)}
-          placeholder="Dán mã JSON mặt bằng vào đây rồi bấm Nạp mã…"
-          className="w-full rounded-lg border border-[var(--line)] bg-white p-2 text-[11px] font-mono outline-none focus:border-[var(--accent)]"
-        />
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => planFileRef.current?.click()}
-            className="flex items-center justify-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
-          >
-            <Upload className="h-3 w-3" /> Mở file .json
-          </button>
           <button
             onClick={onDownloadJson}
             className="flex items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
           >
-            <Download className="h-3 w-3" /> Tải .json
+            <Download className="h-3 w-3" /> Xuất .json
           </button>
           <button
-            onClick={() => {
-              setJsonText(JSON.stringify(plan));
-              onCopyJson();
-            }}
-            className="flex items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+            onClick={() => setShowJsonTools((v) => !v)}
+            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
           >
-            <Copy className="h-3 w-3" /> Sao chép mã
-          </button>
-          <button
-            onClick={() => onImportJsonText(jsonText)}
-            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
-          >
-            Nạp mã
-          </button>
-          <button
-            onClick={onLoadTownhouse3F}
-            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-          >
-            Nhà phố 3 tầng
-          </button>
-          <button
-            onClick={onResetSample}
-            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
-          >
-            Mẫu C-16
+            {showJsonTools ? 'Ẩn sao lưu JSON' : 'Khôi phục JSON'}
           </button>
         </div>
+
+        {showJsonTools && (
+          <div className="space-y-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface-muted)]/60 p-2">
+            <textarea
+              rows={2}
+              value={jsonText}
+              onChange={(e) => setJsonText(e.target.value)}
+              placeholder="Dán mã JSON sao lưu vào đây…"
+              className="w-full rounded-md border border-[var(--line)] bg-white p-1.5 text-[10px] font-mono outline-none focus:border-[var(--accent)]"
+            />
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                onClick={() => planFileRef.current?.click()}
+                className="flex items-center justify-center gap-1 rounded-md border border-[var(--line)] bg-white py-1 text-[10px] font-medium hover:bg-[var(--surface-muted)]"
+              >
+                <Upload className="h-3 w-3" /> Mở .json
+              </button>
+              <button
+                onClick={() => {
+                  setJsonText(JSON.stringify(plan));
+                  onCopyJson();
+                }}
+                className="flex items-center justify-center gap-1 rounded-md border border-[var(--line)] bg-white py-1 text-[10px] font-medium hover:bg-[var(--surface-muted)]"
+              >
+                <Copy className="h-3 w-3" /> Chép mã
+              </button>
+              <button
+                onClick={() => onImportJsonText(jsonText)}
+                className="rounded-md border border-[var(--line)] bg-white py-1 text-[10px] font-medium hover:bg-[var(--surface-muted)]"
+              >
+                Nạp mã
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
