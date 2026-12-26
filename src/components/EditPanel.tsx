@@ -48,6 +48,8 @@ interface EditPanelProps {
   onResetSample: () => void;
   onCopyJson: () => void;
   onImportJsonText: (txt: string) => void;
+  onImportPlanFile: (file: File) => void;
+  onLoadTownhouse3F: () => void;
   onDownloadJson: () => void;
 }
 
@@ -89,12 +91,15 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   onResetSample,
   onCopyJson,
   onImportJsonText,
+  onImportPlanFile,
+  onLoadTownhouse3F,
   onDownloadJson,
 }) => {
   const [jsonText, setJsonText] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
   const bgFileRef = useRef<HTMLInputElement | null>(null);
+  const planFileRef = useRef<HTMLInputElement | null>(null);
 
   const ls = levelsOf(plan);
   const act = activeIdx(plan);
@@ -250,6 +255,11 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <span className="tabular-nums w-8 text-right">{Math.round(bgAlpha * 100)}%</span>
           </label>
         )}
+        <p className="mt-1.5 text-[11px] leading-snug text-[var(--mute)]">
+          Ảnh/PDF chỉ làm nền để đồ lại từng tầng. Để mở bản vẽ nhiều tầng đã dựng sẵn, dùng{' '}
+          <strong className="font-semibold text-[var(--ink)]">Mở file .json</strong> hoặc chọn{' '}
+          <strong className="font-semibold text-[var(--ink)]">Nhà phố 3 tầng</strong> bên dưới.
+        </p>
       </div>
 
       <hr className="border-[var(--line)]" />
@@ -363,6 +373,17 @@ export const EditPanel: React.FC<EditPanelProps> = ({
       {/* Save / Open JSON */}
       <div className="space-y-2">
         <h3 className="text-xs font-semibold text-[var(--mute)]">Lưu / mở mặt bằng</h3>
+        <input
+          ref={planFileRef}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onImportPlanFile(f);
+            e.target.value = '';
+          }}
+        />
         <textarea
           rows={3}
           value={jsonText}
@@ -371,6 +392,18 @@ export const EditPanel: React.FC<EditPanelProps> = ({
           className="w-full rounded-lg border border-[var(--line)] bg-white p-2 text-[11px] font-mono outline-none focus:border-[var(--accent)]"
         />
         <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={() => planFileRef.current?.click()}
+            className="flex items-center justify-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+          >
+            <Upload className="h-3 w-3" /> Mở file .json
+          </button>
+          <button
+            onClick={onDownloadJson}
+            className="flex items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+          >
+            <Download className="h-3 w-3" /> Tải .json
+          </button>
           <button
             onClick={() => {
               setJsonText(JSON.stringify(plan));
@@ -387,10 +420,10 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             Nạp mã
           </button>
           <button
-            onClick={onDownloadJson}
-            className="flex items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+            onClick={onLoadTownhouse3F}
+            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
           >
-            <Download className="h-3 w-3" /> Tải .json
+            Nhà phố 3 tầng
           </button>
           <button
             onClick={onResetSample}

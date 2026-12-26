@@ -10,6 +10,8 @@ import type {
   RoomUse,
 } from '../types/app';
 
+export { sampleTownhouse3F } from './townhouse3f';
+
 export const SLAB_THICK = 0.15;
 
 export const USES: Record<RoomUse, [string, RoomFloor]> = {

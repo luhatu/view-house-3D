@@ -19,6 +19,7 @@ import {
   isMulti,
   levelsOf,
   sampleC16,
+  sampleTownhouse3F,
   toMultiPlan,
   validPlan,
 } from './core/plan';
@@ -204,13 +205,24 @@ export default function App() {
     const onOver = (e: DragEvent) => {
       if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
     };
-    const onDrop = (e: DragEvent) => {
+    const onDrop = async (e: DragEvent) => {
       e.preventDefault();
       dragDepthRef.current = 0;
       setDropActive(false);
-      if (e.dataTransfer?.files?.length) {
-        handleImportStyleFiles(e.dataTransfer.files);
+      const files = e.dataTransfer?.files;
+      if (!files?.length) return;
+      if (files.length === 1 && files[0].name.toLowerCase().endsWith('.json')) {
+        try {
+          const parsed = JSON.parse(await files[0].text());
+          if (validPlan(parsed)) {
+            applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${files[0].name}.`);
+            return;
+          }
+        } catch {
+          // fall through to style importer for error reporting
+        }
       }
+      handleImportStyleFiles(files);
     };
     window.addEventListener('dragenter', onEnter);
     window.addEventListener('dragleave', onLeave);
@@ -512,20 +524,36 @@ export default function App() {
     }
   };
 
+  const applyLoadedPlan = (loaded: Plan, note: string) => {
+    clearOptions();
+    setPlan((prev) => {
+      histRef.current.push(JSON.stringify(prev));
+      return loaded;
+    });
+    setCanUndo(true);
+    setSelected(null);
+    setWalkLevel(0);
+    setResetViewSignal((n) => n + 1);
+    setEditMessage(note);
+  };
+
   const handleImportJsonText = (txt: string) => {
     try {
       const parsed = JSON.parse(txt);
       if (!validPlan(parsed)) throw new Error('Invalid');
-      clearOptions();
-      histRef.current.push(JSON.stringify(plan));
-      setCanUndo(true);
-      setPlan(parsed);
-      setSelected(null);
-      setWalkLevel(0);
-      setResetViewSignal((n) => n + 1);
-      setEditMessage('Đã nạp mặt bằng thành công.');
+      applyLoadedPlan(parsed, 'Đã nạp mặt bằng thành công.');
     } catch {
       setEditMessage('Mã JSON mặt bằng không đúng định dạng.');
+    }
+  };
+
+  const handleImportPlanFile = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!validPlan(parsed)) throw new Error('Invalid');
+      applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${file.name}.`);
+    } catch {
+      setEditMessage('File .json không đúng cấu trúc mặt bằng (walls/openings/rooms/items hoặc levels).');
     }
   };
 
@@ -661,6 +689,11 @@ export default function App() {
         }}
         onCopyJson={handleCopyJson}
         onImportJsonText={handleImportJsonText}
+        onImportPlanFile={handleImportPlanFile}
+        onLoadTownhouse3F={() => {
+          setBg(null);
+          applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng (Trệt – Lầu 1 – Sân thượng).');
+        }}
         onDownloadJson={handleDownloadJson}
       />
     ) : (
@@ -856,7 +889,7 @@ export default function App() {
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[#1b5e4e]/12">
             <Upload className="h-8 w-8 text-[var(--accent)]" />
             <p className="font-display text-base font-semibold text-[var(--accent)]">
-              Thả file .json vào đây để gộp phong cách
+              Thả file .json vào đây (mặt bằng hoặc phong cách)
             </p>
           </div>
         )}
