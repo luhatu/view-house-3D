@@ -40,7 +40,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'japandi',
     name: 'Japandi',
-    desc: 'Gỗ sáng, be và trắng ấm, đồ thấp, ít chi tiết.',
+    desc: 'Gỗ sáng, be và trắng ấm, đồ thấp, ít chi tiết, điểm cây xanh tinh giản.',
     colors: {
       wall: '#eee8dd',
       floor: '#c9a87e',
@@ -63,12 +63,13 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'cau',
     },
-    decor: { rug: 'tron_mau', curtain: 'voan', plants: 'it', art: 'truu_tuong' },
+    decor: { rug: 'tron_mau', curtain: 'voan', plants: 'vua', art: 'truu_tuong' },
     layout: {
       density: 'it',
       notes: [
         'Ưu tiên khoảng trống thoáng, đồ nội thất dáng thấp.',
         'Hạn chế chi tiết rườm rà, giữ bảng màu ấm trung tính.',
+        'Điểm thêm chậu cây lá thưa và góc mảng xanh tối giản gần cửa sổ hoặc ban công.',
       ],
     },
     suy_doan: [],
@@ -77,7 +78,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'scandi',
     name: 'Scandinavian',
-    desc: 'Trắng và xám nhạt, gỗ sồi, điểm xanh pastel.',
+    desc: 'Trắng và xám nhạt, gỗ sồi, điểm xanh pastel và cây xanh trong nhà.',
     colors: {
       wall: '#f5f5f2',
       floor: '#dcc29c',
@@ -100,12 +101,13 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'vien_khung',
       lamp: 'chup_non',
     },
-    decor: { rug: 'hoa_van', curtain: 'voan', plants: 'vua', art: 'anh_khung' },
+    decor: { rug: 'hoa_van', curtain: 'voan', plants: 'nhieu', art: 'anh_khung' },
     layout: {
       density: 'vua',
       notes: [
         'Tận dụng ánh sáng tự nhiên với rèm voan mỏng.',
         'Phối gỗ sồi sáng cùng các điểm nhấn xanh pastel nhẹ.',
+        'Bố trí chậu cây xanh và kệ cây nhỏ đón sáng tự nhiên tạo mảng xanh tươi mát.',
       ],
     },
     suy_doan: [],
@@ -114,7 +116,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'modern',
     name: 'Hiện đại tối giản',
-    desc: 'Trắng, ghi, đen. Mảng phẳng, tủ kín.',
+    desc: 'Trắng, ghi, đen. Mảng phẳng, tủ kín và mảng xanh gọn gàng.',
     colors: {
       wall: '#ececec',
       floor: '#8d857c',
@@ -137,12 +139,13 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'thanh_ngang',
     },
-    decor: { rug: 'vien', curtain: 'rem_cuon', plants: 'it', art: 'truu_tuong' },
+    decor: { rug: 'vien', curtain: 'rem_cuon', plants: 'vua', art: 'truu_tuong' },
     layout: {
       density: 'it',
       notes: [
         'Tủ kịch trần phẳng, cất đồ gọn gàng phía sau cánh kín.',
         'Nhấn mạnh đường nét vuông vức và tương phản trắng - ghi - đen.',
+        'Tạo mảng xanh điểm nhấn gọn gàng bằng chậu cây dáng đứng hoặc khung cây tường.',
       ],
     },
     suy_doan: [],
@@ -151,7 +154,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'indochine',
     name: 'Indochine',
-    desc: 'Gỗ nâu đậm, mây đan, xanh rêu, vàng nghệ.',
+    desc: 'Gỗ nâu đậm, mây đan, xanh rêu, vàng nghệ và mảng xanh nhiệt đới.',
     colors: {
       wall: '#efe3c6',
       floor: '#7a4a2b',
@@ -179,7 +182,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       density: 'nhieu',
       notes: [
         'Kết hợp gỗ tối màu với cánh mây đan và gạch bông cổ điển.',
-        'Bố trí nhiều cây xanh nhiệt đới ở phòng khách và lô gia.',
+        'Bố trí nhiều cây xanh nhiệt đới và mảng xanh lá bản lớn ở phòng khách và lô gia.',
       ],
     },
     suy_doan: [],
@@ -188,7 +191,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'wabi',
     name: 'Wabi-sabi',
-    desc: 'Màu đất, sơn hiệu ứng, vải thô, gỗ mộc.',
+    desc: 'Màu đất, sơn hiệu ứng, vải thô, gỗ mộc và mảng xanh gốm tự nhiên.',
     colors: {
       wall: '#d9cbb8',
       floor: '#9c8266',
@@ -217,6 +220,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       notes: [
         'Ưu tiên bề mặt thô mộc, hạn chế kim loại bóng.',
         'Sử dụng đồ dáng thấp, góc bo mềm tự nhiên.',
+        'Kết hợp cây cảnh mộc và mảng xanh chậu gốm thô gần góc đón nắng.',
       ],
     },
     suy_doan: [],
@@ -225,7 +229,7 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
   {
     id: 'hien-dai-go-sang-da-nang',
     name: 'Hiện đại gỗ sáng đa năng',
-    desc: 'Trắng ấm, gỗ sồi sáng, vải xám nâu, điểm đen; đồ âm tường tiết kiệm diện tích.',
+    desc: 'Trắng ấm, gỗ sồi sáng, vải xám nâu, điểm đen; đồ âm tường tiết kiệm diện tích kèm cây xanh.',
     colors: {
       wall: '#f1ede8',
       floor: '#e4d8c8',
@@ -248,16 +252,57 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'thanh_ngang',
     },
-    decor: { rug: 'tron_mau', curtain: 'vai_day', plants: 'it', art: 'anh_khung' },
+    decor: { rug: 'tron_mau', curtain: 'vai_day', plants: 'vua', art: 'anh_khung' },
     layout: {
       density: 'vua',
       notes: [
         'Dùng giường gấp âm tủ để ban ngày phòng ngủ thành phòng khách.',
         'Tủ kịch trần, xen kệ mở có đèn hắt để vừa cất đồ vừa trang trí.',
         'Bếp một dãy thẳng, tủ lạnh đặt trong khung gỗ ở cuối dãy.',
+        'Bổ sung cây xanh nhỏ trên kệ mở LED và mảng xanh gọn ở ban công.',
       ],
     },
     suy_doan: [],
+    can_bo_sung: [],
+  },
+  {
+    id: 'hien-dai-am-lam-song',
+    name: 'Hiện đại ấm lam sóng',
+    desc: 'Gỗ óc chó nâu trầm, vách lam sóng trắng kem, đèn LED hắt khe, đá vân mây và điểm cam đất kèm mảng xanh trong nhà.',
+    colors: {
+      wall: '#ebe5dc',
+      floor: '#8f6b4e',
+      wood: '#694a34',
+      sofa: '#a2968b',
+      accent: '#b86743',
+      metal: '#1f1e20',
+      counter: '#272524',
+      tile: '#bdb5a9',
+    },
+    materials: { floor: 'go_thang', wall: 'op_go', fabric: 'vai_tho', counter: 'da_van' },
+    furniture: {
+      sofa: 'module_thap',
+      coffeeTable: 'tron',
+      tvUnit: 'treo_tuong',
+      diningTable: 'oval',
+      chair: 'boc_nem',
+      bed: 'dau_boc_nem',
+      wardrobe: 'nan_go',
+      kitchenCabinet: 'nan_go',
+      lamp: 'thanh_ngang',
+    },
+    decor: { rug: 'hoa_van', curtain: 'vai_day', plants: 'nhieu', art: 'anh_khung' },
+    layout: {
+      density: 'nhieu',
+      notes: [
+        'Phối vách lam sóng trắng kem với gỗ óc chó nâu trầm, nhấn đèn LED hắt khe dọc và đèn ray nam châm đen trên trần.',
+        'Sofa module thấp màu be xám kết hợp gối cam đất, bàn trà tròn đá đen và thảm loang hiện đại.',
+        'Bếp hai tầng trên be nhạt lam sóng - dưới gỗ óc chó, kính/đá ốp trắng vân mây, lò nướng âm tủ và tủ lạnh màu champagne.',
+        'Phòng tắm dùng gương tròn hắt LED, tủ lavabo gỗ óc chó bo cong mặt đá trắng và vách tắm kính viền đen.',
+        'Bố trí kệ gỗ LED tích hợp cây rủ xanh tươi, chậu cây nhiệt đới góc phòng khách và mảng xanh ban công.',
+      ],
+    },
+    suy_doan: ['furniture.tvUnit'],
     can_bo_sung: [],
   },
 ];

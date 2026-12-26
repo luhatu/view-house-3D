@@ -245,6 +245,161 @@ function roundedPanel(
   return addMesh(p, geo, m, x, y + hh, z, false);
 }
 
+function flutedFeatureWall(
+  ctx: BuildContext,
+  p: THREE.Object3D,
+  totalW: number,
+  h: number,
+  zBack: number,
+  withSconce = true,
+): void {
+  const { pal, pool, night } = ctx;
+  const creamMat = pool.mat('#ede7de', { roughness: 0.88 });
+  const walnutMat = pool.mat(pal.wood, { map: pal.grain, roughness: 0.62 });
+  const blk = pool.mat('#1c1b1d', { metalness: 0.6, roughness: 0.32 });
+  const led = pool.mat('#fff1d2', { emissive: '#ffcb7e', emissiveIntensity: night ? 2.1 : 0.85, roughness: 0.2 });
+
+  const whiteW = totalW * 0.64;
+  const walW = totalW - whiteW;
+  const whiteCx = -totalW / 2 + whiteW / 2;
+  const walCx = totalW / 2 - walW / 2;
+
+  // Base backing panels
+  box(p, whiteW, h, 0.018, creamMat, whiteCx, 0, zBack + 0.009);
+  box(p, walW, h, 0.022, walnutMat, walCx, 0, zBack + 0.011);
+
+  // Vertical white flutes
+  const nW = Math.max(8, Math.floor(whiteW / 0.065));
+  const stepW = whiteW / nW;
+  for (let i = 0; i < nW; i++) {
+    box(p, stepW * 0.56, h, 0.016, creamMat, -totalW / 2 + stepW * (i + 0.5), 0, zBack + 0.024);
+  }
+  // Vertical walnut flutes on inner strip of walnut section
+  const nWal = Math.max(4, Math.floor((walW * 0.62) / 0.055));
+  const stepWal = (walW * 0.62) / nWal;
+  for (let i = 0; i < nWal; i++) {
+    box(p, stepWal * 0.55, h, 0.014, walnutMat, walCx - walW / 2 + stepWal * (i + 0.5), 0, zBack + 0.026);
+  }
+  // Warm vertical recessed LED cove strip separating white flutes & walnut panel
+  box(p, 0.018, h - 0.04, 0.014, led, -totalW / 2 + whiteW, 0.02, zBack + 0.016);
+
+  // Sleek linear matte-black vertical wall sconce
+  if (withSconce) {
+    const sx = walCx + walW * 0.08;
+    box(p, 0.016, 0.72, 0.018, blk, sx, 1.32, zBack + 0.04);
+    box(p, 0.01, 0.68, 0.01, led, sx, 1.34, zBack + 0.032);
+    box(p, 0.08, 0.1, 0.03, blk, sx, 1.62, zBack + 0.036);
+  }
+}
+
+export function buildTrailingVine(
+  p: THREE.Object3D,
+  pool: MaterialPool,
+  x: number,
+  y: number,
+  z: number,
+  len = 0.55,
+  strands = 3,
+): void {
+  const leafDark = pool.mat('#3f6438', { roughness: 0.75 });
+  const leafMid = pool.mat('#587f47', { roughness: 0.75 });
+  for (let s = 0; s < strands; s++) {
+    const ox = (s - (strands - 1) / 2) * 0.065;
+    const sl = len * (0.7 + ((s * 37) % 10) / 25);
+    const steps = Math.max(4, Math.floor(sl / 0.085));
+    for (let i = 0; i < steps; i++) {
+      const ly = y - i * 0.08;
+      const lx = x + ox + Math.sin(i * 1.1 + s) * 0.02;
+      const lz = z + Math.cos(i * 0.9 + s) * 0.016;
+      const lf = addMesh(
+        p,
+        new THREE.SphereGeometry(0.034, 6, 5),
+        i % 2 ? leafDark : leafMid,
+        lx,
+        ly,
+        lz,
+        false,
+      );
+      lf.scale.set(1.25, 0.45, 0.85);
+      lf.rotation.set(0.5, s + i * 0.8, (i % 2 ? 1 : -1) * 0.35);
+    }
+  }
+}
+
+export function buildWallGreenPanel(
+  ctx: BuildContext,
+  p: THREE.Object3D,
+  w: number,
+  h: number,
+  depth = 0.06,
+): void {
+  const { pal, pool, night } = ctx;
+  const frameMat = pool.mat(pal.wood, { map: pal.grain });
+  const moss = pool.mat('#3e5f36', { roughness: 0.95 });
+  const leafA = pool.mat('#4e7741', { roughness: 0.78 });
+  const leafB = pool.mat('#6c9253', { roughness: 0.72 });
+  const led = pool.mat('#fff2d6', { emissive: '#ffcf86', emissiveIntensity: night ? 1.5 : 0.45 });
+
+  // Framed planter backing
+  box(p, w, h, depth * 0.5, frameMat, 0, 0, 0);
+  box(p, Math.max(0.1, w - 0.07), Math.max(0.1, h - 0.07), 0.018, moss, 0, 0.035, depth * 0.25);
+  box(p, w - 0.08, 0.012, 0.015, led, 0, h - 0.04, depth * 0.38);
+
+  // Layered foliage tufts across the vertical green panel
+  const cols = Math.max(3, Math.round(w / 0.14));
+  const rows = Math.max(3, Math.round(h / 0.16));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lx = -w / 2 + 0.09 + ((w - 0.18) * c) / Math.max(1, cols - 1);
+      const ly = 0.09 + ((h - 0.18) * r) / Math.max(1, rows - 1);
+      const sz = 0.045 + ((r * 7 + c * 3) % 4) * 0.01;
+      const lf = addMesh(
+        p,
+        new THREE.SphereGeometry(sz, 7, 5),
+        (r + c) % 2 ? leafA : leafB,
+        lx + Math.sin(r * 2 + c) * 0.015,
+        ly,
+        depth * 0.46 + ((r + c) % 3) * 0.012,
+        false,
+      );
+      lf.scale.set(1.2, 0.9, 0.55);
+    }
+  }
+}
+
+export function buildLushPlant(
+  p: THREE.Object3D,
+  pool: MaterialPool,
+  potColor: string,
+  radius: number,
+  scale = 1,
+  tall = false,
+): void {
+  const pg = new THREE.Group();
+  pg.scale.setScalar(scale);
+  p.add(pg);
+  cyl(pg, radius, radius * 0.72, 0.34, pool.mat(potColor, { roughness: 0.72 }));
+  cyl(pg, radius * 0.88, radius * 0.88, 0.016, pool.mat('#3a3026', { roughness: 0.95 }), 0, 0.326);
+  const stemH = tall ? 0.76 : 0.54;
+  cyl(pg, 0.012, 0.02, stemH, pool.mat('#4e5d3a'), 0, 0.33);
+  const count = tall ? 22 : 18;
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.399;
+    const h = stemH * 0.78 + (i % 7) * (tall ? 0.11 : 0.08);
+    const rr = 0.05 + (i % 3) * (tall ? 0.085 : 0.065);
+    const l = addMesh(
+      pg,
+      new THREE.SphereGeometry(tall ? 0.115 : 0.095, 9, 7),
+      pool.mat(i % 3 === 0 ? '#3f6336' : i % 2 ? '#527846' : '#6b9157', { roughness: 0.74 }),
+      Math.cos(a) * rr,
+      h,
+      Math.sin(a) * rr,
+    );
+    l.scale.set(1.18, 0.25, 0.62);
+    l.rotation.set(0.38 * Math.sin(a), -a, 0.44);
+  }
+}
+
 export function buildFurniture(
   ctx: BuildContext,
   g: THREE.Group,
@@ -256,6 +411,7 @@ export function buildFurniture(
   const wood = () => pool.mat(pal.wood, { map: pal.grain });
   const metal = (m = 0.55, r = 0.35) => pool.mat(pal.metal, { metalness: m, roughness: r });
   const isLightWoodMulti = pal.st.id === 'hien-dai-go-sang-da-nang';
+  const isWarmFluted = pal.st.id === 'hien-dai-am-lam-song';
   const warmLed = () =>
     pool.mat('#fff3d6', { emissive: '#ffcf86', emissiveIntensity: night ? 1.85 : 0.65, roughness: 0.3 });
   const glossyWhite = () => pool.mat('#f8f6f2', { roughness: 0.16, metalness: 0.04 });
@@ -346,6 +502,16 @@ export function buildFurniture(
       const k = pal.st.furniture.coffeeTable;
       const top = wood();
       const cnt = pool.mat(pal.counter, { roughness: 0.3 });
+      if (isWarmFluted) {
+        // Glossy dark veined marble round coffee table with black sculptural cylinder pedestal
+        const r = Math.min(w, d) / 2;
+        const darkMarble = pool.mat('#1e1d1e', { map: pal.cntTex, roughness: 0.14, metalness: 0.22 });
+        cyl(g, r, r, 0.04, darkMarble, 0, 0.34, 0, 40);
+        cyl(g, r * 0.48, r * 0.54, 0.34, pool.mat('#19181a', { roughness: 0.35, metalness: 0.3 }), 0, 0, 0, 28);
+        cyl(g, 0.045, 0.036, 0.18, pool.mat('#2e2b29', { roughness: 0.4 }), 0.08, 0.38, 0.02);
+        box(g, 0.22, 0.032, 0.16, pool.mat('#ebe5dc'), -0.1, 0.38, -0.05);
+        break;
+      }
       if (isLightWoodMulti) {
         // Rectangular matte-white top with light-oak tapered wooden legs & lower tray
         soft(g, w * 0.96, 0.042, d * 0.96, glossyWhite(), 0, 0.36, 0, 0.015);
@@ -452,6 +618,31 @@ export function buildFurniture(
       const k = pal.st.furniture.diningTable;
       const th = Math.max(0.6, d - 0.62);
       const m = wood();
+      if (isWarmFluted) {
+        // Oval dark marble dining table with sculpted pedestals & alternating taupe/terracotta curved chairs
+        const darkMarble = pool.mat('#242223', { map: pal.cntTex, roughness: 0.16, metalness: 0.2 });
+        const top = cyl(g, 0.5, 0.5, 0.042, darkMarble, 0, 0.72, 0, 40);
+        top.scale.set(w, 1, th);
+        for (const i of [-1, 1]) cyl(g, 0.09, 0.11, 0.72, pool.mat('#1d1c1d', { roughness: 0.38 }), i * w * 0.26, 0, 0, 20);
+        const places: [number, number, number, string][] = [
+          [-w * 0.22, -th / 2 - 0.1, 0, pal.acc],
+          [w * 0.22, -th / 2 - 0.1, 0, pal.sofa],
+          [-w * 0.22, th / 2 + 0.1, Math.PI, pal.sofa],
+          [w * 0.22, th / 2 + 0.1, Math.PI, pal.acc],
+        ];
+        for (const [cx, cz, fa, col] of places) {
+          const ch = new THREE.Group();
+          ch.position.set(cx, 0, cz);
+          ch.rotation.y = fa;
+          g.add(ch);
+          legs(ch, 0.38, 0.38, 0.44, wood(), 0.017);
+          const sm = fabricMat(ctx, col);
+          soft(ch, 0.43, 0.08, 0.43, sm, 0, 0.42, 0, 0.035);
+          soft(ch, 0.42, 0.36, 0.065, sm, 0, 0.49, -0.18, 0.035);
+        }
+        cyl(g, 0.08, 0.05, 0.09, pool.mat('#d9d1c7', { roughness: 0.45 }), 0, 0.762);
+        break;
+      }
       if (k === 'tron') {
         const r = Math.min(w, th) / 2;
         cyl(g, r, r, 0.045, m, 0, 0.72, 0, 36);
@@ -522,6 +713,12 @@ export function buildFurniture(
         soft(g, w + 0.04, hdH, 0.08, m, 0, 0.14, -d / 2 + 0.04, 0.025);
       }
       const matY = baseY + baseH - 0.02;
+      if (isWarmFluted) {
+        // Signature white fluted + walnut fluted full-height accent wall with warm LED cove behind bed
+        flutedFeatureWall(ctx, g, Math.max(w + 0.85, 2.35), (lv.ceil || 3) - 0.08, -d / 2, true);
+        // Upholstered taupe bed base & terracotta accent pillows
+        soft(g, w, 0.26, d, f, 0, 0.01, 0, 0.03);
+      }
       if (isLightWoodMulti) {
         // Murphy / fold-up wall-bed surround with headboard niche, wood shelf & glossy white overhead cabinets
         const H = (lv.ceil || 3) - 0.08;
@@ -552,6 +749,9 @@ export function buildFurniture(
       soft(g, w - 0.04, 0.09, d * 0.62, f, 0, matY + 0.18, d * 0.17, 0.04);
       soft(g, w - 0.02, 0.04, 0.45, fabricMat(ctx, pal.acc), 0, matY + 0.25, d * 0.3, 0.015);
       for (const i of [-1, 1]) soft(g, w * 0.38, 0.15, 0.4, white, i * w * 0.23, matY + 0.21, -d / 2 + 0.36, 0.07);
+      if (isWarmFluted) {
+        for (const i of [-1, 1]) soft(g, 0.34, 0.26, 0.09, fabricMat(ctx, pal.acc), i * 0.26, matY + 0.21, -d / 2 + 0.56, 0.04);
+      }
       break;
     }
 
@@ -602,6 +802,30 @@ export function buildFurniture(
     }
 
     case 'fridge': {
+      if (isWarmFluted) {
+        // Champagne/taupe fridge + stacked black oven/microwave inside full-height greige cabinet surround
+        const H = (lv.ceil || 3) - 0.08;
+        const greige = pool.mat('#d6cec4', { roughness: 0.45 });
+        const champ = pool.mat('#b9aa9a', { metalness: 0.48, roughness: 0.24 });
+        const blk = pool.mat('#19191b', { metalness: 0.5, roughness: 0.18 });
+        for (const s of [-1, 1]) box(g, 0.032, H, d, greige, s * (w / 2 - 0.016), 0, 0);
+        box(g, w, 0.035, d, greige, 0, H - 0.035, 0);
+        const fw = w - 0.08;
+        box(g, fw, 1.84, d - 0.03, champ, 0, 0, -0.012);
+        for (const [y, h] of [
+          [0.02, 0.62],
+          [0.66, 1.16],
+        ]) {
+          box(g, fw - 0.01, h, 0.022, champ, 0, y, d / 2 - 0.012);
+          box(g, 0.014, h * 0.42, 0.022, blk, -fw / 2 + 0.05, y + h * 0.28, d / 2 + 0.01);
+        }
+        // Overhead greige cabinet up to ceiling
+        if (H - 1.88 > 0.2) {
+          box(g, fw, H - 1.9, d - 0.02, greige, 0, 1.86, -0.01);
+          frontPanels(ctx, g, fw, H - 1.9, d - 0.02, 1.86, 2, greige, 'phang');
+        }
+        break;
+      }
       if (isLightWoodMulti) {
         // Glossy black fridge recessed in a full-height light-oak wood surround with built-in microwave niche
         const H = (lv.ceil || 3) - 0.08;
@@ -652,14 +876,32 @@ export function buildFurniture(
       const m = wood();
       const n = Math.max(2, Math.round(w / 0.55));
       const kk = pal.st.furniture.kitchenCabinet;
-      const cntMat = pool.mat(pal.counter, {
+      const cntMat = pool.mat(isWarmFluted ? '#ece8e1' : pal.counter, {
         map: pal.cntTex,
         roughness: pal.st.materials.counter === 'be_tong' ? 0.85 : pal.st.materials.counter === 'go' ? 0.55 : 0.24,
       });
       box(g, w, 0.08, d - 0.08, pool.mat('#222'), 0, 0, -0.04);
       box(g, w, 0.74, d - 0.02, m, 0, 0.08, -0.01);
-      frontPanels(ctx, g, w, 0.74, d - 0.02, 0.08, n, m, kk);
+      frontPanels(ctx, g, w, 0.74, d - 0.02, 0.08, n, m, isWarmFluted ? 'phang' : kk);
       box(g, w, 0.04, d + 0.02, cntMat, 0, 0.82);
+
+      if (isWarmFluted) {
+        // White marble veined backsplash + warm LED + fluted greige 2-tier upper cabinets
+        box(g, w, 0.66, 0.016, pool.mat('#eeeae3', { map: pal.cntTex, roughness: 0.2 }), 0, 0.86, -d / 2 + 0.008);
+        const upper = new THREE.Group();
+        upper.position.z = -d / 2 + 0.175;
+        g.add(upper);
+        const greige = pool.mat('#d6cec4', { roughness: 0.55 });
+        const t1H = 0.74;
+        const t2H = Math.max(0.2, H - 1.52 - t1H - 0.06);
+        box(upper, w, t1H, 0.34, greige, 0, 1.52, 0);
+        // Subtle fluted panels on upper tier 1
+        frontPanels(ctx, upper, w, t1H, 0.34, 1.52, n, greige, 'nan_go');
+        box(upper, w, t2H, 0.35, greige, 0, 1.52 + t1H + 0.012, 0.005);
+        frontPanels(ctx, upper, w, t2H, 0.35, 1.52 + t1H + 0.012, n, greige, 'phang');
+        box(upper, w - 0.06, 0.014, 0.028, warmLed(), 0, 1.506, 0.08);
+        break;
+      }
 
       if (isLightWoodMulti) {
         // Pale greenish-white tempered glass backsplash + warm under-cabinet LED strip
@@ -736,6 +978,26 @@ export function buildFurniture(
 
     case 'basin': {
       const m = wood();
+      if (isWarmFluted) {
+        // Curved floating walnut vanity + thick white veined-marble integrated basin + backlit circular LED mirror
+        soft(g, w, 0.42, d - 0.04, m, 0, 0.4, -0.02, 0.06);
+        frontPanels(ctx, g, w - 0.06, 0.36, d - 0.03, 0.43, 2, m, 'phang');
+        soft(g, w + 0.02, 0.14, d + 0.02, pool.mat('#edeae4', { map: pal.cntTex, roughness: 0.18 }), 0, 0.79, 0, 0.04);
+        cyl(g, 0.014, 0.018, 0.24, pool.mat('#1d1d1f', { metalness: 0.65, roughness: 0.3 }), 0, 0.92, -d / 2 + 0.07);
+        // Backlit circular LED mirror halo
+        const mR = Math.min(0.42, w * 0.46);
+        addMesh(g, new THREE.CircleGeometry(mR + 0.025, 44), warmLed(), 0, 1.52, -d / 2 + 0.012, false);
+        addMesh(
+          g,
+          new THREE.CircleGeometry(mR, 44),
+          pool.mat('#d2dfe4', { metalness: 0.5, roughness: 0.06, emissive: '#6f858e', emissiveIntensity: 0.25 }),
+          0,
+          1.52,
+          -d / 2 + 0.02,
+          false,
+        );
+        break;
+      }
       box(g, w, 0.4, d - 0.05, m, 0, 0.42, -0.025);
       frontPanels(ctx, g, w, 0.4, d - 0.05, 0.42, 2, m);
       box(g, w, 0.04, d, pool.mat(pal.counter, { roughness: 0.3 }), 0, 0.82);
@@ -770,6 +1032,12 @@ export function buildFurniture(
       box(g, w, 0.012, d, pool.mat(pal.tile, { map: pal.tiles, roughness: 0.4 }), 0, 0.012);
       box(g, 0.012, 1.95, d * 0.55, gl, -w / 2, 0.03, -d * 0.22).castShadow = false;
       box(g, 0.02, 1.98, 0.02, me, -w / 2, 0.02, d * 0.05);
+      if (isWarmFluted) {
+        // Matte black top shower rail & recessed illuminated LED shower niche
+        box(g, w, 0.022, 0.022, me, 0, 1.98, d * 0.05);
+        box(g, w * 0.65, 0.022, 0.08, warmLed(), 0, 1.36, -d / 2 + 0.04);
+        box(g, w * 0.68, 0.025, 0.1, pool.mat(pal.tile, { roughness: 0.4 }), 0, 1.04, -d / 2 + 0.05);
+      }
       cyl(g, 0.012, 0.012, 1.6, me, 0, 0.7, -d / 2 + 0.05);
       cyl(g, 0.13, 0.13, 0.025, me, 0, 2.25, -d / 2 + 0.22);
       box(g, 0.02, 0.02, 0.2, me, 0, 2.27, -d / 2 + 0.12);
@@ -849,11 +1117,12 @@ export function buildFurniture(
     case 'shelf': {
       if (density === 'it') return;
       const m = wood();
-      const h = isLightWoodMulti ? (lv.ceil || 3) - 0.08 : 1.9;
+      const tallShelf = isLightWoodMulti || isWarmFluted;
+      const h = tallShelf ? (lv.ceil || 3) - 0.08 : 1.9;
       for (const i of [-1, 1]) box(g, 0.03, h, d, m, i * (w / 2 - 0.015));
-      box(g, w, h, 0.012, pool.mat(isLightWoodMulti ? '#f1ede8' : pal.wall), 0, 0, -d / 2 + 0.006);
-      const tiers = isLightWoodMulti ? 7 : 6;
-      const led = isLightWoodMulti ? warmLed() : null;
+      box(g, w, h, 0.012, pool.mat(isLightWoodMulti ? '#f1ede8' : isWarmFluted ? '#593d2b' : pal.wall), 0, 0, -d / 2 + 0.006);
+      const tiers = tallShelf ? 7 : 6;
+      const led = tallShelf ? warmLed() : null;
       if (isLightWoodMulti) {
         // Closed warm-white bottom drawer base
         box(g, w - 0.04, 0.36, d - 0.01, glossyWhite(), 0, 0.02, 0.005);
@@ -888,6 +1157,16 @@ export function buildFurniture(
           }
         }
       }
+      // Cascading indoor trailing greenery on shelves for all styles with plants !== 'it'
+      if (pal.st.decor.plants !== 'it') {
+        const vy = h * 0.84;
+        cyl(g, 0.065, 0.05, 0.12, pool.mat('#d6cfc4'), -w * 0.26, vy + 0.02, 0.02);
+        buildTrailingVine(g, pool, -w * 0.26, vy + 0.04, d / 2 - 0.02, isWarmFluted ? 0.85 : 0.55, isWarmFluted ? 4 : 3);
+        if (pal.st.decor.plants === 'nhieu') {
+          cyl(g, 0.06, 0.048, 0.11, pool.mat(pal.acc), w * 0.24, h * 0.56 + 0.02, 0.02);
+          buildTrailingVine(g, pool, w * 0.24, h * 0.56 + 0.04, d / 2 - 0.02, 0.5, 3);
+        }
+      }
       break;
     }
 
@@ -909,42 +1188,25 @@ export function buildFurniture(
     case 'plant': {
       const k = pal.st.decor.plants;
       const cnt = k === 'nhieu' ? 3 : k === 'vua' ? 2 : 1;
-      const spots: [number, number, number][] =
+      const spots: [number, number, number, boolean][] =
         cnt === 1
-          ? [[0, 0, 1]]
+          ? [[0, 0, 1, false]]
           : cnt === 2
             ? [
-                [-0.09, -0.04, 0.95],
-                [0.11, 0.08, 0.65],
+                [-0.09, -0.04, 1.0, true],
+                [0.11, 0.08, 0.68, false],
               ]
             : [
-                [-0.1, -0.05, 1],
-                [0.11, 0.06, 0.72],
-                [0, 0.12, 0.52],
+                [-0.1, -0.05, 1.08, true],
+                [0.11, 0.06, 0.78, false],
+                [0, 0.12, 0.56, false],
               ];
-      for (const [px, pz, sc] of spots) {
-        const pg = new THREE.Group();
-        pg.position.set(px, 0, pz);
-        pg.scale.setScalar(sc);
-        g.add(pg);
-        const r = Math.max(0.12, w * 0.32);
-        cyl(pg, r, r * 0.7, 0.32, pool.mat(pal.st.furniture.chair === 'may' ? '#b98a4e' : pal.acc));
-        cyl(pg, 0.012, 0.018, 0.58, pool.mat('#5a4632'), 0, 0.32);
-        for (let i = 0; i < 18; i++) {
-          const a = i * 2.4;
-          const h = 0.58 + (i % 6) * 0.09;
-          const rr = 0.06 + (i % 3) * 0.065;
-          const l = addMesh(
-            pg,
-            new THREE.SphereGeometry(0.095, 9, 7),
-            pool.mat(i % 2 ? '#4f7045' : '#668a55'),
-            Math.cos(a) * rr,
-            h,
-            Math.sin(a) * rr,
-          );
-          l.scale.set(1, 0.28, 0.65);
-          l.rotation.set(0.3 * Math.sin(a), -a, 0.4);
-        }
+      const potCol = pal.st.furniture.chair === 'may' ? '#b98a4e' : isWarmFluted ? '#694a34' : pal.acc;
+      for (const [px, pz, sc, tall] of spots) {
+        const slot = new THREE.Group();
+        slot.position.set(px, 0, pz);
+        g.add(slot);
+        buildLushPlant(slot, pool, potCol, Math.max(0.11, w * 0.3), sc, tall);
       }
       break;
     }
@@ -955,6 +1217,19 @@ export function buildFurniture(
       const glow = pool.mat('#fff0d0', { emissive: '#ffc873', emissiveIntensity: night ? 1.4 : 0.25 });
       const me = metal();
       const lk = pal.st.furniture.lamp;
+      if (isWarmFluted) {
+        // Minimalist black arched + horizontal linear pendant light over dining area
+        cyl(g, 0.005, 0.005, Math.max(0.1, H - y - 0.48), me, 0, y + 0.48);
+        const arch = addMesh(g, new THREE.TorusGeometry(0.42, 0.012, 8, 36, Math.PI), me, 0, y + 0.06, 0, false);
+        arch.castShadow = false;
+        for (const s of [-1, 1]) {
+          cyl(g, 0.016, 0.016, 0.12, me, s * 0.42, y - 0.06);
+          addMesh(g, new THREE.SphereGeometry(0.016, 10, 8), glow, s * 0.42, y - 0.065, 0, false);
+        }
+        box(g, 0.92, 0.016, 0.022, me, 0, y + 0.1);
+        box(g, 0.88, 0.008, 0.016, glow, 0, y + 0.092);
+        break;
+      }
       if (lk === 'thanh_ngang') {
         for (const i of [-0.3, 0.3]) cyl(g, 0.004, 0.004, Math.max(0.1, H - y), me, i, y);
         box(g, 0.9, 0.04, 0.06, me, 0, y);
@@ -985,6 +1260,23 @@ export function buildFurniture(
     case 'art': {
       const k = pal.st.decor.art;
       if (k === 'khong') return;
+      if (isWarmFluted) {
+        // White fluted + walnut fluted accent wall + vertical warm LED + black sconce + tall monochrome arch art
+        const wallW = Math.max(w + 1.0, 2.25);
+        flutedFeatureWall(ctx, g, wallW, (lv.ceil || 3) - 0.08, -0.02, true);
+        const ax = -wallW * 0.16;
+        const aw = Math.min(0.76, w * 0.56);
+        const ah = 1.08;
+        box(g, aw, ah, 0.022, pool.mat('#1a1b1c'), ax, 1.08, 0.042);
+        box(g, aw - 0.05, ah - 0.05, 0.005, pool.mat('#cdc9c2'), ax, 1.105, 0.054);
+        // Monochrome arched hallway depth motif
+        addMesh(g, new THREE.CircleGeometry((aw - 0.14) / 2, 24, 0, Math.PI), pool.mat('#343332'), ax, 1.78, 0.059, false);
+        box(g, aw - 0.14, 0.65, 0.004, pool.mat('#343332'), ax, 1.13, 0.059);
+        addMesh(g, new THREE.CircleGeometry((aw - 0.3) / 2, 24, 0, Math.PI), pool.mat('#625f5a'), ax, 1.72, 0.062, false);
+        box(g, aw - 0.3, 0.56, 0.003, pool.mat('#625f5a'), ax, 1.15, 0.062);
+        box(g, aw * 0.2, 0.38, 0.003, pool.mat('#e5e0d8'), ax, 1.24, 0.065);
+        break;
+      }
       if (isLightWoodMulti) {
         // Cream rounded-corner wall accent paint panel + crisp 2x2 grid of 4 black & white photo frames
         roundedPanel(g, w + 0.28, 1.55, 0.008, 0.18, pool.mat('#f4ece0', { roughness: 0.94 }), 0, 0.88, -0.006);

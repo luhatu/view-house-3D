@@ -9,7 +9,7 @@ import type {
   Rect,
   UiPrefs,
 } from '../types/app';
-import { box, buildFurniture, cyl } from './furniture';
+import { box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
 import {
   activeIdx,
   bounds,
@@ -24,6 +24,7 @@ import {
   stairExitEdges,
   stairProgress,
   subtractRects,
+  useOf,
 } from './plan';
 import { MaterialPool } from './textures';
 
@@ -451,7 +452,69 @@ export class Engine3D {
         }
       }
 
-      // Ceiling slab + recessed point lights
+      // Automatic non-blocking indoor greenery & vertical green wall panels driven by style decor.plants
+      const potCol = st.furniture.chair === 'may' ? '#b98a4e' : st.id === 'hien-dai-am-lam-song' ? '#694a34' : pal.acc;
+      const spotFree = (px: number, pz: number, pad = 0.24) => {
+        if (lv.items.some((i) => i.type === 'plant' && Math.hypot(i.x - px, i.z - pz) < 0.75)) return false;
+        return !blk.some((r) => px > r.x0 - pad && px < r.x1 + pad && pz > r.z0 - pad && pz < r.z1 + pad);
+      };
+      for (const r of lv.rooms) {
+        const use = useOf(r);
+        if (use !== 'balcony' && use !== 'living' && use !== 'entry') continue;
+        const corners: [number, number][] = [
+          [r.x0 + 0.3, r.z0 + 0.3],
+          [r.x1 - 0.3, r.z0 + 0.3],
+          [r.x0 + 0.3, r.z1 - 0.3],
+          [r.x1 - 0.3, r.z1 - 0.3],
+        ];
+        if (use === 'balcony' || (use === 'living' && st.decor.plants !== 'it')) {
+          const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.2));
+          if (hitCorner) {
+            const pg = new THREE.Group();
+            pg.position.set(hitCorner[0], 0, hitCorner[1]);
+            lg.add(pg);
+            buildLushPlant(pg, this.pool, potCol, 0.14, use === 'balcony' ? 0.96 : 1.05, true);
+          }
+        }
+        // Subtle indoor framed vertical green wall accent for 'nhieu' styles or Warm Fluted lounge
+        if (use === 'living' && st.decor.plants === 'nhieu' && r.x1 - r.x0 > 2.4 && r.z1 - r.z0 > 2.4) {
+          const zMid = (r.z0 + r.z1) / 2;
+          const wallItems = new Set(['art', 'tv', 'shelf', 'wardrobe', 'fridge', 'counter', 'mirror', 'sofa']);
+          const spanClear = (wx: number) => {
+            const hitOpening = lv.openings.some(
+              (o) => Math.abs((o.x0 + o.x1) / 2 - wx) < 0.28 && o.z1 > zMid - 0.55 && o.z0 < zMid + 0.55,
+            );
+            if (hitOpening) return false;
+            const hitItem = lv.items.some(
+              (i) => wallItems.has(i.type) && Math.abs(i.x - wx) < 0.65 && Math.abs(i.z - zMid) < 1.15,
+            );
+            return !hitItem;
+          };
+          const mount = spanClear(r.x0)
+            ? { x: r.x0 + 0.04, ry: Math.PI / 2 }
+            : spanClear(r.x1)
+              ? { x: r.x1 - 0.04, ry: -Math.PI / 2 }
+              : null;
+          if (mount) {
+            const gp = new THREE.Group();
+            gp.position.set(mount.x, 1.05, zMid);
+            gp.rotation.y = mount.ry;
+            lg.add(gp);
+            buildWallGreenPanel(ctx, gp, 0.72, 1.05, 0.055);
+          }
+        }
+        if (use === 'entry' && st.decor.plants === 'nhieu') {
+          const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.2));
+          if (hitCorner) {
+            const pg = new THREE.Group();
+            pg.position.set(hitCorner[0], 0, hitCorner[1]);
+            lg.add(pg);
+            buildLushPlant(pg, this.pool, potCol, 0.12, 0.78, false);
+          }
+        }
+      }
+
+      // Ceiling slab + recessed point lights (+ matte-black magnetic track lighting for Hiện đại ấm lam sóng)
       const cg = new THREE.Group();
       lg.add(cg);
       this.ceilingGroups.push(cg);
@@ -462,6 +525,7 @@ export class Engine3D {
         const m = slab(cg, cr, H, 0.08, cm);
         if (m) m.castShadow = false;
       }
+      const trackMat = this.pool.mat('#19191b', { metalness: 0.65, roughness: 0.3 });
       for (const r of lv.rooms.slice(0, 8)) {
         const x = (r.x0 + r.x1) / 2;
         const z = (r.z0 + r.z1) / 2;
@@ -474,16 +538,28 @@ export class Engine3D {
         );
         l.position.set(x, H - 0.35, z);
         lg.add(l);
-        cyl(
-          cg,
-          0.09,
-          0.09,
-          0.015,
-          this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.6 : 0.5 }),
-          x,
-          H - 0.015,
-          z,
-        ).castShadow = false;
+        if (st.id === 'hien-dai-am-lam-song' && ['living', 'kitchen', 'bed'].includes(useOf(r))) {
+          const rw = Math.max(0.8, (r.x1 - r.x0) * 0.68);
+          const rd = Math.max(0.8, (r.z1 - r.z0) * 0.62);
+          box(cg, rw, 0.024, 0.032, trackMat, x, H - 0.024, z - rd / 2).castShadow = false;
+          box(cg, rw, 0.024, 0.032, trackMat, x, H - 0.024, z + rd / 2).castShadow = false;
+          box(cg, 0.032, 0.024, rd, trackMat, x - rw / 2, H - 0.024, z).castShadow = false;
+          for (const sx of [-rw * 0.3, 0, rw * 0.3]) {
+            cyl(cg, 0.022, 0.022, 0.065, trackMat, x + sx, H - 0.088, z - rd / 2, 12).castShadow = false;
+            cyl(cg, 0.018, 0.018, 0.01, this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2 : 0.7 }), x + sx, H - 0.095, z - rd / 2, 12).castShadow = false;
+          }
+        } else {
+          cyl(
+            cg,
+            0.09,
+            0.09,
+            0.015,
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.6 : 0.5 }),
+            x,
+            H - 0.015,
+            z,
+          ).castShadow = false;
+        }
       }
     });
 
