@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "styles": [
+    {
+      "id": "japandi",
+      "name": "Japandi",
+      "desc": "Gỗ sáng, be và trắng ấm, đồ thấp, ít chi tiết.",
+      "colors": {
+        "wall": "#eee8dd",
+        "floor": "#c9a87e",
+        "wood": "#b98f62",
+        "sofa": "#d8cdbb",
+        "accent": "#7d8468",
+        "metal": "#3a3a36",
+        "counter": "#e6e0d4",
+        "tile": "#d8d2c6"
+      },
+      "materials": {
+        "floor": "go_thang",
+        "wall": "son_phang",
+        "fabric": "vai_tho",
+        "counter": "da_tron"
+      },
+      "furniture": {
+        "sofa": "chan_go",
+        "coffeeTable": "tron",
+        "tvUnit": "thap_chan_go",
+        "diningTable": "chu_nhat",
+        "chair": "go",
+        "bed": "bet_thap",
+        "wardrobe": "nan_go",
+        "kitchenCabinet": "phang",
+        "lamp": "cau"
+      },
+      "decor": {
+        "rug": "tron_mau",
+        "curtain": "voan",
+        "plants": "it",
+        "art": "truu_tuong"
+      },
+      "layout": {
+        "density": "it",
+        "notes": [
+          "Ưu tiên khoảng trống thoáng, đồ nội thất dáng thấp.",
+          "Hạn chế chi tiết rườm rà, giữ bảng màu ấm trung tính."
+        ]
+      },
+      "suy_doan": [],
+      "can_bo_sung": []
+    },
+    {
+      "id": "scandi",
+      "name": "Scandinavian",
+      "desc": "Trắng và xám nhạt, gỗ sồi, điểm xanh pastel.",
+      "colors": {
+        "wall": "#f5f5f2",
+        "floor": "#dcc29c",
+        "wood": "#d4b183",
+        "sofa": "#b9bec4",
+        "accent": "#7fa7bd",
+        "metal": "#d5d7d8",
+        "counter": "#fafafa",
+        "tile": "#e7e9ea"
+      },
+      "materials": {
+        "floor": "go_thang",
+        "wall": "son_phang",
+        "fabric": "vai_tron",
+        "counter": "go"
+      },
+      "furniture": {
+        "sofa": "chan_go",
+        "coffeeTable": "doi_long_nhau",
+        "tvUnit": "thap_chan_go",
+        "diningTable": "oval",
+        "chair": "nhua_cong",
+        "bed": "khung_go",
+        "wardrobe": "canh_phang",
+        "kitchenCabinet": "vien_khung",
+        "lamp": "chup_non"
+      },
+      "decor": {
+        "rug": "hoa_van",
+        "curtain": "voan",
+        "plants": "vua",
+        "art": "anh_khung"
+      },
+      "layout": {
+        "density": "vua",
+        "notes": [
+          "Tận dụng ánh sáng tự nhiên với rèm voan mỏng.",
+          "Phối gỗ sồi sáng cùng các điểm nhấn xanh pastel nhẹ."
+        ]
+      },
+      "suy_doan": [],
+      "can_bo_sung": []
+    },
+    {
+      "id": "modern",
+      "name": "Hiện đại tối giản",
+      "desc": "Trắng, ghi, đen. Mảng phẳng, tủ kín.",
+      "colors": {
+        "wall": "#ececec",
+        "floor": "#8d857c",
+        "wood": "#4a4542",
+        "sofa": "#5d6167",
+        "accent": "#c9a24b",
+        "metal": "#1c1d1f",
+        "counter": "#2c2e31",
+        "tile": "#b8babd"
+      },
+      "materials": {
+        "floor": "gach_lon",
+        "wall": "op_go",
+        "fabric": "da",
+        "counter": "da_van"
+      },
+      "furniture": {
+        "sofa": "vuong",
+        "coffeeTable": "vuong",
+        "tvUnit": "treo_tuong",
+        "diningTable": "chu_nhat",
+        "chair": "boc_nem",
+        "bed": "dau_boc_nem",
+        "wardrobe": "canh_kinh",
+        "kitchenCabinet": "phang",
+        "lamp": "thanh_ngang"
+      },
+      "decor": {
+        "rug": "vien",
+        "curtain": "rem_cuon",
+        "plants": "it",
+        "art": "truu_tuong"
+      },
+      "layout": {
+        "density": "it",
+        "notes": [
+          "Tủ kịch trần phẳng, cất đồ gọn gàng phía sau cánh kín.",
+          "Nhấn mạnh đường nét vuông vức và tương phản trắng - ghi - đen."
+        ]
+      },
+      "suy_doan": [],
+      "can_bo_sung": []
+    },
+    {
+      "id": "indochine",
+      "name": "Indochine",
+      "desc": "Gỗ nâu đậm, mây đan, xanh rêu, vàng nghệ.",
+      "colors": {
+        "wall": "#efe3c6",
+        "floor": "#7a4a2b",
+        "wood": "#5e351f",
+        "sofa": "#2f5a4a",
+        "accent": "#d39a2c",
+        "metal": "#9a7a3c",
+        "counter": "#ded0ae",
+        "tile": "#a9b7a2"
+      },
+      "materials": {
+        "floor": "go_xuong_ca",
+        "wall": "giay_dan",
+        "fabric": "nhung",
+        "counter": "da_van"
+      },
+      "furniture": {
+        "sofa": "bo_tron",
+        "coffeeTable": "tron",
+        "tvUnit": "kin_cham_san",
+        "diningTable": "tron",
+        "chair": "may",
+        "bed": "dau_may",
+        "wardrobe": "canh_may",
+        "kitchenCabinet": "vien_khung",
+        "lamp": "may_dan"
+      },
+      "decor": {
+        "rug": "hoa_van",
+        "curtain": "vai_day",
+        "plants": "nhieu",
+        "art": "phong_canh"
+      },
+      "layout": {
+        "density": "nhieu",
+        "notes": [
+          "Kết hợp gỗ tối màu với cánh mây đan và gạch bông cổ điển.",
+          "Bố trí nhiều cây xanh nhiệt đới ở phòng khách và lô gia."
+        ]
+      },
+      "suy_doan": [],
+      "can_bo_sung": []
+    },
+    {
+      "id": "wabi",
+      "name": "Wabi-sabi",
+      "desc": "Màu đất, sơn hiệu ứng, vải thô, gỗ mộc.",
+      "colors": {
+        "wall": "#d9cbb8",
+        "floor": "#9c8266",
+        "wood": "#7b5e45",
+        "sofa": "#b5a08a",
+        "accent": "#a5603f",
+        "metal": "#4b4138",
+        "counter": "#b9ac9a",
+        "tile": "#bfb3a2"
+      },
+      "materials": {
+        "floor": "be_tong",
+        "wall": "son_hieu_ung",
+        "fabric": "vai_tho",
+        "counter": "be_tong"
+      },
+      "furniture": {
+        "sofa": "module_thap",
+        "coffeeTable": "tron",
+        "tvUnit": "kin_cham_san",
+        "diningTable": "oval",
+        "chair": "go",
+        "bed": "bet_thap",
+        "wardrobe": "canh_phang",
+        "kitchenCabinet": "nan_go",
+        "lamp": "cau"
+      },
+      "decor": {
+        "rug": "tron_mau",
+        "curtain": "vai_day",
+        "plants": "vua",
+        "art": "truu_tuong"
+      },
+      "layout": {
+        "density": "it",
+        "notes": [
+          "Ưu tiên bề mặt thô mộc, hạn chế kim loại bóng.",
+          "Sử dụng đồ dáng thấp, góc bo mềm tự nhiên."
+        ]
+      },
+      "suy_doan": [],
+      "can_bo_sung": []
+    },
+    {
+      "id": "hien-dai-go-sang-da-nang",
+      "name": "Hiện đại gỗ sáng đa năng",
+      "desc": "Trắng ấm, gỗ sồi sáng, vải xám nâu, điểm đen; đồ âm tường tiết kiệm diện tích.",
+      "colors": {
+        "wall": "#f1ede8",
+        "floor": "#e4d8c8",
+        "wood": "#cfa87c",
+        "sofa": "#8b827b",
+        "accent": "#2b2a2c",
+        "metal": "#3b3a39",
+        "counter": "#222123",
+        "tile": "#dde3dc"
+      },
+      "materials": {
+        "floor": "go_thang",
+        "wall": "son_phang",
+        "fabric": "vai_tron",
+        "counter": "da_tron"
+      },
+      "furniture": {
+        "sofa": "chan_go",
+        "coffeeTable": "vuong",
+        "tvUnit": "treo_tuong",
+        "diningTable": "chu_nhat",
+        "chair": "go",
+        "bed": "khung_go",
+        "wardrobe": "canh_phang",
+        "kitchenCabinet": "phang",
+        "lamp": "thanh_ngang"
+      },
+      "decor": {
+        "rug": "tron_mau",
+        "curtain": "vai_day",
+        "plants": "it",
+        "art": "anh_khung"
+      },
+      "layout": {
+        "density": "vua",
+        "notes": [
+          "Dùng giường gấp âm tủ để ban ngày phòng ngủ thành phòng khách.",
+          "Tủ kịch trần, xen kệ mở có đèn hắt để vừa cất đồ vừa trang trí.",
+          "Bếp một dãy thẳng, tủ lạnh đặt trong khung gỗ ở cuối dãy."
+        ]
+      },
+      "suy_doan": ["furniture.tvUnit", "furniture.diningTable", "furniture.chair", "furniture.lamp"],
+      "can_bo_sung": [
+        "Giường gấp âm tủ, có kệ đầu giường và tủ treo phía trên.",
+        "Sofa tay vịn gỗ uốn cong.",
+        "Bàn trà chữ nhật, mặt trắng, chân gỗ.",
+        "Kệ mở cao kịch trần có đèn LED hắt từng tầng.",
+        "Tủ bếp trên cánh trắng bóng, hai tầng đến trần, viền gỗ.",
+        "Tủ dưới bếp vân gỗ, khác màu tủ trên.",
+        "Tủ lạnh đen bóng và lò vi sóng âm tủ.",
+        "Kính ốp bếp màu trắng ngả xanh, đèn hắt dưới tủ.",
+        "Mảng sơn màu kem bo góc tròn trên tường.",
+        "Gương tròn treo dây da và cụm 4 khung ảnh đen trắng."
+      ]
+    }
+  ]
+}

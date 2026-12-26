@@ -1,0 +1,6 @@
+{
+  "name": "Căn hộ & Nhà 3D",
+  "description": "Thiết kế nội thất căn hộ & nhà nhiều tầng 3D từ mặt bằng, nạp phong cách JSON, đi bộ tương tác và chụp ảnh chân thực.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
