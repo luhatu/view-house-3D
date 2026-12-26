@@ -983,20 +983,26 @@ export class Engine3D {
   private moveWalk(dt: number): void {
     const f = (this.keys.f ? 1 : 0) - (this.keys.b ? 1 : 0);
     const s = (this.keys.r ? 1 : 0) - (this.keys.l ? 1 : 0);
-    if (!f && !s) return;
+    const turn = (this.keys.ql ? 1 : 0) - (this.keys.qr ? 1 : 0);
+    if (!f && !s && !turn) return;
     if (this.activeBeautyShot) {
       this.exitBeautyShot(false);
     } else if (this.camAnim && this.camAnim.toY !== DEFAULT_EYE_Y) {
       this.exitBeautyShot(false);
     }
-    const v = (1.65 * dt) / Math.hypot(f, s);
-    const sn = Math.sin(this.eye.yaw);
-    const cs = Math.cos(this.eye.yaw);
-    const nx = this.eye.x + (-sn * f + cs * s) * v;
-    const nz = this.eye.z + (-cs * f - sn * s) * v;
-    const stuck = !this.free(this.eye.x, this.eye.z);
-    if (stuck || this.free(nx, this.eye.z)) this.eye.x = nx;
-    if (stuck || this.free(this.eye.x, nz)) this.eye.z = nz;
+    if (turn) {
+      this.eye.yaw += turn * 1.75 * dt;
+    }
+    if (f || s) {
+      const v = (1.65 * dt) / Math.hypot(f, s);
+      const sn = Math.sin(this.eye.yaw);
+      const cs = Math.cos(this.eye.yaw);
+      const nx = this.eye.x + (-sn * f + cs * s) * v;
+      const nz = this.eye.z + (-cs * f - sn * s) * v;
+      const stuck = !this.free(this.eye.x, this.eye.z);
+      if (stuck || this.free(nx, this.eye.z)) this.eye.x = nx;
+      if (stuck || this.free(this.eye.x, nz)) this.eye.z = nz;
+    }
   }
 
   private drawMini(): void {

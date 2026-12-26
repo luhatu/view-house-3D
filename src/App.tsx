@@ -949,6 +949,7 @@ export default function App() {
           onEnsureWalk={() => {
             if (mode !== 'walk') setMode('walk');
           }}
+          onExitToOrbit={() => handleModeChange('orbit')}
           onPhotoStateChange={setPhotoActive}
         />
 

@@ -1,5 +1,6 @@
 import type { FurnitureItem, FurnitureType, LevelPlan, Opening, Plan, Rect, Room, RoomFloor, RoomUse } from '../types/app';
 import { generate } from './layoutGen';
+import { cut, foot, grow, hit, SOLID } from './plan';
 
 export interface TraceOptions {
   /** Standard structural wall thickness in meters (0.10, 0.15, 0.20). */
@@ -376,25 +377,25 @@ function buildPlanFromTraceInternal(
       if (wp.dir === 'h') {
         const x0 = round5((wp.x0 + rightShift - ox) * mPerPx);
         const x1 = round5((wp.x1 + rightShift - ox) * mPerPx);
-        if (x1 - x0 < 0.45) continue;
+        if (x1 - x0 < 0.55) continue;
         const zc = round5((wp.y0 + wp.y1) * 0.5 - oy) * mPerPx + zPad;
         const z0 = round5(zc - wallT / 2);
         walls.push({ x0, z0, x1, z1: round5(z0 + wallT) });
       } else {
         const z0 = round5((wp.y0 - oy) * mPerPx + zPad);
         const z1 = round5((wp.y1 - oy) * mPerPx + zPad);
-        if (z1 - z0 < 0.45) continue;
+        if (z1 - z0 < 0.55) continue;
         const xc = round5(((wp.x0 + wp.x1) * 0.5 + rightShift - ox) * mPerPx);
         const x0 = round5(xc - wallT / 2);
         walls.push({ x0, z0, x1: round5(x0 + wallT), z1 });
       }
     }
 
-    const cleanWalls = dedupeWalls(walls);
+    const cleanWalls = removeOrphanWalls(dedupeWalls(walls), wallT);
     const openings = inferOpenings(cleanWalls, wallT);
     const rooms = inferRooms(cleanWalls, idx, bands.length);
 
-    const level: LevelPlan = {
+    return {
       id: `t${idx + 1}`,
       name: band.suggestedName,
       ceil: idx === 0 ? 3.2 : idx === bands.length - 1 && bands.length >= 3 ? 2.8 : 3.0,
@@ -403,9 +404,96 @@ function buildPlanFromTraceInternal(
       rooms,
       items: [],
     };
-    level.items = populateLevelFurniture(level, idx);
-    return level;
   });
+
+  // Auto-place vertically aligned U-stair connecting adjacent floors when multi-story
+  const stairZonesByLevel: Rect[][] = levels.map(() => []);
+  if (levels.length >= 2) {
+    const levelBounds = levels.map((lv) => {
+      if (!lv.walls.length) return { x0: 0, z0: 0, x1: 8, z1: 5.4 };
+      return {
+        x0: Math.min(...lv.walls.map((w) => w.x0)),
+        z0: Math.min(...lv.walls.map((w) => w.z0)),
+        x1: Math.max(...lv.walls.map((w) => w.x1)),
+        z1: Math.max(...lv.walls.map((w) => w.z1)),
+      };
+    });
+    const sharedRight = Math.min(...levelBounds.map((b) => b.x1));
+    const sharedBot = Math.min(...levelBounds.map((b) => b.z1));
+    const minW = Math.min(...levelBounds.map((b) => b.x1 - b.x0));
+    const minD = Math.min(...levelBounds.map((b) => b.z1 - b.z0));
+    const sw = round5(clamp(minW * 0.24, 1.8, 2.2));
+    const sd = round5(clamp(minD * 0.36, 1.8, 2.2));
+    const sx1 = round5(sharedRight - wallT - 0.08);
+    const sz1 = round5(sharedBot - wallT - 0.08);
+    const sx0 = round5(sx1 - sw);
+    const sz0 = round5(sz1 - sd);
+
+    if (sx0 > Math.max(...levelBounds.map((b) => b.x0)) + 1.4 && sz0 > Math.max(...levelBounds.map((b) => b.z0)) + 1.1) {
+      const stairRect: Rect = { x0: sx0, z0: sz0, x1: sx1, z1: sz1 };
+      const landingRect: Rect = {
+        x0: round5(sx0 - 0.1),
+        z0: round5(sz0 - 0.72),
+        x1: round5(sx1 + 0.1),
+        z1: round5(sz1 + 0.08),
+      };
+      const stairItem: FurnitureItem = {
+        ...mkItem('stair', (sx0 + sx1) / 2, (sz0 + sz1) / 2, sw, sd, 0),
+        dir: 'u',
+      };
+
+      for (let li = 0; li < levels.length; li++) {
+        const lv = levels[li];
+        const b = levelBounds[li];
+        // Clear any non-perimeter wall stubs passing directly inside the stairwell shaft
+        const nextWalls: Rect[] = [];
+        for (const w of lv.walls) {
+          const isOuter =
+            Math.abs(w.x0 - b.x0) < 0.25 ||
+            Math.abs(w.x1 - b.x1) < 0.25 ||
+            Math.abs(w.z0 - b.z0) < 0.25 ||
+            Math.abs(w.z1 - b.z1) < 0.25;
+          if (!isOuter && hit(w, grow(stairRect, -0.04))) {
+            continue;
+          }
+          nextWalls.push(w);
+        }
+        lv.walls = nextWalls;
+        // Remove openings strictly inside the stairwell shaft
+        lv.openings = lv.openings.filter((o) => !hit(o, grow(stairRect, -0.05)));
+
+        // Ensure a walkable exit on the -Z ('t') side of the stair if a wall crosses its landing
+        const exitCutX0 = round5(sx0 + sw * 0.45);
+        const exitCutX1 = round5(sx1 - 0.08);
+        if (exitCutX1 - exitCutX0 >= 0.75) {
+          const crossing = lv.walls.find(
+            (w) =>
+              w.x1 - w.x0 > w.z1 - w.z0 &&
+              w.z0 < sz0 + 0.15 &&
+              w.z1 > sz0 - 0.22 &&
+              w.x0 < exitCutX1 - 0.1 &&
+              w.x1 > exitCutX0 + 0.1,
+          );
+          if (crossing && Math.abs(crossing.z0 - b.z0) >= 0.25) {
+            const ox0 = round5(Math.max(crossing.x0 + 0.08, exitCutX0));
+            const ox1 = round5(Math.min(crossing.x1 - 0.08, exitCutX1));
+            if (ox1 - ox0 >= 0.65) {
+              lv.openings.push({ type: 'door', x0: ox0, z0: crossing.z0, x1: ox1, z1: crossing.z1 });
+            }
+          }
+        }
+
+        if (li < levels.length - 1) {
+          lv.items.push({ ...stairItem });
+        }
+        stairZonesByLevel[li].push(stairRect, landingRect);
+      }
+    }
+  }
+
+  for (let li = 0; li < levels.length; li++) {
+    levels[li].items = populateLevelFurniture(levels[li], li, stairZonesByLevel[li]);
+  }
 
   if (levels.length === 1) {
     const l = levels[0];
@@ -429,6 +517,82 @@ function buildPlanFromTraceInternal(
     activeLevel: 0,
     levels,
   };
+}
+
+function wallLen(w: Rect): number {
+  return Math.max(w.x1 - w.x0, w.z1 - w.z0);
+}
+
+/**
+ * Removes floating mid-room wall stubs/columns (typically from thick bed/table/stair outlines)
+ * that do not connect to any adjacent structural wall or perimeter.
+ */
+function removeOrphanWalls(walls: Rect[], wallT: number, maxStubLen = 1.9, snapTol = 0.38): Rect[] {
+  if (walls.length <= 2) return walls;
+  const tol = Math.max(snapTol, wallT * 3);
+  let cur = [...walls];
+
+  // Pass 1: iteratively prune short isolated walls that touch no other wall
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const next: Rect[] = [];
+    for (let i = 0; i < cur.length; i++) {
+      const w = cur[i];
+      if (wallLen(w) < maxStubLen) {
+        const box = grow(w, tol);
+        const connected = cur.some((o, j) => j !== i && hit(box, o));
+        if (!connected) {
+          changed = true;
+          continue;
+        }
+      }
+      next.push(w);
+    }
+    cur = next;
+  }
+
+  // Pass 2: drop tiny isolated interior connected components (e.g., an L-shaped furniture box)
+  if (cur.length > 3) {
+    const minX = Math.min(...cur.map((w) => w.x0));
+    const maxX = Math.max(...cur.map((w) => w.x1));
+    const minZ = Math.min(...cur.map((w) => w.z0));
+    const maxZ = Math.max(...cur.map((w) => w.z1));
+    const visited = new Uint8Array(cur.length);
+    const keep = new Uint8Array(cur.length);
+
+    for (let i = 0; i < cur.length; i++) {
+      if (visited[i]) continue;
+      const comp: number[] = [];
+      const stack = [i];
+      visited[i] = 1;
+      while (stack.length) {
+        const u = stack.pop()!;
+        comp.push(u);
+        const box = grow(cur[u], tol);
+        for (let v = 0; v < cur.length; v++) {
+          if (!visited[v] && hit(box, cur[v])) {
+            visited[v] = 1;
+            stack.push(v);
+          }
+        }
+      }
+      const cx0 = Math.min(...comp.map((k) => cur[k].x0));
+      const cx1 = Math.max(...comp.map((k) => cur[k].x1));
+      const cz0 = Math.min(...comp.map((k) => cur[k].z0));
+      const cz1 = Math.max(...comp.map((k) => cur[k].z1));
+      const span = Math.max(cx1 - cx0, cz1 - cz0);
+      const touchesOuter =
+        cx0 - minX < 0.35 || maxX - cx1 < 0.35 || cz0 - minZ < 0.35 || maxZ - cz1 < 0.35;
+      if (touchesOuter || span >= 1.85) {
+        for (const k of comp) keep[k] = 1;
+      }
+    }
+    const filtered = cur.filter((_, idx) => keep[idx] === 1);
+    if (filtered.length >= 2) cur = filtered;
+  }
+
+  return cur;
 }
 
 function dedupeWalls(walls: Rect[]): Rect[] {
@@ -545,6 +709,7 @@ function inferRooms(walls: Rect[], lvIdx: number, totalLevels: number): Room[] {
 
   const rooms: Room[] = [];
   let idx = 1;
+  let kitchenAssigned = false;
   for (let zi = 0; zi < zCuts.length - 1; zi++) {
     for (let xi = 0; xi < xCuts.length - 1; xi++) {
       const rx0 = round5(xCuts[xi] + 0.05);
@@ -572,9 +737,16 @@ function inferRooms(walls: Rect[], lvIdx: number, totalLevels: number): Room[] {
         floor = 'tile';
         name = `WC ${idx - 1}`;
       } else if (zi === 0 && xi >= 1 && lvIdx <= 1) {
-        use = 'kitchen';
-        floor = 'tile';
-        name = 'Bếp / Ăn';
+        if (!kitchenAssigned) {
+          kitchenAssigned = true;
+          use = 'kitchen';
+          floor = 'tile';
+          name = 'Bếp / Ăn';
+        } else {
+          use = 'hall';
+          floor = 'tile';
+          name = 'Phòng ăn';
+        }
       } else if (lvIdx === 0 && xi === 0) {
         use = 'living';
         floor = 'wood';
@@ -641,14 +813,83 @@ function mkItem(
   };
 }
 
+const DECOR_ONLY = new Set<FurnitureType>(['rug', 'pendant', 'art', 'curtain']);
+
+function frontClearanceRect(it: FurnitureItem, depthM: number): Rect {
+  const f = foot(it);
+  const rot = ((it.rot % 360) + 360) % 360;
+  if (rot === 0) return { x0: f.x0, z0: f.z1, x1: f.x1, z1: f.z1 + depthM };
+  if (rot === 180) return { x0: f.x0, z0: f.z0 - depthM, x1: f.x1, z1: f.z0 };
+  if (rot === 90) return { x0: f.x1, z0: f.z0, x1: f.x1 + depthM, z1: f.z1 };
+  return { x0: f.x0 - depthM, z0: f.z0, x1: f.x0, z1: f.z1 };
+}
+
 /**
  * Automatically populates fixed room fixtures (kitchen, WC, balcony greenery, terrace plants/washer)
- * and runs layoutGen.generate() so every room in an auto-traced plan is fully furnished and readable.
+ * and runs layoutGen.generate() while strictly enforcing doorway, stairwell, wall, and walkway clearances.
  */
-export function populateLevelFurniture(level: LevelPlan, lvIdx: number): FurnitureItem[] {
+export function populateLevelFurniture(
+  level: LevelPlan,
+  lvIdx: number,
+  extraStairZones: Rect[] = [],
+): FurnitureItem[] {
+  const solidWalls = cut(level.walls, level.openings);
+  const env: Rect = level.walls.length
+    ? {
+        x0: Math.min(...level.walls.map((w) => w.x0)) + 0.04,
+        z0: Math.min(...level.walls.map((w) => w.z0)) + 0.04,
+        x1: Math.max(...level.walls.map((w) => w.x1)) - 0.04,
+        z1: Math.max(...level.walls.map((w) => w.z1)) - 0.04,
+      }
+    : { x0: -999, z0: -999, x1: 999, z1: 999 };
+
+  // Build explicit 0.90m doorway clearance zones so furniture never blocks doors
+  const doorClearRects: Rect[] = [];
+  for (const o of level.openings) {
+    if (o.type === 'window' || o.type === 'rail') continue;
+    const hor = o.x1 - o.x0 >= o.z1 - o.z0;
+    doorClearRects.push(grow(o, hor ? 0.14 : 0.9, hor ? 0.9 : 0.14));
+  }
+
+  // Build stairwell + upper landing clearance zones (from both this floor and floor below)
+  const stairZones: Rect[] = [...extraStairZones];
+  for (const st of level.items) {
+    if (st.type === 'stair') {
+      const f = foot(st);
+      stairZones.push(f, { x0: f.x0 - 0.1, z0: f.z0 - 0.72, x1: f.x1 + 0.1, z1: f.z1 + 0.08 });
+    }
+  }
+
   const fixed: FurnitureItem[] = level.items.filter((i) => i.type === 'stair');
   const extras: FurnitureItem[] = [];
-  let hasKitchen = false;
+  const placedSolidFoot: Rect[] = [];
+
+  const inEnv = (f: Rect) =>
+    f.x0 >= env.x0 && f.x1 <= env.x1 && f.z0 >= env.z0 && f.z1 <= env.z1;
+
+  const canPlace = (it: FurnitureItem, solidList: Rect[], pad = 0.06, frontClear = 0): boolean => {
+    const f = foot(it);
+    if (!inEnv(f)) return false;
+    if (DECOR_ONLY.has(it.type)) return true;
+    if (solidWalls.some((w) => hit(f, w))) return false;
+    if (doorClearRects.some((d) => hit(f, d))) return false;
+    if (stairZones.some((sz) => hit(f, sz))) return false;
+    if (solidList.some((s) => hit(grow(f, pad), s))) return false;
+    if (frontClear > 0) {
+      const clr = frontClearanceRect(it, frontClear);
+      if (solidWalls.some((w) => hit(clr, w))) return false;
+      if (solidList.some((s) => hit(clr, s))) return false;
+    }
+    return true;
+  };
+
+  const addFixed = (it: FurnitureItem, pad = 0.05): boolean => {
+    if (!canPlace(it, placedSolidFoot, pad)) return false;
+    fixed.push(it);
+    if (SOLID.has(it.type) || it.type === 'shower') placedSolidFoot.push(foot(it));
+    return true;
+  };
+
   const hasTypeInRoom = (list: FurnitureItem[], r: Rect, types: FurnitureType[]) =>
     list.some(
       (it) =>
@@ -659,6 +900,7 @@ export function populateLevelFurniture(level: LevelPlan, lvIdx: number): Furnitu
         it.z <= r.z1,
     );
 
+  let hasKitchen = false;
   for (const r of level.rooms) {
     const rw = r.x1 - r.x0;
     const rd = r.z1 - r.z0;
@@ -668,17 +910,22 @@ export function populateLevelFurniture(level: LevelPlan, lvIdx: number): Furnitu
     if (r.use === 'kitchen' && !hasTypeInRoom(fixed, r, ['counter', 'sink', 'stove'])) {
       if (!hasKitchen) {
         hasKitchen = true;
-        const cw = clamp(rw - 0.9, 1.4, 2.4);
+        const cw = clamp(rw - 0.9, 1.35, 2.3);
         const cd = Math.min(0.58, rd * 0.28);
         const xCounter = r.x0 + 0.14 + cw / 2;
-        const zCounter = r.z0 + 0.08 + cd / 2;
-        fixed.push(mkItem('counter', xCounter, zCounter, cw, cd, 0));
-        fixed.push(mkItem('sink', xCounter - cw * 0.22, zCounter, Math.min(0.7, cw * 0.32), Math.min(0.44, cd * 0.78), 0));
-        fixed.push(mkItem('stove', xCounter + cw * 0.22, zCounter, Math.min(0.6, cw * 0.28), Math.min(0.44, cd * 0.78), 0));
-        if (rw >= cw + 0.95) {
-          fixed.push(mkItem('fridge', r.x1 - 0.42, zCounter + 0.02, 0.66, Math.min(0.6, cd), 0));
-        } else if (rd >= 2.2) {
-          fixed.push(mkItem('fridge', r.x1 - 0.4, r.z1 - 0.45, 0.64, 0.6, 270));
+        const zCounter = r.z0 + 0.12 + cd / 2;
+        const counter = mkItem('counter', xCounter, zCounter, cw, cd, 0);
+        if (addFixed(counter, 0.04)) {
+          fixed.push(mkItem('sink', xCounter - cw * 0.22, zCounter, Math.min(0.68, cw * 0.32), Math.min(0.44, cd * 0.78), 0));
+          fixed.push(mkItem('stove', xCounter + cw * 0.22, zCounter, Math.min(0.58, cw * 0.28), Math.min(0.44, cd * 0.78), 0));
+        }
+        const fridgeCandidates = [
+          mkItem('fridge', r.x1 - 0.42, zCounter + 0.02, 0.64, Math.min(0.58, cd), 0),
+          mkItem('fridge', r.x1 - 0.42, r.z1 - 0.45, 0.64, 0.58, 270),
+          mkItem('fridge', r.x0 + 0.42, r.z1 - 0.45, 0.64, 0.58, 90),
+        ];
+        for (const fc of fridgeCandidates) {
+          if (addFixed(fc, 0.06)) break;
         }
         if (rw >= 2.2 && rd >= 2.4) {
           const dx = cx - 0.1;
@@ -686,59 +933,170 @@ export function populateLevelFurniture(level: LevelPlan, lvIdx: number): Furnitu
           extras.push(mkItem('dining', dx, dz, Math.min(1.2, rw * 0.52), Math.min(1.25, rd * 0.46), 0));
           extras.push(mkItem('pendant', dx, dz, 0.55, 0.55, 0));
         }
-      } else if (rw >= 1.8 && rd >= 1.8) {
-        extras.push(mkItem('dining', cx, cz, Math.min(1.25, rw * 0.6), Math.min(1.3, rd * 0.6), 0));
+      } else if (rw >= 1.9 && rd >= 1.9) {
+        extras.push(mkItem('dining', cx, cz, Math.min(1.25, rw * 0.58), Math.min(1.25, rd * 0.58), 0));
         extras.push(mkItem('pendant', cx, cz, 0.55, 0.55, 0));
       }
     } else if (r.use === 'wc' && !hasTypeInRoom(fixed, r, ['basin', 'toilet', 'shower'])) {
-      const topZ = r.z0 + 0.32;
-      if (rw >= 1.5) {
-        fixed.push(mkItem('basin', r.x0 + 0.42, topZ, 0.62, 0.44, 0));
-        fixed.push(mkItem('toilet', Math.min(r.x1 - 0.35, r.x0 + 1.15), topZ + 0.08, 0.42, 0.66, 0));
-        if (rd >= 1.65) {
-          fixed.push(mkItem('shower', r.x1 - 0.48, r.z1 - 0.56, Math.min(0.8, rw * 0.45), Math.min(0.95, rd * 0.52), 0));
-        }
-      } else {
-        fixed.push(mkItem('basin', cx, r.z0 + 0.3, Math.min(0.58, rw - 0.18), 0.42, 0));
-        fixed.push(mkItem('toilet', cx, Math.min(r.z1 - 0.4, r.z0 + 1.05), 0.42, 0.64, 0));
+      const topZ = r.z0 + 0.34;
+      const wcBasin = mkItem('basin', rw >= 1.5 ? r.x0 + 0.42 : cx, topZ, Math.min(0.6, rw - 0.2), 0.44, 0);
+      addFixed(wcBasin, 0.04);
+      const toiletCandidates =
+        rw >= 1.5
+          ? [
+              mkItem('toilet', Math.min(r.x1 - 0.36, r.x0 + 1.15), topZ + 0.08, 0.42, 0.64, 0),
+              mkItem('toilet', r.x0 + 0.42, r.z1 - 0.42, 0.42, 0.64, 180),
+            ]
+          : [
+              mkItem('toilet', cx, Math.min(r.z1 - 0.42, r.z0 + 1.05), 0.42, 0.64, 0),
+              mkItem('toilet', cx, r.z1 - 0.42, 0.42, 0.64, 180),
+            ];
+      for (const tc of toiletCandidates) {
+        if (addFixed(tc, 0.05)) break;
+      }
+      if (rw >= 1.5 && rd >= 1.7) {
+        addFixed(mkItem('shower', r.x1 - 0.48, r.z1 - 0.56, Math.min(0.8, rw * 0.45), Math.min(0.95, rd * 0.5), 0), 0.04);
       }
     } else if (r.use === 'balcony' && !hasTypeInRoom(extras, r, ['plant'])) {
       extras.push(mkItem('plant', r.x0 + 0.38, r.z0 + 0.42, 0.46, 0.46, 0));
-      if (rw >= 2.2) extras.push(mkItem('plant', r.x1 - 0.42, r.z0 + 0.42, 0.48, 0.48, 0));
-      if (rd >= 2.0) extras.push(mkItem('plant', r.x0 + 0.42, r.z1 - 0.45, 0.5, 0.5, 0));
+      if (rw >= 2.2) extras.push(mkItem('plant', r.x1 - 0.42, r.z0 + 0.42, 0.46, 0.46, 0));
+      if (rd >= 2.0) extras.push(mkItem('plant', r.x0 + 0.42, r.z1 - 0.45, 0.48, 0.48, 0));
       if (rw >= 3.2 && rd >= 2.8) {
-        extras.push(mkItem('plant', r.x1 - 0.45, r.z1 - 0.45, 0.5, 0.5, 0));
+        extras.push(mkItem('plant', r.x1 - 0.45, r.z1 - 0.45, 0.48, 0.48, 0));
       }
     } else if (r.use === 'work' && !hasTypeInRoom(fixed, r, ['washer', 'desk'])) {
-      fixed.push(mkItem('washer', r.x0 + 0.42, r.z0 + 0.42, 0.6, 0.6, 0));
+      addFixed(mkItem('washer', r.x0 + 0.42, r.z0 + 0.42, 0.6, 0.6, 0), 0.05);
+    } else if (r.use === 'hall' && r.name.startsWith('Phòng ăn') && rw >= 2.0 && rd >= 2.0) {
+      extras.push(mkItem('dining', cx, cz, Math.min(1.25, rw * 0.58), Math.min(1.25, rd * 0.58), 0));
+      extras.push(mkItem('pendant', cx, cz, 0.55, 0.55, 0));
     }
   }
 
   // Run full layout generator for living, bedroom, work, entry furniture + rugs + curtains + art
   const seeded: LevelPlan = { ...level, items: fixed };
   const gen = generate(seeded, 'std', 1 + lvIdx * 17, 'vua');
-  const out = [...gen.items, ...extras];
 
-  // Fallback: ensure no living or bedroom ever remains empty if walls were irregular
+  // Keep only generated items that strictly clear doorways (0.9m) and stair/landing zones
+  const out: FurnitureItem[] = [];
+  const solidOut: Rect[] = [];
+  for (const it of gen.items) {
+    if (it.type === 'stair' || it.type === 'sink' || it.type === 'stove') {
+      out.push(it);
+      continue;
+    }
+    if (DECOR_ONLY.has(it.type)) {
+      out.push(it);
+      continue;
+    }
+    const f = foot(it);
+    if (!inEnv(f)) continue;
+    if (doorClearRects.some((d) => hit(f, d))) continue;
+    if (stairZones.some((sz) => hit(f, sz))) continue;
+    out.push(it);
+    if (SOLID.has(it.type) || it.type === 'shower' || it.type === 'plant') {
+      solidOut.push(f);
+    }
+  }
+
+  // Safely merge extras (dining + matching pendant, balcony plants) avoiding collisions
+  const keptDiningCenters: [number, number][] = [];
+  for (const ex of extras) {
+    if (ex.type === 'pendant') {
+      if (keptDiningCenters.some(([dx, dz]) => Math.hypot(ex.x - dx, ex.z - dz) < 0.25)) {
+        out.push(ex);
+      }
+      continue;
+    }
+    if (canPlace(ex, solidOut, 0.08)) {
+      out.push(ex);
+      if (SOLID.has(ex.type) || ex.type === 'plant') solidOut.push(foot(ex));
+      if (ex.type === 'dining') keptDiningCenters.push([ex.x, ex.z]);
+    }
+  }
+
+  // Safe collision-checked fallback for living/bedroom rooms only when walls/openings allow clear walkways
+  const tryPush = (it: FurnitureItem, pad = 0.08, frontClear = 0): boolean => {
+    if (!canPlace(it, solidOut, pad, frontClear)) return false;
+    out.push(it);
+    if (SOLID.has(it.type) || it.type === 'plant') solidOut.push(foot(it));
+    return true;
+  };
+
   for (const r of level.rooms) {
     const rw = r.x1 - r.x0;
     const rd = r.z1 - r.z0;
     const cx = (r.x0 + r.x1) / 2;
     const cz = (r.z0 + r.z1) / 2;
-    if (r.use === 'living' && !hasTypeInRoom(out, r, ['sofa']) && rw >= 2.0 && rd >= 1.8) {
-      const sw = clamp(rw * 0.55, 1.5, 2.2);
-      out.push(mkItem('sofa', cx, r.z1 - 0.58, sw, 0.85, 180));
-      out.push(mkItem('coffee', cx, r.z1 - 1.4, Math.min(1.0, sw * 0.5), 0.6, 0));
-      out.push(mkItem('rug', cx, r.z1 - 1.25, Math.min(2.2, sw + 0.2), 1.5, 0));
-      if (rd >= 2.7) out.push(mkItem('tvunit', cx, r.z0 + 0.28, Math.min(1.5, sw * 0.72), 0.34, 0));
-      out.push(mkItem('plant', r.x0 + 0.35, r.z1 - 0.38, 0.44, 0.44, 0));
-    } else if (r.use === 'bed' && !hasTypeInRoom(out, r, ['bed']) && rw >= 1.9 && rd >= 2.1) {
-      const bw = clamp(rw * 0.48, 1.35, 1.7);
-      const bd = Math.min(1.95, rd * 0.62);
-      out.push(mkItem('bed', cx, r.z1 - bd / 2 - 0.14, bw, bd, 180));
-      out.push(mkItem('nightstand', Math.max(r.x0 + 0.26, cx - bw / 2 - 0.22), r.z1 - 0.32, 0.34, 0.34, 180));
-      if (rw >= 2.8) out.push(mkItem('wardrobe', r.x1 - 0.42, r.z0 + 0.68, 1.1, 0.52, 270));
-      if (rd >= 2.8) out.push(mkItem('art', cx, r.z1 - 0.08, 1.0, 0.05, 180));
+
+    if (r.use === 'living' && !hasTypeInRoom(out, r, ['sofa']) && rw >= 2.1 && rd >= 2.0) {
+      const sw = clamp(rw * 0.52, 1.5, 2.1);
+      const sofaCandidates = [
+        mkItem('sofa', cx, r.z1 - 0.56, sw, 0.84, 180),
+        mkItem('sofa', cx, r.z0 + 0.56, sw, 0.84, 0),
+        mkItem('sofa', r.x0 + 0.56, cz, Math.min(sw, rd * 0.65), 0.84, 90),
+        mkItem('sofa', r.x1 - 0.56, cz, Math.min(sw, rd * 0.65), 0.84, 270),
+      ];
+      let placedSofa: FurnitureItem | null = null;
+      for (const sc of sofaCandidates) {
+        if (tryPush(sc, 0.1, 0.6)) {
+          placedSofa = sc;
+          break;
+        }
+      }
+      if (placedSofa) {
+        const isRot0 = placedSofa.rot === 0;
+        const isRot180 = placedSofa.rot === 180;
+        const isRot90 = placedSofa.rot === 90;
+        const ox = isRot0 || isRot180 ? placedSofa.x : isRot90 ? placedSofa.x + 0.88 : placedSofa.x - 0.88;
+        const oz = isRot180 ? placedSofa.z - 0.88 : isRot0 ? placedSofa.z + 0.88 : placedSofa.z;
+        tryPush(mkItem('coffee', ox, oz, Math.min(0.95, placedSofa.w * 0.48), 0.55, placedSofa.rot % 180), 0.08);
+        out.push(mkItem('rug', ox, oz, Math.min(2.1, placedSofa.w + 0.15), 1.4, placedSofa.rot % 180));
+        if (rd >= 2.9 && isRot180) {
+          tryPush(mkItem('tvunit', placedSofa.x, r.z0 + 0.3, Math.min(1.45, placedSofa.w * 0.72), 0.34, 0), 0.08, 0.55);
+        } else if (rd >= 2.9 && isRot0) {
+          tryPush(mkItem('tvunit', placedSofa.x, r.z1 - 0.3, Math.min(1.45, placedSofa.w * 0.72), 0.34, 180), 0.08, 0.55);
+        }
+        tryPush(mkItem('plant', r.x0 + 0.36, r.z1 - 0.38, 0.44, 0.44, 0), 0.06);
+      }
+    } else if (r.use === 'bed' && !hasTypeInRoom(out, r, ['bed']) && rw >= 2.0 && rd >= 2.2) {
+      const sizes: [number, number][] = [
+        [clamp(rw * 0.48, 1.5, 1.68), Math.min(1.98, rd * 0.6)],
+        [1.25, 1.85],
+      ];
+      let placedBed: FurnitureItem | null = null;
+      for (const [bw, bd] of sizes) {
+        const bedCandidates = [
+          mkItem('bed', cx, r.z1 - bd / 2 - 0.14, bw, bd, 180),
+          mkItem('bed', cx, r.z0 + bd / 2 + 0.14, bw, bd, 0),
+          mkItem('bed', r.x0 + bd / 2 + 0.14, cz, bw, bd, 90),
+          mkItem('bed', r.x1 - bd / 2 - 0.14, cz, bw, bd, 270),
+        ];
+        for (const bc of bedCandidates) {
+          if (tryPush(bc, 0.1, 0.62)) {
+            placedBed = bc;
+            break;
+          }
+        }
+        if (placedBed) break;
+      }
+      if (placedBed) {
+        if (placedBed.rot === 180) {
+          tryPush(mkItem('nightstand', placedBed.x - placedBed.w / 2 - 0.24, r.z1 - 0.32, 0.34, 0.34, 180), 0.04);
+          if (rd >= 2.8) out.push(mkItem('art', placedBed.x, r.z1 - 0.08, 1.0, 0.05, 180));
+        } else if (placedBed.rot === 0) {
+          tryPush(mkItem('nightstand', placedBed.x - placedBed.w / 2 - 0.24, r.z0 + 0.32, 0.34, 0.34, 0), 0.04);
+          if (rd >= 2.8) out.push(mkItem('art', placedBed.x, r.z0 + 0.08, 1.0, 0.05, 0));
+        }
+        if (rw >= 2.8) {
+          const wrCandidates = [
+            mkItem('wardrobe', r.x1 - 0.38, r.z0 + 0.72, 1.1, 0.5, 270),
+            mkItem('wardrobe', r.x0 + 0.38, r.z0 + 0.72, 1.1, 0.5, 90),
+          ];
+          for (const wc of wrCandidates) {
+            if (tryPush(wc, 0.08, 0.65)) break;
+          }
+        }
+      }
     }
   }
 

@@ -1,12 +1,15 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
+  Box,
   Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
+  RotateCcw,
+  RotateCw,
   X,
 } from 'lucide-react';
 import { computeLevelBeautyShots } from '../core/beautyShots';
@@ -51,6 +54,7 @@ interface Viewport3DProps {
   onOrbitViewChange: (v: OrbitView) => void;
   onJumpRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
   onEnsureWalk?: () => void;
+  onExitToOrbit?: () => void;
   onPhotoStateChange: (active: boolean) => void;
 }
 
@@ -74,6 +78,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onOrbitViewChange,
       onJumpRoom,
       onEnsureWalk,
+      onExitToOrbit,
       onPhotoStateChange,
     },
     ref,
@@ -145,6 +150,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           ArrowLeft: 'l',
           KeyD: 'r',
           ArrowRight: 'r',
+          KeyQ: 'ql',
+          KeyE: 'qr',
         };
         const k = map[e.code];
         if (k) {
@@ -162,6 +169,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           ArrowLeft: 'l',
           KeyD: 'r',
           ArrowRight: 'r',
+          KeyQ: 'ql',
+          KeyE: 'qr',
         };
         const k = map[e.code];
         if (k) engine.keys[k] = false;
@@ -478,7 +487,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         {/* Subtle desktop hint */}
         {!photoActive && mode === 'walk' && (
           <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[11px] text-[var(--mute)] shadow-xs lg:block">
-            Kéo để nhìn quanh · WASD / mũi tên để đi · Kéo thả file .json để gộp phong cách
+            Kéo để nhìn quanh · WASD / mũi tên để đi · Q/E hoặc nút ⟲/⟳ để xoay
           </div>
         )}
 
@@ -493,41 +502,71 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           />
         )}
 
-        {/* Touch D-Pad */}
+        {/* Interactive Walk Navigation Pad */}
         {!photoActive && mode === 'walk' && (
           <div
-            className={`absolute ${mobileBottom} right-2.5 z-10 grid grid-cols-3 gap-1 md:bottom-3 ${rightOffset}`}
+            className={`absolute ${mobileBottom} right-2.5 z-10 flex flex-col items-end gap-1.5 md:bottom-3 ${rightOffset}`}
           >
-            <span />
-            <button
-              {...bindPad('f')}
-              aria-label="Đi tới"
-              className="flex h-11 w-11 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs active:bg-[var(--accent)] active:text-white"
-            >
-              <ChevronUp className="h-5 w-5" />
-            </button>
-            <span />
-            <button
-              {...bindPad('l')}
-              aria-label="Sang trái"
-              className="flex h-11 w-11 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs active:bg-[var(--accent)] active:text-white"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button
-              {...bindPad('b')}
-              aria-label="Đi lùi"
-              className="flex h-11 w-11 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs active:bg-[var(--accent)] active:text-white"
-            >
-              <ChevronDown className="h-5 w-5" />
-            </button>
-            <button
-              {...bindPad('r')}
-              aria-label="Sang phải"
-              className="flex h-11 w-11 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs active:bg-[var(--accent)] active:text-white"
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
+            {onExitToOrbit && (
+              <button
+                onClick={onExitToOrbit}
+                aria-label="Thoát ra toàn cảnh"
+                className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] shadow-xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <Box className="h-3.5 w-3.5" />
+                <span>Toàn cảnh</span>
+              </button>
+            )}
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                {...bindPad('ql')}
+                aria-label="Xoay trái"
+                title="Xoay trái (Q)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+              <button
+                {...bindPad('f')}
+                aria-label="Đi tới"
+                title="Đi tới (W / ↑)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <ChevronUp className="h-5 w-5" />
+              </button>
+              <button
+                {...bindPad('qr')}
+                aria-label="Xoay phải"
+                title="Xoay phải (E)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <RotateCw className="h-4 w-4" />
+              </button>
+              <button
+                {...bindPad('l')}
+                aria-label="Sang trái"
+                title="Sang trái (A / ←)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                {...bindPad('b')}
+                aria-label="Đi lùi"
+                title="Đi lùi (S / ↓)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <ChevronDown className="h-5 w-5" />
+              </button>
+              <button
+                {...bindPad('r')}
+                aria-label="Sang phải"
+                title="Sang phải (D / →)"
+                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
           </div>
         )}
 
