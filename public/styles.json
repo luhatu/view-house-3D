@@ -282,18 +282,7 @@
         ]
       },
       "suy_doan": ["furniture.tvUnit", "furniture.diningTable", "furniture.chair", "furniture.lamp"],
-      "can_bo_sung": [
-        "Giường gấp âm tủ, có kệ đầu giường và tủ treo phía trên.",
-        "Sofa tay vịn gỗ uốn cong.",
-        "Bàn trà chữ nhật, mặt trắng, chân gỗ.",
-        "Kệ mở cao kịch trần có đèn LED hắt từng tầng.",
-        "Tủ bếp trên cánh trắng bóng, hai tầng đến trần, viền gỗ.",
-        "Tủ dưới bếp vân gỗ, khác màu tủ trên.",
-        "Tủ lạnh đen bóng và lò vi sóng âm tủ.",
-        "Kính ốp bếp màu trắng ngả xanh, đèn hắt dưới tủ.",
-        "Mảng sơn màu kem bo góc tròn trên tường.",
-        "Gương tròn treo dây da và cụm 4 khung ảnh đen trắng."
-      ]
+      "can_bo_sung": []
     }
   ]
 }

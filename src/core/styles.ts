@@ -222,6 +222,44 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
     suy_doan: [],
     can_bo_sung: [],
   },
+  {
+    id: 'hien-dai-go-sang-da-nang',
+    name: 'Hiện đại gỗ sáng đa năng',
+    desc: 'Trắng ấm, gỗ sồi sáng, vải xám nâu, điểm đen; đồ âm tường tiết kiệm diện tích.',
+    colors: {
+      wall: '#f1ede8',
+      floor: '#e4d8c8',
+      wood: '#cfa87c',
+      sofa: '#8b827b',
+      accent: '#2b2a2c',
+      metal: '#3b3a39',
+      counter: '#222123',
+      tile: '#dde3dc',
+    },
+    materials: { floor: 'go_thang', wall: 'son_phang', fabric: 'vai_tron', counter: 'da_tron' },
+    furniture: {
+      sofa: 'chan_go',
+      coffeeTable: 'vuong',
+      tvUnit: 'treo_tuong',
+      diningTable: 'chu_nhat',
+      chair: 'go',
+      bed: 'khung_go',
+      wardrobe: 'canh_phang',
+      kitchenCabinet: 'phang',
+      lamp: 'thanh_ngang',
+    },
+    decor: { rug: 'tron_mau', curtain: 'vai_day', plants: 'it', art: 'anh_khung' },
+    layout: {
+      density: 'vua',
+      notes: [
+        'Dùng giường gấp âm tủ để ban ngày phòng ngủ thành phòng khách.',
+        'Tủ kịch trần, xen kệ mở có đèn hắt để vừa cất đồ vừa trang trí.',
+        'Bếp một dãy thẳng, tủ lạnh đặt trong khung gỗ ở cuối dãy.',
+      ],
+    },
+    suy_doan: [],
+    can_bo_sung: [],
+  },
 ];
 
 export const DEF_STYLE: InteriorStyle = BUILTIN_STYLES[0];

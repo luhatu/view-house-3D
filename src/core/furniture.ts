@@ -217,6 +217,34 @@ function frontPanels(
   return grp;
 }
 
+function roundedPanel(
+  p: THREE.Object3D,
+  w: number,
+  h: number,
+  depth: number,
+  r: number,
+  m: THREE.Material,
+  x = 0,
+  y = 0,
+  z = 0,
+): THREE.Mesh {
+  const rr = Math.min(r, w / 2.2, h / 2.2);
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-hw + rr, -hh);
+  s.lineTo(hw - rr, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + rr);
+  s.lineTo(hw, hh - rr);
+  s.quadraticCurveTo(hw, hh, hw - rr, hh);
+  s.lineTo(-hw + rr, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - rr);
+  s.lineTo(-hw, -hh + rr);
+  s.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
+  const geo = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false });
+  return addMesh(p, geo, m, x, y + hh, z, false);
+}
+
 export function buildFurniture(
   ctx: BuildContext,
   g: THREE.Group,
@@ -227,11 +255,67 @@ export function buildFurniture(
   const { pal, pool, density, night } = ctx;
   const wood = () => pool.mat(pal.wood, { map: pal.grain });
   const metal = (m = 0.55, r = 0.35) => pool.mat(pal.metal, { metalness: m, roughness: r });
+  const isLightWoodMulti = pal.st.id === 'hien-dai-go-sang-da-nang';
+  const warmLed = () =>
+    pool.mat('#fff3d6', { emissive: '#ffcf86', emissiveIntensity: night ? 1.85 : 0.65, roughness: 0.3 });
+  const glossyWhite = () => pool.mat('#f8f6f2', { roughness: 0.16, metalness: 0.04 });
 
   switch (type) {
     case 'sofa': {
       const f = fabricMat(ctx, pal.sofa);
       const a = fabricMat(ctx, pal.acc);
+      if (isLightWoodMulti) {
+        const wm = wood();
+        const legH = 0.16;
+        // Tapered light-oak legs + lower side stretcher
+        legs(g, w - 0.04, d - 0.04, legH, wm, 0.024);
+        box(g, w - 0.1, 0.05, d - 0.1, wm, 0, legH - 0.01);
+        // Taupe-grey seat base & backrest
+        soft(g, w - 0.14, 0.18, d - 0.06, f, 0, legH + 0.02, 0.01, 0.05);
+        soft(g, w - 0.14, 0.44, 0.16, f, 0, legH + 0.18, -d / 2 + 0.1, 0.05);
+        // Bentwood curved armrests on both sides
+        const armShape = new THREE.Shape();
+        const ad = d - 0.06;
+        armShape.moveTo(-ad / 2, 0);
+        armShape.lineTo(ad / 2, 0);
+        armShape.lineTo(ad / 2, 0.34);
+        armShape.quadraticCurveTo(ad / 2, 0.46, ad / 2 - 0.14, 0.46);
+        armShape.lineTo(-ad / 2 + 0.1, 0.46);
+        armShape.quadraticCurveTo(-ad / 2, 0.46, -ad / 2, 0.34);
+        armShape.closePath();
+        const hole = new THREE.Path();
+        hole.moveTo(-ad / 2 + 0.055, 0.055);
+        hole.lineTo(ad / 2 - 0.055, 0.055);
+        hole.lineTo(ad / 2 - 0.055, 0.32);
+        hole.quadraticCurveTo(ad / 2 - 0.055, 0.4, ad / 2 - 0.13, 0.4);
+        hole.lineTo(-ad / 2 + 0.11, 0.4);
+        hole.quadraticCurveTo(-ad / 2 + 0.055, 0.4, -ad / 2 + 0.055, 0.32);
+        hole.closePath();
+        armShape.holes.push(hole);
+        const armGeo = new THREE.ExtrudeGeometry(armShape, {
+          depth: 0.048,
+          bevelEnabled: true,
+          bevelThickness: 0.008,
+          bevelSize: 0.008,
+          bevelSegments: 2,
+        });
+        armGeo.rotateY(Math.PI / 2);
+        for (const s of [-1, 1]) {
+          addMesh(g, armGeo, wm, s * (w / 2 - 0.045) - 0.024, legH, 0, true);
+        }
+        const n = Math.max(1, Math.round((w - 0.25) / 0.65));
+        const sw = (w - 0.18) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.09 + sw * (i + 0.5);
+          soft(g, sw - 0.018, 0.13, d - 0.18, f, x, legH + 0.18, 0.08, 0.045);
+          soft(g, sw - 0.04, 0.29, 0.12, f, x, legH + 0.3, -d / 2 + 0.23, 0.045);
+        }
+        for (const i of [-1, 1]) {
+          soft(g, 0.32, 0.3, 0.085, a, i * Math.max(0.1, w / 2 - 0.34), legH + 0.31, -d / 2 + 0.33, 0.035).rotation.x =
+            -0.18;
+        }
+        break;
+      }
       const k = pal.st.furniture.sofa;
       const legH = k === 'chan_go' ? 0.14 : k === 'module_thap' ? 0.02 : 0.05;
       if (k === 'chan_go') legs(g, w, d, legH, pool.mat(pal.wood), 0.026);
@@ -262,7 +346,13 @@ export function buildFurniture(
       const k = pal.st.furniture.coffeeTable;
       const top = wood();
       const cnt = pool.mat(pal.counter, { roughness: 0.3 });
-      if (k === 'doi_long_nhau') {
+      if (isLightWoodMulti) {
+        // Rectangular matte-white top with light-oak tapered wooden legs & lower tray
+        soft(g, w * 0.96, 0.042, d * 0.96, glossyWhite(), 0, 0.36, 0, 0.015);
+        box(g, w * 0.92, 0.032, d * 0.92, top, 0, 0.332);
+        legs(g, w * 0.86, d * 0.86, 0.34, top, 0.022);
+        box(g, w * 0.78, 0.02, d * 0.78, top, 0, 0.13);
+      } else if (k === 'doi_long_nhau') {
         const r1 = Math.min(w, d) * 0.34;
         const r2 = r1 * 0.72;
         cyl(g, r1, r1, 0.035, top, -w * 0.15, 0.36, -d * 0.08, 32);
@@ -279,8 +369,8 @@ export function buildFurniture(
         cyl(g, r * 0.45, r * 0.55, 0.34, top);
       }
       if (density !== 'it') {
-        cyl(g, 0.055, 0.04, 0.12, pool.mat(pal.acc, { roughness: 0.45 }), 0.08, 0.39, 0.04);
-        if (density === 'nhieu') box(g, 0.2, 0.03, 0.15, pool.mat('#f2efe8'), -0.12, 0.39, -0.04);
+        cyl(g, 0.055, 0.04, 0.12, pool.mat(pal.acc, { roughness: 0.45 }), 0.08, 0.4, 0.04);
+        if (density === 'nhieu') box(g, 0.2, 0.03, 0.15, pool.mat('#f2efe8'), -0.12, 0.4, -0.04);
       }
       break;
     }
@@ -304,16 +394,46 @@ export function buildFurniture(
       for (const i of [-1, 1]) box(g, 0.42, 0.72, d - 0.03, m, i * (w / 2 - 0.21), 0, -0.01);
       frontPanels(ctx, g, 0.42, 0.66, d - 0.02, 0.03, 1, m);
       if (density !== 'it') cyl(g, 0.05, 0.08, 0.24, pool.mat(pal.acc), w / 2 - 0.2, 0.77);
-      const mr = addMesh(
-        g,
-        new THREE.CircleGeometry(0.3, 40),
-        pool.mat('#cfdde2', { metalness: 0.4, roughness: 0.08, emissive: '#6f858e', emissiveIntensity: 0.3 }),
-        -0.2,
-        1.25,
-        -d / 2 + 0.02,
-        false,
-      );
-      addMesh(g, new THREE.TorusGeometry(0.3, 0.018, 8, 48), metal(), mr.position.x, 1.25, mr.position.z, false);
+      if (isLightWoodMulti) {
+        // Round mirror hung by a leather strap from a wall peg
+        const mrX = -0.2;
+        const mrY = 1.24;
+        const mrZ = -d / 2 + 0.02;
+        const mr = addMesh(
+          g,
+          new THREE.CircleGeometry(0.3, 40),
+          pool.mat('#cfdde2', { metalness: 0.45, roughness: 0.06, emissive: '#6f858e', emissiveIntensity: 0.28 }),
+          mrX,
+          mrY,
+          mrZ,
+          false,
+        );
+        addMesh(g, new THREE.TorusGeometry(0.3, 0.016, 8, 48), pool.mat('#2b2a2c', { metalness: 0.4, roughness: 0.38 }), mrX, mrY, mrZ, false);
+        const leather = pool.mat('#6e4326', { roughness: 0.72 });
+        const pegY = mrY + 0.46;
+        // Left and right leather strap segments meeting at peg
+        const strapLen = Math.hypot(0.28, pegY - mrY - 0.1);
+        const ang = Math.atan2(0.28, pegY - mrY - 0.1);
+        const strapY = (mrY + 0.1 + pegY) / 2 - strapLen / 2;
+        for (const s of [-1, 1]) {
+          const stMesh = box(g, 0.018, strapLen, 0.008, leather, mrX + s * 0.14, strapY, mrZ + 0.004);
+          stMesh.rotation.z = s * ang;
+        }
+        cyl(g, 0.024, 0.024, 0.032, pool.mat('#2b2a2c', { metalness: 0.6, roughness: 0.3 }), mrX, pegY - 0.012, mrZ + 0.012).rotation.x =
+          Math.PI / 2;
+        mr.castShadow = false;
+      } else {
+        const mr = addMesh(
+          g,
+          new THREE.CircleGeometry(0.3, 40),
+          pool.mat('#cfdde2', { metalness: 0.4, roughness: 0.08, emissive: '#6f858e', emissiveIntensity: 0.3 }),
+          -0.2,
+          1.25,
+          -d / 2 + 0.02,
+          false,
+        );
+        addMesh(g, new THREE.TorusGeometry(0.3, 0.018, 8, 48), metal(), mr.position.x, 1.25, mr.position.z, false);
+      }
       cyl(g, 0.18, 0.18, 0.42, fabricMat(ctx, pal.sofa), -0.2, 0, d / 2 + 0.05);
       break;
     }
@@ -402,6 +522,32 @@ export function buildFurniture(
         soft(g, w + 0.04, hdH, 0.08, m, 0, 0.14, -d / 2 + 0.04, 0.025);
       }
       const matY = baseY + baseH - 0.02;
+      if (isLightWoodMulti) {
+        // Murphy / fold-up wall-bed surround with headboard niche, wood shelf & glossy white overhead cabinets
+        const H = (lv.ceil || 3) - 0.08;
+        const unitD = 0.42;
+        const zBack = -d / 2;
+        const sideW = 0.04;
+        const whiteCab = glossyWhite();
+        const led = warmLed();
+        // Cream recessed arch/rounded backdrop panel behind the bed
+        roundedPanel(g, w + 0.14, H - 0.04, 0.018, 0.12, pool.mat('#f4ece1', { roughness: 0.9 }), 0, 0, zBack + 0.002);
+        // Side vertical light-oak cheeks framing the Murphy bed unit
+        for (const s of [-1, 1]) {
+          box(g, sideW, H, unitD, m, s * (w / 2 + sideW / 2), 0, zBack + unitD / 2);
+          // Fold-down hinge plate detailing along inner sides of bed base
+          box(g, 0.014, 0.14, 0.12, pool.mat('#2b2a2c', { metalness: 0.7, roughness: 0.3 }), s * (w / 2 + 0.004), baseY + 0.08, zBack + unitD + 0.08);
+        }
+        // Headboard niche back panel + wood shelf + warm LED strip
+        box(g, w, 1.05, 0.03, m, 0, 0.14, zBack + 0.025);
+        box(g, w, 0.035, 0.24, m, 0, 1.12, zBack + 0.14);
+        box(g, w - 0.08, 0.016, 0.02, led, 0, 1.88, zBack + unitD - 0.06);
+        // Overhead closed cabinets (glossy white with wood trim) above bed
+        const cabH = Math.max(0.32, H - 1.9);
+        box(g, w, cabH, unitD - 0.02, whiteCab, 0, 1.9, zBack + unitD / 2 - 0.01);
+        box(g, w + sideW * 2, 0.035, unitD, m, 0, H - 0.035, zBack + unitD / 2);
+        frontPanels(ctx, g, w, cabH - 0.04, unitD - 0.02, 1.9, Math.max(2, Math.round(w / 0.45)), whiteCab, 'phang');
+      }
       soft(g, w - 0.08, 0.22, d - 0.14, white, 0, matY, 0.04, 0.07);
       soft(g, w - 0.04, 0.09, d * 0.62, f, 0, matY + 0.18, d * 0.17, 0.04);
       soft(g, w - 0.02, 0.04, 0.45, fabricMat(ctx, pal.acc), 0, matY + 0.25, d * 0.3, 0.015);
@@ -456,6 +602,39 @@ export function buildFurniture(
     }
 
     case 'fridge': {
+      if (isLightWoodMulti) {
+        // Glossy black fridge recessed in a full-height light-oak wood surround with built-in microwave niche
+        const H = (lv.ceil || 3) - 0.08;
+        const wm = wood();
+        const blkGlass = pool.mat('#141518', { metalness: 0.4, roughness: 0.12 });
+        const trim = pool.mat('#2e2d2b', { metalness: 0.65, roughness: 0.28 });
+        // Outer wood frame housing
+        for (const s of [-1, 1]) box(g, 0.04, H, d, wm, s * (w / 2 - 0.02), 0, 0);
+        box(g, w, 0.04, d, wm, 0, H - 0.04, 0);
+        box(g, w, 0.035, d, wm, 0, 1.84, 0);
+        // Glossy black double-door fridge
+        const fw = w - 0.1;
+        box(g, fw, 1.82, d - 0.04, blkGlass, 0, 0, -0.015);
+        for (const [y, h] of [
+          [0.02, 0.62],
+          [0.66, 1.14],
+        ]) {
+          box(g, fw - 0.01, h, 0.022, blkGlass, 0, y, d / 2 - 0.015);
+          box(g, 0.016, h * 0.46, 0.026, trim, -fw / 2 + 0.06, y + h * 0.26, d / 2 + 0.01);
+        }
+        // Built-in microwave inside upper compartment framed by wood
+        const mwY = 1.88;
+        const mwH = Math.min(0.42, Math.max(0.28, H - 1.98));
+        box(g, fw, mwH, d - 0.06, pool.mat('#1b1c1f', { roughness: 0.18, metalness: 0.45 }), 0, mwY, -0.02);
+        box(g, fw * 0.62, mwH * 0.66, 0.012, pool.mat('#0a0b0d', { roughness: 0.08, emissive: '#ffcf86', emissiveIntensity: night ? 0.25 : 0.04 }), -fw * 0.12, mwY + mwH * 0.17, d / 2 - 0.042);
+        box(g, 0.012, mwH * 0.62, 0.016, trim, fw * 0.26, mwY + mwH * 0.19, d / 2 - 0.04);
+        // Remaining upper cabinet closed in glossy white
+        const topY = mwY + mwH + 0.025;
+        if (H - 0.04 - topY > 0.16) {
+          box(g, fw, H - 0.04 - topY, d - 0.02, glossyWhite(), 0, topY, -0.01);
+        }
+        break;
+      }
       const m = pool.mat('#c9ccce', { metalness: 0.35, roughness: 0.32 });
       box(g, w, 1.8, d - 0.03, m, 0, 0, -0.015);
       for (const [y, h] of [
@@ -481,6 +660,46 @@ export function buildFurniture(
       box(g, w, 0.74, d - 0.02, m, 0, 0.08, -0.01);
       frontPanels(ctx, g, w, 0.74, d - 0.02, 0.08, n, m, kk);
       box(g, w, 0.04, d + 0.02, cntMat, 0, 0.82);
+
+      if (isLightWoodMulti) {
+        // Pale greenish-white tempered glass backsplash + warm under-cabinet LED strip
+        box(
+          g,
+          w,
+          0.66,
+          0.016,
+          pool.mat('#dde8e1', { roughness: 0.08, metalness: 0.12 }),
+          0,
+          0.86,
+          -d / 2 + 0.008,
+        );
+        const upper = new THREE.Group();
+        upper.position.z = -d / 2 + 0.175;
+        g.add(upper);
+        const uWhite = glossyWhite();
+        const tier1H = 0.72;
+        const tier2H = Math.max(0.2, H - 1.52 - tier1H - 0.08);
+        // Wood surround frame around glossy white 2-tier upper cabinets
+        for (const s of [-1, 1]) {
+          box(upper, 0.028, tier1H + tier2H + 0.02, 0.35, m, s * (w / 2 - 0.014), 1.52, 0);
+        }
+        box(upper, w, 0.026, 0.35, m, 0, 1.52, 0);
+        box(upper, w, 0.028, 0.35, m, 0, 1.52 + tier1H + tier2H, 0);
+        // Tier 1 (lower upper cabinet) — glossy warm white
+        const t1Y = 1.546;
+        const t1H = tier1H - 0.02;
+        box(upper, w - 0.05, t1H, 0.33, uWhite, 0, t1Y, 0);
+        frontPanels(ctx, upper, w - 0.05, t1H, 0.33, t1Y, n, uWhite, 'phang');
+        // Tier 2 (ceiling-high upper cabinet) — glossy warm white
+        const t2Y = t1Y + t1H + 0.012;
+        const t2H = Math.max(0.18, tier2H - 0.018);
+        box(upper, w - 0.05, t2H, 0.34, uWhite, 0, t2Y, 0.005);
+        frontPanels(ctx, upper, w - 0.05, t2H, 0.34, t2Y, n, uWhite, 'phang');
+        // Continuous warm LED strip under upper cabinet
+        box(upper, w - 0.08, 0.014, 0.028, warmLed(), 0, 1.506, 0.08);
+        break;
+      }
+
       box(g, w, 0.66, 0.015, pool.mat(pal.tile, { map: pal.tiles, roughness: 0.35 }), 0, 0.86, -d / 2 + 0.008);
 
       // Fixed: wrap upper cabinet and panels inside dedicated group
@@ -630,18 +849,29 @@ export function buildFurniture(
     case 'shelf': {
       if (density === 'it') return;
       const m = wood();
-      const h = 1.9;
+      const h = isLightWoodMulti ? (lv.ceil || 3) - 0.08 : 1.9;
       for (const i of [-1, 1]) box(g, 0.03, h, d, m, i * (w / 2 - 0.015));
-      box(g, w, h, 0.012, pool.mat(pal.wall), 0, 0, -d / 2 + 0.006);
-      for (let k = 0; k < 6; k++) {
-        const y = 0.02 + (k * (h - 0.05)) / 5;
+      box(g, w, h, 0.012, pool.mat(isLightWoodMulti ? '#f1ede8' : pal.wall), 0, 0, -d / 2 + 0.006);
+      const tiers = isLightWoodMulti ? 7 : 6;
+      const led = isLightWoodMulti ? warmLed() : null;
+      if (isLightWoodMulti) {
+        // Closed warm-white bottom drawer base
+        box(g, w - 0.04, 0.36, d - 0.01, glossyWhite(), 0, 0.02, 0.005);
+        frontPanels(ctx, g, w - 0.04, 0.36, d - 0.01, 0.02, 2, glossyWhite(), 'phang');
+      }
+      for (let k = 0; k < tiers; k++) {
+        const startY = isLightWoodMulti ? 0.38 : 0.02;
+        const y = startY + (k * (h - startY - 0.04)) / (tiers - 1);
         box(g, w, 0.028, d, m, 0, y);
-        if (k < 5) {
+        if (led && k > 0) {
+          box(g, w - 0.08, 0.012, 0.022, led, 0, y - 0.012, -d / 2 + 0.035);
+        }
+        if (k < tiers - 1) {
           for (let j = 0; j < 4; j++) {
             if ((j + k) % 3 === 2) continue;
             const x = -w / 2 + 0.14 + (j * (w - 0.28)) / 3;
             if ((j * k) % 2) {
-              cyl(g, 0.04, 0.06, 0.16, pool.mat(pal.acc), x, y + 0.028);
+              cyl(g, 0.04, 0.06, 0.16, pool.mat(isLightWoodMulti ? '#e6e0d6' : pal.acc), x, y + 0.028);
             } else {
               for (let n = 0; n < 4; n++) {
                 box(
@@ -755,6 +985,32 @@ export function buildFurniture(
     case 'art': {
       const k = pal.st.decor.art;
       if (k === 'khong') return;
+      if (isLightWoodMulti) {
+        // Cream rounded-corner wall accent paint panel + crisp 2x2 grid of 4 black & white photo frames
+        roundedPanel(g, w + 0.28, 1.55, 0.008, 0.18, pool.mat('#f4ece0', { roughness: 0.94 }), 0, 0.88, -0.006);
+        const fw = Math.min(0.42, (w - 0.14) / 2);
+        const fh = 0.44;
+        const gx = 0.06;
+        const gy = 0.06;
+        const blk = pool.mat('#1a1b1d');
+        const matBoard = pool.mat('#f7f6f2');
+        const inks = ['#1e1f22', '#4a4c50', '#2b2c30', '#606266'];
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 2; c++) {
+            const x = (c - 0.5) * (fw + gx);
+            const y = 1.15 + r * (fh + gy);
+            box(g, fw, fh, 0.024, blk, x, y, 0.015);
+            box(g, fw - 0.04, fh - 0.04, 0.004, matBoard, x, y + 0.02, 0.028);
+            const ink = pool.mat(inks[r * 2 + c]);
+            if ((r + c) % 2 === 0) {
+              addMesh(g, new THREE.CircleGeometry(fw * 0.22, 24), ink, x, y + fh * 0.52, 0.033, false);
+            } else {
+              box(g, fw * 0.48, fh * 0.44, 0.003, ink, x, y + fh * 0.28, 0.032);
+            }
+          }
+        }
+        break;
+      }
       if (k === 'anh_khung') {
         const n = w > 0.8 ? 3 : 2;
         const fw = (w - 0.08) / n;
