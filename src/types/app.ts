@@ -28,11 +28,25 @@ export interface StyleFurniture {
   lamp: 'cau' | 'chup_non' | 'thanh_ngang' | 'may_dan';
 }
 
+export type DecorProp =
+  | 'binh_gom'
+  | 'sach'
+  | 'nen_thom'
+  | 'co_lau'
+  | 'khay_da'
+  | 'bat_trang_tri'
+  | 'lo_thuy_tinh'
+  | 'qua_cau'
+  | 'dong_ho'
+  | 'khung_nho';
+
 export interface StyleDecor {
   rug: 'tron_mau' | 'vien' | 'hoa_van' | 'khong';
   curtain: 'voan' | 'vai_day' | 'rem_cuon' | 'khong';
   plants: 'it' | 'vua' | 'nhieu';
   art: 'truu_tuong' | 'phong_canh' | 'anh_khung' | 'khong';
+  props?: DecorProp[];
+  propColors?: string[];
 }
 
 export type Density = 'it' | 'vua' | 'nhieu';

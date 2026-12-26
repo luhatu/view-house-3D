@@ -280,18 +280,43 @@ export class Engine3D {
     };
 
     const wallTex = st.materials.wall === 'son_phang' ? null : this.pool.texture('#ffffff', st.materials.wall);
+    const wallBump = st.materials.wall === 'son_phang' ? null : this.pool.bumpTexture(st.materials.wall).clone();
+    const wallRough = st.materials.wall === 'son_phang' ? null : this.pool.roughnessTexture(st.materials.wall).clone();
+    if (wallTex && wallBump && wallRough) {
+      const rep = st.materials.wall === 'op_go' ? 1.5 : 1;
+      wallTex.repeat.set(rep, 1);
+      wallBump.repeat.set(rep, 1);
+      wallBump.needsUpdate = true;
+      wallRough.repeat.set(rep, 1);
+      wallRough.needsUpdate = true;
+      this.pool.texPool.push(wallBump, wallRough);
+    }
     const wall = this.pool.mat(
       pal.wall,
-      wallTex ? { map: wallTex, roughness: st.materials.wall === 'op_go' ? 0.7 : 0.94 } : { roughness: 0.92 },
+      wallTex && wallBump && wallRough
+        ? {
+            map: wallTex,
+            bumpMap: wallBump,
+            bumpScale: st.materials.wall === 'op_go' ? 0.022 : 0.008,
+            roughnessMap: wallRough,
+            roughness: st.materials.wall === 'op_go' ? 0.72 : 0.94,
+          }
+        : { roughness: 0.92 },
     );
     const glass = this.pool.mat('#bcdbe6', {
       transparent: true,
       opacity: 0.24,
       roughness: 0.05,
+      metalness: 0.1,
       depthWrite: false,
     });
-    const frame = this.pool.mat(pal.metal, { metalness: 0.55, roughness: 0.36 });
-    const wood = this.pool.mat(pal.wood, { map: fullPal.grain });
+    const frame = this.pool.mat(pal.metal, { metalness: 0.58, roughness: 0.32 });
+    const wood = this.pool.mat(pal.wood, {
+      map: fullPal.grain,
+      bumpMap: this.pool.bumpTexture('go_thang'),
+      bumpScale: 0.008,
+      roughness: 0.62,
+    });
     const ls = levelsOf(plan);
     this.levelBlockers = ls.map(() => []);
     const bAll = bounds(plan);
@@ -525,16 +550,16 @@ export class Engine3D {
         const m = slab(cg, cr, H, 0.08, cm);
         if (m) m.castShadow = false;
       }
-      const trackMat = this.pool.mat('#19191b', { metalness: 0.65, roughness: 0.3 });
+      const trackMat = this.pool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
       for (const r of lv.rooms.slice(0, 8)) {
         const x = (r.x0 + r.x1) / 2;
         const z = (r.z0 + r.z1) / 2;
         const area = (r.x1 - r.x0) * (r.z1 - r.z0);
         const l = new THREE.PointLight(
-          night ? '#ffc88a' : '#fff4e6',
-          (night ? 3.2 : 1.0) * Math.min(2, 0.4 + area / 8),
-          7.5,
-          1.6,
+          night ? '#ffc88a' : '#fff0dc',
+          (night ? 3.8 : 1.35) * Math.min(2.2, 0.45 + area / 7.5),
+          8.5,
+          1.55,
         );
         l.position.set(x, H - 0.35, z);
         lg.add(l);
@@ -546,15 +571,29 @@ export class Engine3D {
           box(cg, 0.032, 0.024, rd, trackMat, x - rw / 2, H - 0.024, z).castShadow = false;
           for (const sx of [-rw * 0.3, 0, rw * 0.3]) {
             cyl(cg, 0.022, 0.022, 0.065, trackMat, x + sx, H - 0.088, z - rd / 2, 12).castShadow = false;
-            cyl(cg, 0.018, 0.018, 0.01, this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2 : 0.7 }), x + sx, H - 0.095, z - rd / 2, 12).castShadow = false;
+            cyl(
+              cg,
+              0.018,
+              0.018,
+              0.01,
+              this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2.4 : 1.05 }),
+              x + sx,
+              H - 0.095,
+              z - rd / 2,
+              12,
+            ).castShadow = false;
           }
+          // Subtle warm accent wash under the north magnetic track rail
+          const wash = new THREE.PointLight('#ffdca8', night ? 1.8 : 0.72, 4.8, 1.8);
+          wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
+          lg.add(wash);
         } else {
           cyl(
             cg,
             0.09,
             0.09,
             0.015,
-            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.6 : 0.5 }),
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.8 : 0.65 }),
             x,
             H - 0.015,
             z,
@@ -563,26 +602,32 @@ export class Engine3D {
       }
     });
 
-    // Global warm/cool key + hemisphere fill rig
+    // Global warm/cool key + balanced hemisphere + subtle opposite bounce fill rig
     const cx = (bAll.x0 + bAll.x1) / 2;
     const cz = (bAll.z0 + bAll.z1) / 2;
+    const halfSpan = Math.max(7.5, Math.max(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0) * 0.72);
     this.root.add(
-      new THREE.HemisphereLight(night ? '#8890b0' : '#f4f8ff', night ? '#3a2f28' : '#baa78f', night ? 0.35 : 1.15),
+      new THREE.HemisphereLight(night ? '#7a86ab' : '#eef4ff', night ? '#2c221b' : '#b39d82', night ? 0.26 : 0.76),
     );
-    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#fff0d8', night ? 0.18 : 1.45);
-    sun.position.set(cx - 4.5, 13, cz + 6.5);
+    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#ffecd2', night ? 0.22 : 1.75);
+    sun.position.set(cx - 5.2, 13.5, cz + 6.8);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, far: 45 });
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
+    Object.assign(sun.shadow.camera, { left: -halfSpan, right: halfSpan, top: halfSpan, bottom: -halfSpan, far: 48 });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.022;
     this.root.add(sun, sun.target);
+
+    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#dfeaf6', night ? 0.12 : 0.28);
+    fillBounce.position.set(cx + 6.5, 6.5, cz - 5.5);
+    fillBounce.castShadow = false;
+    this.root.add(fillBounce);
 
     const bgHex = night ? '#151a27' : '#d8e3ea';
     this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.Fog(bgHex, 24, 65);
-    this.renderer.toneMappingExposure = night ? 1.06 : 0.96;
+    this.scene.fog = new THREE.Fog(bgHex, 26, 70);
+    this.renderer.toneMappingExposure = night ? 1.12 : 1.04;
   }
 
   private currentEyeY(): number {
@@ -595,9 +640,9 @@ export class Engine3D {
           if (t > 0.88) {
             this.config.walkLevel = wl + 1;
             this.onWalkLevelChange(wl + 1);
-            return levelFloorY(wl + 1, this.config.plan) + 1.55;
+            return levelFloorY(wl + 1, this.config.plan) + 1.44;
           }
-          return levelFloorY(wl, this.config.plan) + t * ((ls[wl].ceil || 3) + SLAB_THICK) + 1.55;
+          return levelFloorY(wl, this.config.plan) + t * ((ls[wl].ceil || 3) + SLAB_THICK) + 1.44;
         }
       }
     }
@@ -608,13 +653,13 @@ export class Engine3D {
           if (t < 0.12) {
             this.config.walkLevel = wl - 1;
             this.onWalkLevelChange(wl - 1);
-            return levelFloorY(wl - 1, this.config.plan) + 1.55;
+            return levelFloorY(wl - 1, this.config.plan) + 1.44;
           }
-          return levelFloorY(wl - 1, this.config.plan) + t * ((ls[wl - 1].ceil || 3) + SLAB_THICK) + 1.55;
+          return levelFloorY(wl - 1, this.config.plan) + t * ((ls[wl - 1].ceil || 3) + SLAB_THICK) + 1.44;
         }
       }
     }
-    return levelFloorY(wl, this.config.plan) + 1.55;
+    return levelFloorY(wl, this.config.plan) + 1.44;
   }
 
   free(x: number, z: number, lvIdx = this.config.walkLevel): boolean {
@@ -710,11 +755,23 @@ export class Engine3D {
       this.levelGroups.forEach((lg) => (lg.visible = true));
 
       const drop: THREE.Object3D[] = [];
+      const ledStripWorldPos: THREE.Vector3[] = [];
       this.root.traverse((o) => {
-        if (o instanceof THREE.HemisphereLight || o instanceof THREE.PointLight || o.userData.pane) {
+        if (
+          o instanceof THREE.HemisphereLight ||
+          o instanceof THREE.PointLight ||
+          o.userData.pane ||
+          o.userData.contactShadow ||
+          o.userData.ledWash
+        ) {
           drop.push(o);
         }
         if (o instanceof THREE.Mesh) {
+          if (o.userData.ledStrip) {
+            const wp = new THREE.Vector3();
+            o.getWorldPosition(wp);
+            ledStripWorldPos.push(wp);
+          }
           const mat = o.material as THREE.MeshStandardMaterial;
           if (mat?.userData?.ceiling) mat.emissiveIntensity = 0;
           if (o.userData.glassCab) o.material = this.pool.mat('#8ea4ad', { roughness: 0.15 });
@@ -741,6 +798,11 @@ export class Engine3D {
         this.root.add(l);
       };
 
+      // Real warm LED bounce strips under cabinets & fluted coves inside path tracer
+      for (const lp of ledStripWorldPos.slice(0, 6)) {
+        area('#ffcf86', night ? 7.5 : 4.2, 0.85, 0.08, lp.x, lp.y - 0.02, lp.z, lp.x, lp.y - 1.2, lp.z);
+      }
+
       const ls = levelsOf(plan);
       ls.forEach((lv, li) => {
         const y0 = levelFloorY(li, plan);
@@ -752,10 +814,10 @@ export class Engine3D {
           const x = (rm.x0 + rm.x1) / 2;
           const z = (rm.z0 + rm.z1) / 2;
           const a = (rm.x1 - rm.x0) * (rm.z1 - rm.z0);
-          const side = Math.max(0.35, Math.min(1.1, Math.sqrt(Math.max(0.2, a)) * 0.3));
+          const side = Math.max(0.35, Math.min(1.05, Math.sqrt(Math.max(0.2, a)) * 0.28));
           area(
-            night ? '#ffbf7d' : '#fff0dc',
-            ((night ? 9 : 4) * Math.min(1.6, 0.5 + a / 12)) / (side * side) * 0.55,
+            night ? '#ffbf7d' : '#fff0da',
+            ((night ? 11 : 4.4) * Math.min(1.65, 0.5 + a / 12)) / (side * side) * 0.55,
             side,
             side,
             x,
@@ -774,27 +836,27 @@ export class Engine3D {
           const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
           const nx = hor ? 0 : Math.sign(mx - x) || 1;
           const nz = hor ? Math.sign(mz - z) || 1 : 0;
-          area(night ? '#5a6ca8' : '#dcebff', night ? 0.6 : 7, len, 1.5, x + nx * 0.16, y0 + 1.65, z + nz * 0.16, x + nx * 3, y0 + 1.1, z + nz * 3);
+          area(night ? '#5a6ca8' : '#e4f0ff', night ? 0.7 : 9.2, len, 1.55, x + nx * 0.16, y0 + 1.65, z + nz * 0.16, x + nx * 3, y0 + 1.0, z + nz * 3);
         }
       });
 
       const sky = new this.lib.GradientEquirectTexture(64);
-      sky.topColor.set(night ? '#10152a' : '#a9c8e8');
-      sky.bottomColor.set(night ? '#1b1a22' : '#e8e2d6');
+      sky.topColor.set(night ? '#10152a' : '#b2cee9');
+      sky.bottomColor.set(night ? '#1b1a22' : '#ece5d9');
       sky.update();
       this.scene.environment = sky;
       this.scene.background = sky;
       this.scene.fog = null;
-      this.renderer.toneMappingExposure = night ? 1.45 : 1.5;
+      this.renderer.toneMappingExposure = night ? 1.52 : 1.58;
 
       const pt = (this.tracer ??= new this.lib.WebGLPathTracer(this.renderer));
-      pt.bounces = 5;
-      pt.filterGlossyFactor = 0.5;
+      pt.bounces = 6;
+      pt.filterGlossyFactor = 0.4;
       pt.minSamples = 1;
       pt.renderDelay = 0;
       pt.fadeDuration = 0;
       pt.dynamicLowRes = false;
-      pt.renderScale = Math.min(1, 1400 / (w * this.renderer.getPixelRatio()));
+      pt.renderScale = Math.min(1, 1600 / (w * this.renderer.getPixelRatio()));
       pt.tiles.set(2, 2);
       pt.setScene(this.scene, this.camera);
 
@@ -804,9 +866,9 @@ export class Engine3D {
         const n = pt.samples;
         const old = quad.material;
         dn.map = target.texture;
-        dn.sigma = n < 80 ? 4 : 2.5;
+        dn.sigma = n < 60 ? 3.8 : n < 150 ? 2.6 : 1.8;
         dn.kSigma = 1;
-        dn.threshold = n < 50 ? 0.12 : n < 140 ? 0.07 : 0.04;
+        dn.threshold = n < 40 ? 0.11 : n < 120 ? 0.06 : 0.032;
         quad.material = dn;
         const auto = rd.autoClear;
         rd.autoClear = false;

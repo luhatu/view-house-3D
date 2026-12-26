@@ -36,7 +36,9 @@
         "rug": "tron_mau",
         "curtain": "voan",
         "plants": "vua",
-        "art": "truu_tuong"
+        "art": "truu_tuong",
+        "props": ["binh_gom", "sach", "bat_trang_tri", "nen_thom"],
+        "propColors": ["#7d8468", "#e8e0d2", "#b98f62", "#3a3a36"]
       },
       "layout": {
         "density": "it",
@@ -84,7 +86,9 @@
         "rug": "hoa_van",
         "curtain": "voan",
         "plants": "nhieu",
-        "art": "anh_khung"
+        "art": "anh_khung",
+        "props": ["binh_gom", "sach", "nen_thom", "khung_nho", "dong_ho"],
+        "propColors": ["#7fa7bd", "#f4f1ea", "#d4b183", "#5f6870"]
       },
       "layout": {
         "density": "vua",
@@ -132,7 +136,9 @@
         "rug": "vien",
         "curtain": "rem_cuon",
         "plants": "vua",
-        "art": "truu_tuong"
+        "art": "truu_tuong",
+        "props": ["sach", "khay_da", "qua_cau", "dong_ho", "lo_thuy_tinh"],
+        "propColors": ["#c9a24b", "#222427", "#e5e3de", "#686b70"]
       },
       "layout": {
         "density": "it",
@@ -180,7 +186,9 @@
         "rug": "hoa_van",
         "curtain": "vai_day",
         "plants": "nhieu",
-        "art": "phong_canh"
+        "art": "phong_canh",
+        "props": ["binh_gom", "bat_trang_tri", "nen_thom", "lo_thuy_tinh", "khay_da", "qua_cau"],
+        "propColors": ["#d39a2c", "#2f5a4a", "#e8dec5", "#9a7a3c"]
       },
       "layout": {
         "density": "nhieu",
@@ -227,7 +235,9 @@
         "rug": "tron_mau",
         "curtain": "vai_day",
         "plants": "vua",
-        "art": "truu_tuong"
+        "art": "truu_tuong",
+        "props": ["binh_gom", "co_lau", "bat_trang_tri", "qua_cau", "nen_thom"],
+        "propColors": ["#a5603f", "#cbbba6", "#6e5846", "#e6dfd3"]
       },
       "layout": {
         "density": "it",
@@ -275,7 +285,9 @@
         "rug": "tron_mau",
         "curtain": "vai_day",
         "plants": "vua",
-        "art": "anh_khung"
+        "art": "anh_khung",
+        "props": ["sach", "binh_gom", "nen_thom", "khung_nho", "dong_ho"],
+        "propColors": ["#2b2a2c", "#cfa87c", "#ece7df", "#7d8a7e"]
       },
       "layout": {
         "density": "vua",
@@ -324,7 +336,9 @@
         "rug": "hoa_van",
         "curtain": "vai_day",
         "plants": "nhieu",
-        "art": "anh_khung"
+        "art": "anh_khung",
+        "props": ["binh_gom", "co_lau", "sach", "nen_thom", "khay_da", "bat_trang_tri", "lo_thuy_tinh", "khung_nho"],
+        "propColors": ["#b86743", "#dfd6ca", "#262425", "#7f8c74"]
       },
       "layout": {
         "density": "nhieu",

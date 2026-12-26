@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type {
   ColorOverride,
+  DecorProp,
   Density,
   EffectivePalette,
   InteriorStyle,
@@ -33,6 +34,18 @@ export const ENUMS = {
   curtain: ['voan', 'vai_day', 'rem_cuon', 'khong'] as const,
   plants: ['it', 'vua', 'nhieu'] as const,
   art: ['truu_tuong', 'phong_canh', 'anh_khung', 'khong'] as const,
+  props: [
+    'binh_gom',
+    'sach',
+    'nen_thom',
+    'co_lau',
+    'khay_da',
+    'bat_trang_tri',
+    'lo_thuy_tinh',
+    'qua_cau',
+    'dong_ho',
+    'khung_nho',
+  ] as const,
   density: ['it', 'vua', 'nhieu'] as const,
 };
 
@@ -63,7 +76,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'cau',
     },
-    decor: { rug: 'tron_mau', curtain: 'voan', plants: 'vua', art: 'truu_tuong' },
+    decor: {
+      rug: 'tron_mau',
+      curtain: 'voan',
+      plants: 'vua',
+      art: 'truu_tuong',
+      props: ['binh_gom', 'sach', 'bat_trang_tri', 'nen_thom'],
+      propColors: ['#7d8468', '#e8e0d2', '#b98f62', '#3a3a36'],
+    },
     layout: {
       density: 'it',
       notes: [
@@ -101,7 +121,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'vien_khung',
       lamp: 'chup_non',
     },
-    decor: { rug: 'hoa_van', curtain: 'voan', plants: 'nhieu', art: 'anh_khung' },
+    decor: {
+      rug: 'hoa_van',
+      curtain: 'voan',
+      plants: 'nhieu',
+      art: 'anh_khung',
+      props: ['binh_gom', 'sach', 'nen_thom', 'khung_nho', 'dong_ho'],
+      propColors: ['#7fa7bd', '#f4f1ea', '#d4b183', '#5f6870'],
+    },
     layout: {
       density: 'vua',
       notes: [
@@ -139,7 +166,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'thanh_ngang',
     },
-    decor: { rug: 'vien', curtain: 'rem_cuon', plants: 'vua', art: 'truu_tuong' },
+    decor: {
+      rug: 'vien',
+      curtain: 'rem_cuon',
+      plants: 'vua',
+      art: 'truu_tuong',
+      props: ['sach', 'khay_da', 'qua_cau', 'dong_ho', 'lo_thuy_tinh'],
+      propColors: ['#c9a24b', '#222427', '#e5e3de', '#686b70'],
+    },
     layout: {
       density: 'it',
       notes: [
@@ -177,7 +211,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'vien_khung',
       lamp: 'may_dan',
     },
-    decor: { rug: 'hoa_van', curtain: 'vai_day', plants: 'nhieu', art: 'phong_canh' },
+    decor: {
+      rug: 'hoa_van',
+      curtain: 'vai_day',
+      plants: 'nhieu',
+      art: 'phong_canh',
+      props: ['binh_gom', 'bat_trang_tri', 'nen_thom', 'lo_thuy_tinh', 'khay_da', 'qua_cau'],
+      propColors: ['#d39a2c', '#2f5a4a', '#e8dec5', '#9a7a3c'],
+    },
     layout: {
       density: 'nhieu',
       notes: [
@@ -214,7 +255,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'nan_go',
       lamp: 'cau',
     },
-    decor: { rug: 'tron_mau', curtain: 'vai_day', plants: 'vua', art: 'truu_tuong' },
+    decor: {
+      rug: 'tron_mau',
+      curtain: 'vai_day',
+      plants: 'vua',
+      art: 'truu_tuong',
+      props: ['binh_gom', 'co_lau', 'bat_trang_tri', 'qua_cau', 'nen_thom'],
+      propColors: ['#a5603f', '#cbbba6', '#6e5846', '#e6dfd3'],
+    },
     layout: {
       density: 'it',
       notes: [
@@ -252,7 +300,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'phang',
       lamp: 'thanh_ngang',
     },
-    decor: { rug: 'tron_mau', curtain: 'vai_day', plants: 'vua', art: 'anh_khung' },
+    decor: {
+      rug: 'tron_mau',
+      curtain: 'vai_day',
+      plants: 'vua',
+      art: 'anh_khung',
+      props: ['sach', 'binh_gom', 'nen_thom', 'khung_nho', 'dong_ho'],
+      propColors: ['#2b2a2c', '#cfa87c', '#ece7df', '#7d8a7e'],
+    },
     layout: {
       density: 'vua',
       notes: [
@@ -291,7 +346,14 @@ export const BUILTIN_STYLES: InteriorStyle[] = [
       kitchenCabinet: 'nan_go',
       lamp: 'thanh_ngang',
     },
-    decor: { rug: 'hoa_van', curtain: 'vai_day', plants: 'nhieu', art: 'anh_khung' },
+    decor: {
+      rug: 'hoa_van',
+      curtain: 'vai_day',
+      plants: 'nhieu',
+      art: 'anh_khung',
+      props: ['binh_gom', 'co_lau', 'sach', 'nen_thom', 'khay_da', 'bat_trang_tri', 'lo_thuy_tinh', 'khung_nho'],
+      propColors: ['#b86743', '#dfd6ca', '#262425', '#7f8c74'],
+    },
     layout: {
       density: 'nhieu',
       notes: [
@@ -363,11 +425,23 @@ export function validateStyle(
     lamp: pick('furniture', 'lamp', ENUMS.lamp, DEF_STYLE.furniture.lamp),
   };
 
+  const rawDecor = (obj.decor && typeof obj.decor === 'object' ? obj.decor : {}) as Record<string, unknown>;
+  const props: DecorProp[] | undefined = Array.isArray(rawDecor.props)
+    ? rawDecor.props.filter(
+        (x): x is DecorProp => typeof x === 'string' && (ENUMS.props as readonly string[]).includes(x),
+      )
+    : undefined;
+  const propColors: string[] | undefined = Array.isArray(rawDecor.propColors)
+    ? rawDecor.propColors.filter((x): x is string => typeof x === 'string' && HEX_RE.test(x)).map((x) => x.toLowerCase())
+    : undefined;
+
   const decor: StyleDecor = {
     rug: pick('decor', 'rug', ENUMS.rug, DEF_STYLE.decor.rug),
     curtain: pick('decor', 'curtain', ENUMS.curtain, DEF_STYLE.decor.curtain),
     plants: pick('decor', 'plants', ENUMS.plants, DEF_STYLE.decor.plants),
     art: pick('decor', 'art', ENUMS.art, DEF_STYLE.decor.art),
+    ...(props && props.length ? { props } : {}),
+    ...(propColors && propColors.length ? { propColors } : {}),
   };
 
   const rawLayout = (obj.layout && typeof obj.layout === 'object' ? obj.layout : {}) as Record<string, unknown>;
