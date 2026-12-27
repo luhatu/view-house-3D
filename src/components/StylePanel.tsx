@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FolderOpen, RefreshCw, RotateCcw, Search, Sparkles } from 'lucide-react';
-import { accentPresets } from '../core/styles';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Columns2, FolderOpen, RefreshCw, RotateCcw, Search, Sparkles } from 'lucide-react';
+import { accentPresets, computeEffectivePalette } from '../core/styles';
 import { bounds, cut, foot, SOLID } from '../core/plan';
 import type {
   ColorOverride,
@@ -14,6 +14,12 @@ import type {
   UiPrefs,
 } from '../types/app';
 
+const STYLE_GROUPS: { id: string; title: string; ids: string[] }[] = [
+  { id: 'bright', title: 'Tươi sáng', ids: ['scandi', 'dia-trung-hai', 'nhiet-doi', 'pastel'] },
+  { id: 'soft', title: 'Nhẹ nhàng', ids: ['japandi', 'wabi', 'modern'] },
+  { id: 'bold', title: 'Cá tính và trầm', ids: ['indochine', 'mid-century', 'industrial', 'hien-dai-am-lam-song'] },
+];
+
 interface StylePanelProps {
   styles: InteriorStyle[];
   activeStyle: InteriorStyle;
@@ -23,6 +29,8 @@ interface StylePanelProps {
   styleStatus: StyleStatus;
   hasCar: boolean;
   isImportedPlan?: boolean;
+  night?: boolean;
+  planKey?: string;
   foldOpen: boolean;
   slideOpen: boolean;
   currentLevel: LevelPlan;
@@ -43,6 +51,13 @@ interface StylePanelProps {
   onGenerateOptions: () => void;
   onApplyOption: (idx: number) => void;
   onRestoreOriginal: () => void;
+  onCaptureSnapshot?: (
+    pal: EffectivePalette,
+    area?: 'living' | 'kitchen',
+    width?: number,
+    height?: number,
+  ) => string | null;
+  onOpenCompare?: () => void;
 }
 
 const OptionThumb: React.FC<{ lv: LevelPlan; items: LayoutOption['items'] }> = ({ lv, items }) => {
@@ -94,6 +109,8 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   styleStatus,
   hasCar,
   isImportedPlan,
+  night = false,
+  planKey = '',
   foldOpen,
   slideOpen,
   currentLevel,
@@ -114,15 +131,66 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   onGenerateOptions,
   onApplyOption,
   onRestoreOriginal,
+  onCaptureSnapshot,
+  onOpenCompare,
 }) => {
   const [tab, setTab] = useState<'style' | 'layout'>('style');
   const [advOpen, setAdvOpen] = useState(false);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cachePrefix = `${planKey}|${ui.tone}|${ui.spaceSaving ? 1 : 0}|${night ? 1 : 0}`;
+
+  // Lazily generate one same-angle thumbnail per frame so UI stays responsive
+  useEffect(() => {
+    if (!onCaptureSnapshot || tab !== 'style') return;
+    let cancelled = false;
+    let timerId = 0;
+    const queue = styles.filter((s) => !thumbs[`${cachePrefix}|${s.id}`]);
+    if (!queue.length) return;
+
+    const step = (idx: number) => {
+      if (cancelled || idx >= queue.length) return;
+      const st = queue[idx];
+      const key = `${cachePrefix}|${st.id}`;
+      const pal = computeEffectivePalette(st, { ...ui, accentIdx: 0 });
+      const url = onCaptureSnapshot(pal, 'living', 280, 175);
+      if (url && !cancelled) {
+        setThumbs((prev) => (prev[key] === url ? prev : { ...prev, [key]: url }));
+      }
+      if (!cancelled && idx + 1 < queue.length) {
+        timerId = window.setTimeout(() => step(idx + 1), 36);
+      }
+    };
+    timerId = window.setTimeout(() => step(0), 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [styles, cachePrefix, tab, onCaptureSnapshot, ui.tone, ui.spaceSaving, night]);
 
   const q = (ui.search || '').trim().toLowerCase();
-  const filteredStyles = q
-    ? styles.filter((s) => s.name.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q))
-    : styles;
+  const filteredStyles = useMemo(
+    () =>
+      q
+        ? styles.filter((s) => s.name.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q))
+        : styles,
+    [styles, q],
+  );
+
+  const groupedSections = useMemo(() => {
+    const used = new Set<string>();
+    const sections = STYLE_GROUPS.map((grp) => {
+      const items = grp.ids
+        .map((id) => filteredStyles.find((s) => s.id === id))
+        .filter((x): x is InteriorStyle => Boolean(x));
+      items.forEach((it) => used.add(it.id));
+      return { id: grp.id, title: grp.title, items };
+    }).filter((sec) => sec.items.length > 0);
+    const others = filteredStyles.filter((s) => !used.has(s.id));
+    if (others.length) sections.push({ id: 'other', title: 'Phong cách khác', items: others });
+    return sections;
+  }, [filteredStyles]);
+
   const presets = accentPresets(activeStyle.colors.accent);
   const notes = [...(activeStyle.layout?.notes || []), ...(activeStyle.can_bo_sung || [])];
 
@@ -156,13 +224,25 @@ export const StylePanel: React.FC<StylePanelProps> = ({
         <div className="mt-3 space-y-4">
           {/* Style List */}
           <div>
-            <div className="mb-2 flex items-baseline justify-between">
-              <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
-              <span className="tabular-nums text-[11px] text-[var(--mute)]">{styles.length} mẫu</span>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
+                <span className="tabular-nums text-[10px] text-[var(--mute)]">{styles.length}</span>
+              </div>
+              {onOpenCompare && styles.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={onOpenCompare}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Columns2 className="h-3 w-3" />
+                  So sánh
+                </button>
+              )}
             </div>
 
             {styles.length > 8 && (
-              <div className="relative mb-2">
+              <div className="relative mb-2.5">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mute)]" />
                 <input
                   type="search"
@@ -174,37 +254,74 @@ export const StylePanel: React.FC<StylePanelProps> = ({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              {filteredStyles.map((s) => {
-                const active = s.id === activeStyle.id;
-                return (
-                  <button
-                    key={s.id}
-                    onClick={() => onSelectStyle(s.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                      active
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
-                        : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                    }`}
-                  >
-                    <span className="truncate text-[13px] font-medium">{s.name}</span>
-                    <span className="flex shrink-0 items-center gap-0.5">
-                      {[s.colors.wall, s.colors.wood, s.colors.sofa, s.colors.accent].map((hex, i) => (
-                        <i
-                          key={i}
-                          className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
-                          style={{ background: hex }}
-                        />
-                      ))}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="space-y-3">
+              {groupedSections.map((sec) => (
+                <div key={sec.id}>
+                  <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                    {sec.title}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {sec.items.map((s) => {
+                      const active = s.id === activeStyle.id;
+                      const thumbUrl = thumbs[`${cachePrefix}|${s.id}`];
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => onSelectStyle(s.id)}
+                          className={`group flex w-full flex-col overflow-hidden rounded-xl border text-left transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/30'
+                              : 'border-[var(--line)] bg-white hover:border-[var(--accent)]/50 hover:bg-[var(--surface-muted)]/40'
+                          }`}
+                        >
+                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--surface-muted)]">
+                            {thumbUrl ? (
+                              <img
+                                src={thumbUrl}
+                                alt={s.name}
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full flex-col items-center justify-center gap-1">
+                                <div className="flex h-3 w-20 overflow-hidden rounded-full border border-black/10">
+                                  <span className="flex-1" style={{ background: s.colors.wall }} />
+                                  <span className="flex-1" style={{ background: s.colors.floor }} />
+                                  <span className="flex-1" style={{ background: s.colors.sofa }} />
+                                  <span className="flex-1" style={{ background: s.colors.accent }} />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                          <div className="space-y-0.5 px-2.5 py-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                                {s.name}
+                              </span>
+                              <span className="flex shrink-0 items-center gap-0.5">
+                                {[s.colors.wall, s.colors.wood, s.colors.sofa, s.colors.accent].map((hex, i) => (
+                                  <i
+                                    key={i}
+                                    className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+                                    style={{ background: hex }}
+                                  />
+                                ))}
+                              </span>
+                            </div>
+                            <p className="line-clamp-2 text-[11px] leading-snug text-[var(--mute)]">
+                              {s.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
-            <p className="mt-2 text-xs leading-relaxed text-[var(--mute)]">{activeStyle.desc}</p>
             {notes.length > 0 && (
-              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-[var(--mute)]">
+              <ul className="mt-2.5 list-disc space-y-0.5 rounded-lg bg-[var(--surface-muted)]/60 py-2 pr-2.5 pl-6 text-[11px] leading-relaxed text-[var(--mute)]">
                 {notes.map((n, idx) => (
                   <li key={idx}>{n}</li>
                 ))}
@@ -305,6 +422,22 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                 disabled={Boolean(isImportedPlan)}
                 onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
                 className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
+              />
+            </label>
+
+            {/* Space-saving toggle (giường gấp âm tủ, kệ đèn LED, sofa giường) */}
+            <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
+              <div>
+                <div className="text-xs font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
+                <div className="text-[11px] text-[var(--mute)]">
+                  Giường gấp âm tủ, kệ đèn LED, sofa giường (dùng với mọi phong cách)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(ui.spaceSaving)}
+                onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
               />
             </label>
 

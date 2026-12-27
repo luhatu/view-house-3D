@@ -23,6 +23,7 @@ import { FloorPlanEditor } from './components/FloorPlanEditor';
 import { ImportModal } from './components/ImportModal';
 import { NotesModal, type UnifiedPlanNote } from './components/NotesModal';
 import { RoutePlanner } from './components/RoutePlanner';
+import { StyleCompareModal } from './components/StyleCompareModal';
 import { StylePanel } from './components/StylePanel';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
 import { makeOptions } from './core/layoutGen';
@@ -56,8 +57,10 @@ import {
   mergeStyles,
   parseStyleFiles,
   saveUserStyles,
+  LEGACY_REMOVED_STYLE_ID,
   STATE_KEY,
   STYLE_KEY,
+  STYLES_SCHEMA_VERSION,
 } from './core/styles';
 import type {
   AppMode,
@@ -90,6 +93,7 @@ const INITIAL_UI: UiPrefs = {
   search: '',
   graphics: DEFAULT_GRAPHICS,
   autoDecor: false,
+  spaceSaving: false,
   carColor: '#d5dbe2',
 };
 
@@ -208,7 +212,7 @@ function buildUnifiedNotes(plan: Plan, checkIssues: PlanCheckIssue[]): UnifiedPl
 
 function loadInitialState() {
   let plan = sampleC16();
-  let styleId = 'japandi';
+  let styleId = 'scandi';
   let custom: Record<string, ColorOverride> = {};
   let ui: UiPrefs = { ...INITIAL_UI };
   try {
@@ -217,11 +221,25 @@ function loadInitialState() {
       if (saved.plan && (Array.isArray(saved.plan.walls) || isMulti(saved.plan))) {
         plan = saved.plan;
       }
-      if (typeof saved.style === 'string') styleId = saved.style;
-      if (saved.custom && typeof saved.custom === 'object') custom = saved.custom;
       if (saved.ui && typeof saved.ui === 'object') {
         ui = { ...ui, ...saved.ui };
         if (ui.graphics !== 'lite' && ui.graphics !== 'high') ui.graphics = DEFAULT_GRAPHICS;
+      }
+      if (typeof saved.style === 'string') {
+        if (saved.style === LEGACY_REMOVED_STYLE_ID) {
+          styleId = 'scandi';
+          ui.spaceSaving = true;
+        } else {
+          styleId = saved.style;
+        }
+      }
+      // Only keep custom color overrides saved with the new styles schema version
+      if (
+        saved.stylesVersion === STYLES_SCHEMA_VERSION &&
+        saved.custom &&
+        typeof saved.custom === 'object'
+      ) {
+        custom = saved.custom;
       }
     }
   } catch {
@@ -279,7 +297,13 @@ export default function App() {
   const [bgAlpha, setBgAlpha] = useState(0.6);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [focusRect, setFocusRect] = useState<Rect | null>(null);
+  const handleCaptureStyleSnapshot = useCallback(
+    (pal: ReturnType<typeof computeEffectivePalette>, area: 'living' | 'kitchen' = 'living', w = 360, h = 225) =>
+      viewportRef.current?.captureStyleSnapshot(pal, area, w, h) ?? null,
+    [],
+  );
   const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(() => loadSavedPlans());
   const [editMessage, setEditMessage] = useState('Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.');
   const [resetViewSignal, setResetViewSignal] = useState(0);
@@ -371,7 +395,13 @@ export default function App() {
     try {
       localStorage.setItem(
         STATE_KEY,
-        JSON.stringify({ plan, style: activeStyle.id, custom: customColors, ui }),
+        JSON.stringify({
+          plan,
+          style: activeStyle.id,
+          custom: customColors,
+          ui,
+          stylesVersion: STYLES_SCHEMA_VERSION,
+        }),
       );
     } catch {
       // ignore storage quota errors
@@ -540,7 +570,7 @@ export default function App() {
     setUserStyles(new Map());
     localStorage.removeItem(STYLE_KEY);
     setCustomColors({});
-    const fallback = mergeStyles(fetchedStyles, new Map())[0]?.id || 'japandi';
+    const fallback = mergeStyles(fetchedStyles, new Map())[0]?.id || 'scandi';
     setStyleId(fallback);
     setUi(INITIAL_UI);
     setStyleStatus({ message: 'Đã khôi phục danh sách phong cách gốc.', isError: false });
@@ -1154,6 +1184,8 @@ export default function App() {
         styleStatus={styleStatus}
         hasCar={hasCar}
         isImportedPlan={plan.isImported}
+        night={night}
+        planKey={`${plan.name || 'plan'}|${levelsOf(plan).length}`}
         foldOpen={foldOpen}
         slideOpen={slideOpen}
         currentLevel={curLevel(plan)}
@@ -1183,6 +1215,8 @@ export default function App() {
         onGenerateOptions={handleGenerateOptions}
         onApplyOption={(idx) => applyOption(options, idx)}
         onRestoreOriginal={handleRestoreOriginal}
+        onCaptureSnapshot={handleCaptureStyleSnapshot}
+        onOpenCompare={() => setCompareOpen(true)}
       />
     );
 
@@ -1629,6 +1663,17 @@ export default function App() {
         onJump={handleJumpNote}
         onToggleAck={handleToggleNoteAck}
         onAckAll={handleAckAllNotes}
+      />
+
+      <StyleCompareModal
+        open={compareOpen}
+        styles={stylesList}
+        activeStyleId={activeStyle.id}
+        ui={ui}
+        night={night}
+        captureSnapshot={handleCaptureStyleSnapshot}
+        onSelectStyle={handleSelectStyle}
+        onClose={() => setCompareOpen(false)}
       />
     </div>
   );

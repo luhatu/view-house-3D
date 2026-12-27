@@ -3,6 +3,7 @@ import type { DecorProp, Density, EffectivePalette, FurnitureItem, LevelPlan } f
 import { SLAB_THICK } from './plan';
 import type { MaterialPool } from './textures';
 import { attachGlbModel, MODEL_URLS } from './models';
+import { hasFeature } from './styles';
 
 export interface BuildContext {
   pal: EffectivePalette & {
@@ -14,6 +15,7 @@ export interface BuildContext {
   pool: MaterialPool;
   density: Density;
   night: boolean;
+  spaceSaving?: boolean;
   /** Guard so async GLB loads only swap into the currently active rebuild generation. */
   isCurrent?: () => boolean;
 }
@@ -94,6 +96,123 @@ function legs(g: THREE.Object3D, w: number, d: number, h: number, m: THREE.Mater
     for (const j of [-1, 1]) {
       cyl(g, r, r * 0.7, h, m, i * (w / 2 - 0.05), 0, j * (d / 2 - 0.05), 10);
     }
+  }
+}
+
+function splayedLegs(
+  g: THREE.Object3D,
+  w: number,
+  d: number,
+  h: number,
+  m: THREE.Material,
+  rTop = 0.022,
+  rBot = 0.011,
+  splay = 0.24,
+  inset = 0.09,
+): void {
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const legLen = h / Math.cos(splay * 0.85);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, legLen, 10), m);
+      leg.position.set(sx * (w / 2 - inset), h / 2, sz * (d / 2 - inset));
+      leg.rotation.z = sx * splay;
+      leg.rotation.x = -sz * splay * 0.7;
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      g.add(leg);
+    }
+  }
+}
+
+function buildDriedBranchVase(
+  pool: MaterialPool,
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  vaseColor: string,
+  scale = 1,
+): void {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+  grp.scale.setScalar(scale);
+  parent.add(grp);
+  const ceramic = pool.mat(vaseColor, { roughness: 0.92, metalness: 0.02 });
+  // Organic stoneware lathe profile (rounded belly, narrow raw neck)
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.08, 0.0),
+    new THREE.Vector2(0.115, 0.09),
+    new THREE.Vector2(0.105, 0.19),
+    new THREE.Vector2(0.048, 0.27),
+    new THREE.Vector2(0.042, 0.34),
+    new THREE.Vector2(0.052, 0.36),
+  ];
+  addMesh(grp, new THREE.LatheGeometry(pts, 18), ceramic, 0, 0, 0, true);
+  // Sculptural curved dried branches / stems
+  const twigMat = pool.mat('#6b523b', { roughness: 0.96 });
+  const plumeMat = pool.mat('#d9cdb6', { roughness: 0.98 });
+  const branchConfigs: [number, number, number, number][] = [
+    [-0.14, 0.72, -0.04, 0.24],
+    [0.16, 0.68, 0.06, -0.2],
+    [0.02, 0.8, -0.08, 0.08],
+  ];
+  for (let i = 0; i < branchConfigs.length; i++) {
+    const [tx, ty, tz, tilt] = branchConfigs[i];
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.26, 0),
+      new THREE.Vector3(tx * 0.45, 0.5, tz * 0.4),
+      new THREE.Vector3(tx, ty, tz),
+    ]);
+    const stem = addMesh(grp, new THREE.TubeGeometry(curve, 12, 0.0045, 6, false), twigMat, 0, 0, 0, true);
+    stem.castShadow = true;
+    // Soft dried seed/pampas tuft near tip
+    const tuft = addMesh(grp, new THREE.SphereGeometry(0.036, 8, 7), plumeMat, tx * 0.92, ty - 0.03, tz * 0.92, false);
+    tuft.scale.set(0.65, 2.2, 0.65);
+    tuft.rotation.z = tilt;
+    // Small secondary fork twig
+    const forkCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(tx * 0.45, 0.48, tz * 0.4),
+      new THREE.Vector3(tx * 0.82 + (i === 0 ? -0.07 : 0.07), 0.62, tz + 0.04),
+    ]);
+    addMesh(grp, new THREE.TubeGeometry(forkCurve, 6, 0.003, 5, false), twigMat, 0, 0, 0, false);
+  }
+}
+
+function buildBroadLeafPlant(
+  p: THREE.Object3D,
+  pool: MaterialPool,
+  potColor: string,
+  radius = 0.16,
+  scale = 1,
+  tall = false,
+): void {
+  const pg = new THREE.Group();
+  pg.scale.setScalar(scale);
+  p.add(pg);
+  // Woven seagrass / terracotta pot
+  cyl(pg, radius, radius * 0.72, 0.36, pool.mat(potColor, { roughness: 0.86 }));
+  cyl(pg, radius * 0.88, radius * 0.88, 0.018, pool.mat('#362c22', { roughness: 0.96 }), 0, 0.344);
+  const leafPalette = ['#236a35', '#2e803f', '#3d994e', '#1e582d'];
+  const count = tall ? 11 : 8;
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.399 + (tall ? 0.2 : 0.5);
+    const stemH = (tall ? 0.56 : 0.38) + (i % 4) * (tall ? 0.16 : 0.11);
+    const reach = (tall ? 0.28 : 0.21) + (i % 3) * 0.08;
+    const tx = Math.cos(a) * reach;
+    const tz = Math.sin(a) * reach;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.33, 0),
+      new THREE.Vector3(tx * 0.45, 0.33 + stemH * 0.65, tz * 0.45),
+      new THREE.Vector3(tx, 0.33 + stemH, tz),
+    ]);
+    addMesh(pg, new THREE.TubeGeometry(curve, 8, 0.009, 6, false), pool.mat('#2d5932', { roughness: 0.8 }), 0, 0, 0, true);
+    // Broad tropical banana/monstera paddle leaf
+    const leafMat = pool.mat(leafPalette[i % leafPalette.length], { roughness: 0.58, side: THREE.DoubleSide });
+    const leafGeo = new THREE.SphereGeometry(tall ? 0.21 : 0.16, 10, 8);
+    const leaf = addMesh(pg, leafGeo, leafMat, tx, 0.33 + stemH, tz, true);
+    leaf.scale.set(1.45, 0.09, 0.78);
+    leaf.rotation.set(0.32 * Math.sin(a), -a, -0.45);
   }
 }
 
@@ -759,17 +878,16 @@ export function buildFurniture(
     });
   const metal = (m = 0.55, r = 0.35) => pool.mat(pal.metal, { metalness: m, roughness: r });
   const guard = ctx.isCurrent ?? (() => true);
-  const isLightWoodMulti = pal.st.id === 'hien-dai-go-sang-da-nang';
-  const isWarmFluted = pal.st.id === 'hien-dai-am-lam-song';
+  const isSpaceSaving = Boolean(ctx.spaceSaving);
+  const isWarmFluted = hasFeature(pal.st, 'lam_song_tram');
   const warmLed = () =>
     pool.mat('#fff3d6', { emissive: '#ffcf86', emissiveIntensity: night ? 1.85 : 0.65, roughness: 0.3 });
-  const glossyWhite = () => pool.mat('#f8f6f2', { roughness: 0.16, metalness: 0.04 });
 
   switch (type) {
     case 'sofa': {
       const f = fabricMat(ctx, pal.sofa);
       const a = fabricMat(ctx, pal.acc);
-      if (isLightWoodMulti) {
+      if (isSpaceSaving) {
         const wm = wood();
         const legH = 0.16;
         // Tapered light-oak legs + lower side stretcher
@@ -821,59 +939,272 @@ export function buildFurniture(
         }
         break;
       }
-      const k = pal.st.furniture.sofa;
-      const fallback = new THREE.Group();
-      g.add(fallback);
-      const legH = k === 'chan_go' ? 0.14 : k === 'module_thap' ? 0.02 : 0.05;
-      if (k === 'chan_go') legs(fallback, w, d, legH, pool.mat(pal.wood), 0.026);
-      else box(fallback, w - 0.08, legH, d - 0.08, pool.mat('#222'), 0, 0);
-      const r = k === 'bo_tron' ? 0.09 : k === 'vuong' ? 0.015 : 0.05;
-      soft(fallback, w, 0.2, d, f, 0, legH, 0, r);
-      soft(fallback, w, 0.48, 0.19, f, 0, legH + 0.18, -d / 2 + 0.1, r);
-      if (k !== 'module_thap') {
-        for (const i of [-1, 1]) {
-          soft(fallback, k === 'bo_tron' ? 0.2 : 0.15, 0.28, d, f, i * (w / 2 - 0.085), legH + 0.18, 0, r);
+      const st = pal.st;
+      const k = st.furniture.sofa;
+      const wm = wood();
+      const mm = metal(0.55, 0.38);
+      const caneMat = pool.mat('#c69b5c', { map: pal.weave, roughness: 0.84 });
+      const brassMat = pool.mat('#c69a4a', { metalness: 0.82, roughness: 0.26 });
+      const yellowPillow = hasFeature(st, 'goi_vang') ? fabricMat(ctx, '#f2c233') : a;
+      let seatTopY = 0.42;
+
+      if (k === 'khung_go_thap') {
+        // Japandi: very low straight wooden platform base + vertical wooden slat backrest rails
+        const baseH = 0.09;
+        legs(g, w - 0.06, d - 0.08, baseH, wm, 0.022);
+        box(g, w, 0.06, d, wm, 0, baseH, 0);
+        // Slatted wood back frame
+        box(g, w, 0.036, 0.04, wm, 0, baseH + 0.56, -d / 2 + 0.025);
+        const slats = Math.max(8, Math.round(w / 0.14));
+        for (let i = 0; i <= slats; i++) {
+          const sx = -w / 2 + 0.04 + (i * (w - 0.08)) / slats;
+          box(g, 0.026, 0.52, 0.024, wm, sx, baseH + 0.05, -d / 2 + 0.025);
         }
-      }
-      const n = Math.max(1, Math.round((w - 0.3) / 0.65));
-      const sw = (w - (k === 'module_thap' ? 0.04 : 0.34)) / n;
-      for (let i = 0; i < n; i++) {
-        const x = -w / 2 + (k === 'module_thap' ? 0.02 : 0.17) + sw * (i + 0.5);
-        soft(fallback, sw - 0.015, 0.14, d - 0.2, f, x, legH + 0.19, 0.09, r);
-        soft(fallback, sw - 0.04, 0.3, 0.13, f, x, legH + 0.32, -d / 2 + 0.25, r);
-      }
-      if (isWarmFluted) {
-        // Layered designer cushions: cream, terracotta, charcoal + cozy throw blanket
-        const pCream = fabricMat(ctx, '#e6dfd5');
-        const pDark = fabricMat(ctx, '#39383a');
-        soft(fallback, 0.34, 0.33, 0.095, a, Math.max(0.12, w / 2 - 0.36), legH + 0.33, -d / 2 + 0.35, 0.04).rotation.x = -0.2;
-        soft(fallback, 0.32, 0.31, 0.085, pCream, Math.max(0.12, w / 2 - 0.64), legH + 0.33, -d / 2 + 0.37, 0.038).rotation.x = -0.14;
-        soft(fallback, 0.31, 0.29, 0.085, pDark, -Math.max(0.12, w / 2 - 0.38), legH + 0.32, -d / 2 + 0.35, 0.038).rotation.x = -0.18;
-        soft(fallback, 0.28, 0.24, 0.075, pCream, -Math.max(0.12, w / 2 - 0.62), legH + 0.31, -d / 2 + 0.38, 0.035).rotation.x = -0.12;
-        // Terracotta side console tray accent between modules
-        box(fallback, 0.24, 0.045, d * 0.42, pool.mat(pal.acc, { roughness: 0.42 }), 0, legH + 0.32, 0.08);
-        addContactShadow(g, pool, w + 0.24, d + 0.24, 0.48);
+        // Low straight cushions
+        soft(g, w - 0.08, 0.15, d - 0.08, f, 0, baseH + 0.06, 0.02, 0.03);
+        const n = Math.max(2, Math.round((w - 0.1) / 0.65));
+        const sw = (w - 0.12) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.06 + sw * (i + 0.5);
+          soft(g, sw - 0.02, 0.34, 0.13, f, x, baseH + 0.2, -d / 2 + 0.13, 0.032).rotation.x = -0.14;
+        }
+        seatTopY = baseH + 0.21;
+      } else if (k === 'khung_go_may') {
+        // Indochine: clean dark wood frame + woven rattan cane side panels + plush cushions (NO carving/tufting)
+        const legH = 0.15;
+        legs(g, w - 0.08, d - 0.08, legH, wm, 0.028);
+        box(g, w, 0.075, d, wm, 0, legH, 0);
+        // Clean wood perimeter rails + cane weave panels on sides & back
+        for (const s of [-1, 1]) {
+          box(g, 0.055, 0.44, d - 0.04, wm, s * (w / 2 - 0.028), legH + 0.06, 0);
+          box(g, 0.022, 0.32, d - 0.18, caneMat, s * (w / 2 - 0.028), legH + 0.12, 0);
+        }
+        box(g, w, 0.05, 0.055, wm, 0, legH + 0.64, -d / 2 + 0.028);
+        box(g, w - 0.12, 0.46, 0.024, caneMat, 0, legH + 0.14, -d / 2 + 0.028);
+        soft(g, w - 0.14, 0.16, d - 0.12, f, 0, legH + 0.075, 0.02, 0.045);
+        const n = Math.max(2, Math.round((w - 0.2) / 0.62));
+        const sw = (w - 0.18) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.09 + sw * (i + 0.5);
+          soft(g, sw - 0.02, 0.12, d - 0.16, f, x, legH + 0.21, 0.05, 0.04);
+          soft(g, sw - 0.04, 0.36, 0.13, f, x, legH + 0.28, -d / 2 + 0.14, 0.042).rotation.x = -0.15;
+        }
+        seatTopY = legH + 0.33;
+      } else if (k === 'module_huu_co') {
+        // Wabi-sabi: floor-hugging organic irregular modular blocks with generous rounded bevels
+        box(g, w - 0.12, 0.03, d - 0.12, pool.mat('#3a322a'), 0, 0, 0);
+        const splits = [0.38, 0.34, 0.28];
+        let cx = -w / 2;
+        for (let i = 0; i < splits.length; i++) {
+          const mw = w * splits[i];
+          const md = d - (i === 1 ? 0.0 : i === 0 ? 0.06 : 0.1);
+          const mh = i === 0 ? 0.3 : i === 1 ? 0.27 : 0.29;
+          soft(g, mw + 0.02, mh, md, f, cx + mw / 2, 0.02, (i - 1) * 0.03, 0.11);
+          // Organic curved back cushion slightly varied in height
+          const bh = i === 1 ? 0.42 : 0.36;
+          soft(g, mw + 0.01, bh, 0.22, f, cx + mw / 2, 0.22, -md / 2 + 0.11 + (i - 1) * 0.03, 0.095);
+          cx += mw;
+        }
+        seatTopY = 0.32;
+      } else if (k === 'xay_be') {
+        // Mediterranean: built-in whitewashed masonry bench plinth + cobalt-blue seat & bolster cushions
+        const masonry = pool.mat(pal.wall, {
+          map: pool.texture(pal.wall, 'son_hieu_ung'),
+          roughness: 0.94,
+        });
+        // Solid plastered masonry base & backrest + thick rounded side arms
+        soft(g, w, 0.28, d, masonry, 0, 0, 0, 0.04);
+        soft(g, w, 0.66, 0.2, masonry, 0, 0, -d / 2 + 0.1, 0.045);
+        for (const s of [-1, 1]) {
+          soft(g, 0.18, 0.5, d - 0.04, masonry, s * (w / 2 - 0.09), 0, 0.02, 0.045);
+        }
+        // Thick cobalt-blue fabric seat mattress & loose cushions
+        soft(g, w - 0.38, 0.14, d - 0.22, f, 0, 0.28, 0.09, 0.045);
+        const n = Math.max(2, Math.round((w - 0.42) / 0.64));
+        const sw = (w - 0.42) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -(w - 0.42) / 2 + sw * (i + 0.5);
+          soft(g, sw - 0.025, 0.34, 0.13, f, x, 0.4, -d / 2 + 0.27, 0.045).rotation.x = -0.18;
+        }
+        // Cylindrical bolster cushions at each arm
+        for (const s of [-1, 1]) {
+          const bol = cyl(g, 0.08, 0.08, d - 0.34, f, s * (w / 2 - 0.27), 0.46, 0.08, 16);
+          bol.rotation.x = Math.PI / 2;
+        }
+        seatTopY = 0.42;
+      } else if (k === 'khung_may') {
+        // Tropical: bent tubular rattan cane frame + vertical cane spindles + leaf-green cushions
+        const legH = 0.16;
+        legs(g, w - 0.06, d - 0.06, legH, caneMat, 0.024);
+        // Bottom & top rattan hoop rails
+        box(g, w, 0.045, d - 0.04, caneMat, 0, legH, 0);
+        for (const s of [-1, 1]) {
+          box(g, 0.036, 0.036, d - 0.06, caneMat, s * (w / 2 - 0.022), legH + 0.38, 0);
+          for (let j = -2; j <= 2; j++) {
+            cyl(g, 0.011, 0.011, 0.36, caneMat, s * (w / 2 - 0.022), legH + 0.04, j * ((d - 0.2) / 5), 8);
+          }
+        }
+        box(g, w, 0.04, 0.04, caneMat, 0, legH + 0.58, -d / 2 + 0.024);
+        const spindles = Math.max(8, Math.round(w / 0.16));
+        for (let i = 0; i <= spindles; i++) {
+          const sx = -w / 2 + 0.04 + (i * (w - 0.08)) / spindles;
+          cyl(g, 0.011, 0.011, 0.56, caneMat, sx, legH + 0.04, -d / 2 + 0.024, 8);
+        }
+        soft(g, w - 0.1, 0.16, d - 0.1, f, 0, legH + 0.045, 0.02, 0.05);
+        const n = Math.max(2, Math.round((w - 0.18) / 0.62));
+        const sw = (w - 0.16) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.08 + sw * (i + 0.5);
+          soft(g, sw - 0.02, 0.38, 0.13, f, x, legH + 0.19, -d / 2 + 0.14, 0.045).rotation.x = -0.15;
+        }
+        seatTopY = legH + 0.21;
+      } else if (k === 'chan_xien') {
+        // Mid-century: retro crisp silhouette with outward-splayed tapered wooden legs
+        const legH = 0.21;
+        splayedLegs(g, w, d, legH, wm, 0.024, 0.011, 0.24, 0.11);
+        box(g, w - 0.04, 0.055, d - 0.04, wm, 0, legH, 0);
+        // Slim tapered retro armrests & angled back
+        soft(g, w - 0.12, 0.16, d - 0.06, f, 0, legH + 0.055, 0.02, 0.04);
+        const back = soft(g, w - 0.1, 0.44, 0.15, f, 0, legH + 0.14, -d / 2 + 0.09, 0.038);
+        back.rotation.x = -0.1;
+        for (const s of [-1, 1]) {
+          soft(g, 0.11, 0.34, d - 0.06, f, s * (w / 2 - 0.06), legH + 0.055, 0.01, 0.032);
+        }
+        const n = Math.max(2, Math.round((w - 0.26) / 0.62));
+        const sw = (w - 0.26) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -(w - 0.26) / 2 + sw * (i + 0.5);
+          soft(g, sw - 0.016, 0.12, d - 0.18, f, x, legH + 0.19, 0.06, 0.036);
+          soft(g, sw - 0.03, 0.34, 0.12, f, x, legH + 0.28, -d / 2 + 0.22, 0.036).rotation.x = -0.16;
+        }
+        seatTopY = legH + 0.31;
+      } else if (k === 'da_khung_thep') {
+        // Industrial: exposed matte-black square steel tube frame + leather-sheen tan cushions
+        const leatherMat = pool.mat(pal.sofa, {
+          map: pool.texture(pal.sofa, 'da_fabric'),
+          roughness: 0.44,
+          metalness: 0.08,
+        });
+        const legH = 0.17;
+        const tube = 0.034;
+        // Exposed steel corner posts & perimeter sled frame
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            box(g, tube, sz < 0 ? 0.64 : 0.48, tube, mm, sx * (w / 2 - tube / 2), 0, sz * (d / 2 - tube / 2));
+          }
+          box(g, tube, tube, d, mm, sx * (w / 2 - tube / 2), legH, 0);
+          box(g, tube, tube, d, mm, sx * (w / 2 - tube / 2), 0.48, 0);
+          box(g, tube, tube, d, mm, sx * (w / 2 - tube / 2), 0.02, 0);
+        }
+        box(g, w, tube, tube, mm, 0, legH, d / 2 - tube / 2);
+        box(g, w, tube, tube, mm, 0, legH, -d / 2 + tube / 2);
+        box(g, w, tube, tube, mm, 0, 0.62, -d / 2 + tube / 2);
+        // Boxy leather seat deck & stitched back cushions
+        soft(g, w - 0.1, 0.17, d - 0.1, leatherMat, 0, legH + tube, 0.02, 0.028);
+        const n = Math.max(2, Math.round((w - 0.18) / 0.64));
+        const sw = (w - 0.12) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -(w - 0.12) / 2 + sw * (i + 0.5);
+          soft(g, sw - 0.02, 0.11, d - 0.18, leatherMat, x, legH + tube + 0.14, 0.06, 0.025);
+          soft(g, sw - 0.025, 0.36, 0.14, leatherMat, x, legH + tube + 0.22, -d / 2 + 0.15, 0.032).rotation.x = -0.14;
+        }
+        seatTopY = legH + tube + 0.25;
+      } else if (k === 'bo_tron') {
+        // Pastel: plush pill-rounded curved barrel back & bulbous rounded bolster armrests
+        const legH = 0.08;
+        legs(g, w - 0.18, d - 0.18, legH, mm, 0.022);
+        soft(g, w, 0.26, d, f, 0, legH, 0, 0.12);
+        soft(g, w - 0.04, 0.52, 0.24, f, 0, legH + 0.16, -d / 2 + 0.13, 0.115);
+        for (const s of [-1, 1]) {
+          soft(g, 0.24, 0.42, d - 0.04, f, s * (w / 2 - 0.12), legH + 0.1, 0.01, 0.11);
+        }
+        const n = Math.max(2, Math.round((w - 0.36) / 0.62));
+        const sw = (w - 0.42) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -(w - 0.42) / 2 + sw * (i + 0.5);
+          soft(g, sw - 0.015, 0.15, d - 0.22, f, x, legH + 0.2, 0.09, 0.07);
+          soft(g, sw - 0.03, 0.34, 0.14, f, x, legH + 0.31, -d / 2 + 0.28, 0.068).rotation.x = -0.14;
+        }
+        seatTopY = legH + 0.35;
+      } else if (k === 'vuong') {
+        // Modern: sharp architectural boxy sofa, ultra-low recessed plinth, flat wide armrests
+        const legH = 0.045;
+        box(g, w - 0.12, legH, d - 0.12, pool.mat('#151618'), 0, 0, 0);
+        soft(g, w, 0.22, d, f, 0, legH, 0, 0.012);
+        soft(g, w, 0.46, 0.2, f, 0, legH + 0.2, -d / 2 + 0.1, 0.012);
+        for (const s of [-1, 1]) {
+          soft(g, 0.2, 0.34, d, f, s * (w / 2 - 0.1), legH + 0.2, 0, 0.012);
+        }
+        const n = Math.max(2, Math.round((w - 0.34) / 0.65));
+        const sw = (w - 0.42) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -(w - 0.42) / 2 + sw * (i + 0.5);
+          soft(g, sw - 0.018, 0.14, d - 0.22, f, x, legH + 0.21, 0.1, 0.014);
+          soft(g, sw - 0.03, 0.3, 0.14, f, x, legH + 0.34, -d / 2 + 0.26, 0.014).rotation.x = -0.12;
+        }
+        seatTopY = legH + 0.35;
+      } else if (k === 'module_thap') {
+        // Warm fluted luxury: wide low modular blocks + layered pillows + console tray
+        const legH = 0.03;
+        box(g, w - 0.08, legH, d - 0.08, pool.mat('#222'), 0, 0);
+        soft(g, w, 0.2, d, f, 0, legH, 0, 0.05);
+        soft(g, w, 0.48, 0.19, f, 0, legH + 0.18, -d / 2 + 0.1, 0.05);
+        const n = Math.max(2, Math.round((w - 0.2) / 0.65));
+        const sw = (w - 0.04) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.02 + sw * (i + 0.5);
+          soft(g, sw - 0.015, 0.14, d - 0.2, f, x, legH + 0.19, 0.09, 0.05);
+          soft(g, sw - 0.04, 0.3, 0.13, f, x, legH + 0.32, -d / 2 + 0.25, 0.05);
+        }
+        if (hasFeature(st, 'lam_song_tram')) {
+          const pCream = fabricMat(ctx, '#e6dfd5');
+          const pDark = fabricMat(ctx, '#39383a');
+          soft(g, 0.34, 0.33, 0.095, a, Math.max(0.12, w / 2 - 0.36), legH + 0.33, -d / 2 + 0.35, 0.04).rotation.x = -0.2;
+          soft(g, 0.32, 0.31, 0.085, pCream, Math.max(0.12, w / 2 - 0.64), legH + 0.33, -d / 2 + 0.37, 0.038).rotation.x = -0.14;
+          soft(g, 0.31, 0.29, 0.085, pDark, -Math.max(0.12, w / 2 - 0.38), legH + 0.32, -d / 2 + 0.35, 0.038).rotation.x = -0.18;
+          box(g, 0.24, 0.045, d * 0.42, pool.mat(pal.acc, { roughness: 0.42 }), 0, legH + 0.32, 0.08);
+        }
+        seatTopY = legH + 0.33;
       } else {
-        for (const i of [-1, 1]) {
-          soft(fallback, 0.34, 0.32, 0.09, a, i * Math.max(0.1, w / 2 - 0.38), legH + 0.33, -d / 2 + 0.36, 0.04).rotation.x =
-            -0.18;
+        // Default `chan_go` (Scandinavian): soft rounded-square cushions + slim tapered oak legs
+        const legH = 0.16;
+        legs(g, w - 0.04, d - 0.04, legH, wm, 0.025);
+        box(g, w - 0.08, 0.035, d - 0.08, wm, 0, legH - 0.015);
+        soft(g, w, 0.18, d, f, 0, legH, 0, 0.055);
+        soft(g, w, 0.46, 0.18, f, 0, legH + 0.17, -d / 2 + 0.1, 0.055);
+        for (const s of [-1, 1]) {
+          soft(g, 0.14, 0.28, d - 0.02, f, s * (w / 2 - 0.075), legH + 0.17, 0, 0.05);
         }
-        addContactShadow(g, pool, w + 0.22, d + 0.22, 0.38);
+        const n = Math.max(2, Math.round((w - 0.3) / 0.64));
+        const sw = (w - 0.32) / n;
+        for (let i = 0; i < n; i++) {
+          const x = -w / 2 + 0.16 + sw * (i + 0.5);
+          soft(g, sw - 0.016, 0.14, d - 0.2, f, x, legH + 0.18, 0.08, 0.052);
+          soft(g, sw - 0.04, 0.32, 0.13, f, x, legH + 0.3, -d / 2 + 0.24, 0.052).rotation.x = -0.14;
+        }
+        seatTopY = legH + 0.32;
       }
-      attachGlbModel(
-        g,
-        fallback,
-        {
-          id: 'sofa',
-          url: k === 'chan_go' || k === 'bo_tron' ? MODEL_URLS.sofaLegs : MODEL_URLS.sofaLow,
-          w,
-          d,
-          tintRole: 'fabric',
-          tintColor: pal.sofa,
-          tintStrength: 0.72,
-        },
-        guard,
-      );
+
+      // Feature-driven accent pillows & brushed bronze/brass base trim
+      if (!hasFeature(st, 'lam_song_tram')) {
+        for (const s of [-1, 1]) {
+          soft(
+            g,
+            0.34,
+            0.32,
+            0.09,
+            s === 1 ? yellowPillow : a,
+            s * Math.max(0.14, w / 2 - 0.38),
+            seatTopY,
+            -d / 2 + 0.35,
+            0.042,
+          ).rotation.x = -0.2;
+        }
+      }
+      if (hasFeature(st, 'vien_dong')) {
+        box(g, w + 0.01, 0.018, d + 0.01, brassMat, 0, 0.042, 0);
+      }
+      addContactShadow(g, pool, w + 0.24, d + 0.24, 0.42);
       break;
     }
 
@@ -897,16 +1228,6 @@ export function buildFurniture(
         cyl(g, r * 0.53, r * 0.53, 0.012, pool.mat('#9b8259', { metalness: 0.72, roughness: 0.28 }), 0, 0, 0, 28);
         addContactShadow(g, pool, r * 2.5, r * 2.5, 0.48);
         buildPropCluster(ctx, g, 0, 0.382, 0, Math.min(0.32, r * 0.95), 0, 3);
-        break;
-      }
-      if (isLightWoodMulti) {
-        // Rectangular matte-white top with light-oak tapered wooden legs & lower tray
-        soft(g, w * 0.96, 0.042, d * 0.96, glossyWhite(), 0, 0.36, 0, 0.015);
-        box(g, w * 0.92, 0.032, d * 0.92, top, 0, 0.332);
-        legs(g, w * 0.86, d * 0.86, 0.34, top, 0.022);
-        box(g, w * 0.78, 0.02, d * 0.78, top, 0, 0.13);
-        addContactShadow(g, pool, w + 0.18, d + 0.18, 0.38);
-        buildPropCluster(ctx, g, 0, 0.395, 0, Math.min(0.32, w * 0.48), 1, 3);
         break;
       }
       const fallback = new THREE.Group();
@@ -960,15 +1281,37 @@ export function buildFurniture(
     }
 
     case 'tvunit': {
-      const k = pal.st.furniture.tvUnit;
+      const st = pal.st;
+      const k = st.furniture.tvUnit;
       const m = wood();
-      const y = k === 'treo_tuong' ? 0.28 : k === 'thap_chan_go' ? 0.16 : 0;
+      const y = k === 'treo_tuong' ? 0.28 : k === 'thap_chan_go' ? 0.18 : 0;
       const h = k === 'treo_tuong' ? 0.28 : 0.32;
-      if (k === 'thap_chan_go') legs(g, w - 0.06, d - 0.04, 0.16, m, 0.02);
+      if (hasFeature(st, 'tu_chan_xien')) {
+        splayedLegs(g, w - 0.04, d - 0.02, Math.max(0.18, y), m, 0.02, 0.01, 0.22, 0.08);
+      } else if (k === 'thap_chan_go') {
+        legs(g, w - 0.06, d - 0.04, 0.18, m, 0.02);
+      }
       box(g, w, h, d - 0.02, m, 0, y, -0.01);
       frontPanels(ctx, g, w, h, d - 0.02, y, 3, m);
+      if (hasFeature(st, 'vien_dong')) {
+        box(g, w + 0.01, 0.014, d, pool.mat('#c69a4a', { metalness: 0.82, roughness: 0.26 }), 0, y + h, -0.006);
+      }
+      if (hasFeature(st, 'nan_go_manh')) {
+        // Fine slim vertical wood slat accent panel behind TV
+        const panelW = w * 0.92;
+        const nS = Math.max(10, Math.round(panelW / 0.085));
+        for (let i = 0; i <= nS; i++) {
+          const sx = -panelW / 2 + (i * panelW) / nS;
+          box(g, 0.024, 1.85, 0.022, m, sx, y + h + 0.02, -d / 2 + 0.012);
+        }
+      }
       const tw = Math.min(1.25, w * 0.85);
-      box(g, tw, tw * 0.58, 0.035, pool.mat('#0d0e10', { roughness: 0.25, metalness: 0.2 }), 0, y + h + 0.25, -d / 2 + 0.03);
+      box(g, tw, tw * 0.58, 0.035, pool.mat('#0d0e10', { roughness: 0.25, metalness: 0.2 }), 0, y + h + 0.25, -d / 2 + 0.038);
+      if (hasFeature(st, 'ke_treo')) {
+        // Minimalist floating wall shelf above TV
+        box(g, w * 0.78, 0.032, 0.2, pool.mat(pal.metal, { roughness: 0.38, metalness: 0.35 }), 0, y + h + 1.18, -d / 2 + 0.1);
+        buildPropCluster(ctx, g, 0, y + h + 1.212, -d / 2 + 0.11, w * 0.5, 2, 2);
+      }
       addContactShadow(g, pool, w + 0.16, d + 0.18, 0.34);
       buildPropCluster(ctx, g, -w * 0.32, y + h, 0.02, 0.26, 4, 2);
       buildPropCluster(ctx, g, w * 0.32, y + h, 0.02, 0.22, 6, 2);
@@ -976,40 +1319,50 @@ export function buildFurniture(
     }
 
     case 'console': {
+      const st = pal.st;
       const m = wood();
-      box(g, w, 0.05, d, m, 0, 0.72);
-      for (const i of [-1, 1]) box(g, 0.42, 0.72, d - 0.03, m, i * (w / 2 - 0.21), 0, -0.01);
-      frontPanels(ctx, g, 0.42, 0.66, d - 0.02, 0.03, 1, m);
+      if (hasFeature(st, 'tu_chan_xien')) {
+        // Mid-century angled-leg console sideboard
+        splayedLegs(g, w - 0.04, d - 0.02, 0.22, m, 0.02, 0.01, 0.22, 0.09);
+        box(g, w, 0.5, d - 0.02, m, 0, 0.22, -0.01);
+        frontPanels(ctx, g, w, 0.5, d - 0.02, 0.22, 3, m);
+      } else {
+        box(g, w, 0.05, d, m, 0, 0.72);
+        for (const i of [-1, 1]) box(g, 0.42, 0.72, d - 0.03, m, i * (w / 2 - 0.21), 0, -0.01);
+        frontPanels(ctx, g, 0.42, 0.66, d - 0.02, 0.03, 1, m);
+      }
+      if (hasFeature(st, 'vien_dong')) {
+        box(g, w + 0.01, 0.014, d + 0.01, pool.mat('#c69a4a', { metalness: 0.82, roughness: 0.26 }), 0, 0.72, 0);
+      }
       addContactShadow(g, pool, w + 0.16, d + 0.18, 0.34);
-      buildPropCluster(ctx, g, w * 0.24, 0.77, 0.02, Math.min(0.42, w * 0.42), 5, 3);
-      if (isLightWoodMulti) {
-        // Round mirror hung by a leather strap from a wall peg
-        const mrX = -0.2;
-        const mrY = 1.24;
-        const mrZ = -d / 2 + 0.02;
-        const mr = addMesh(
-          g,
-          new THREE.CircleGeometry(0.3, 40),
-          pool.mat('#cfdde2', { metalness: 0.45, roughness: 0.06, emissive: '#6f858e', emissiveIntensity: 0.28 }),
-          mrX,
-          mrY,
-          mrZ,
-          false,
-        );
-        addMesh(g, new THREE.TorusGeometry(0.3, 0.016, 8, 48), pool.mat('#2b2a2c', { metalness: 0.4, roughness: 0.38 }), mrX, mrY, mrZ, false);
-        const leather = pool.mat('#6e4326', { roughness: 0.72 });
-        const pegY = mrY + 0.46;
-        // Left and right leather strap segments meeting at peg
-        const strapLen = Math.hypot(0.28, pegY - mrY - 0.1);
-        const ang = Math.atan2(0.28, pegY - mrY - 0.1);
-        const strapY = (mrY + 0.1 + pegY) / 2 - strapLen / 2;
-        for (const s of [-1, 1]) {
-          const stMesh = box(g, 0.018, strapLen, 0.008, leather, mrX + s * 0.14, strapY, mrZ + 0.004);
-          stMesh.rotation.z = s * ang;
-        }
-        cyl(g, 0.024, 0.024, 0.032, pool.mat('#2b2a2c', { metalness: 0.6, roughness: 0.3 }), mrX, pegY - 0.012, mrZ + 0.012).rotation.x =
-          Math.PI / 2;
-        mr.castShadow = false;
+      if (hasFeature(st, 'binh_gom') && hasFeature(st, 'canh_kho')) {
+        buildDriedBranchVase(pool, g, w * 0.26, 0.77, 0.01, pal.wall, 0.95);
+      } else {
+        buildPropCluster(ctx, g, w * 0.24, 0.77, 0.02, Math.min(0.42, w * 0.42), 5, 3);
+      }
+      if (hasFeature(st, 'guong_cong')) {
+        // Pastel: tall arched/curved decorative mirror with slim gold/blush frame
+        const mw = 0.54;
+        const mh = 1.04;
+        const mx = -0.18;
+        const mz = -d / 2 + 0.025;
+        const archMat = pool.mat('#dfbf92', { metalness: 0.65, roughness: 0.28 });
+        const glassMat = pool.mat('#d7e6ea', { metalness: 0.45, roughness: 0.06, emissive: '#9db4bc', emissiveIntensity: 0.22 });
+        const ms = new THREE.Shape();
+        ms.moveTo(-mw / 2, 0);
+        ms.lineTo(mw / 2, 0);
+        ms.lineTo(mw / 2, mh - mw / 2);
+        ms.absarc(0, mh - mw / 2, mw / 2, 0, Math.PI, false);
+        ms.closePath();
+        addMesh(g, new THREE.ExtrudeGeometry(ms, { depth: 0.022, bevelEnabled: false }), archMat, mx, 0.82, mz - 0.01, false);
+        const gi = new THREE.Shape();
+        const pad = 0.025;
+        gi.moveTo(-mw / 2 + pad, pad);
+        gi.lineTo(mw / 2 - pad, pad);
+        gi.lineTo(mw / 2 - pad, mh - mw / 2);
+        gi.absarc(0, mh - mw / 2, mw / 2 - pad, 0, Math.PI, false);
+        gi.closePath();
+        addMesh(g, new THREE.ExtrudeGeometry(gi, { depth: 0.008, bevelEnabled: false }), glassMat, mx, 0.82, mz + 0.014, false);
       } else {
         const mr = addMesh(
           g,
@@ -1165,31 +1518,31 @@ export function buildFurniture(
         // Upholstered taupe bed base & terracotta accent pillows
         soft(g, w, 0.26, d, f, 0, 0.01, 0, 0.03);
       }
-      if (isLightWoodMulti) {
-        // Murphy / fold-up wall-bed surround with headboard niche, wood shelf & glossy white overhead cabinets
+      if (isSpaceSaving) {
+        // Murphy / fold-up wall-bed surround using active style wood, counter & metal palette
         const H = (lv.ceil || 3) - 0.08;
         const unitD = 0.42;
         const zBack = -d / 2;
         const sideW = 0.04;
-        const whiteCab = glossyWhite();
+        const cabMat = pool.mat(pal.counter, { roughness: 0.28, metalness: 0.04 });
         const led = warmLed();
-        // Cream recessed arch/rounded backdrop panel behind the bed
-        roundedPanel(g, w + 0.14, H - 0.04, 0.018, 0.12, pool.mat('#f4ece1', { roughness: 0.9 }), 0, 0, zBack + 0.002);
-        // Side vertical light-oak cheeks framing the Murphy bed unit
+        // Recessed backdrop panel tinted by active style wall color
+        roundedPanel(g, w + 0.14, H - 0.04, 0.018, 0.12, pool.mat(pal.wall, { roughness: 0.92 }), 0, 0, zBack + 0.002);
+        // Side vertical wood cheeks framing the Murphy bed unit
         for (const s of [-1, 1]) {
           box(g, sideW, H, unitD, m, s * (w / 2 + sideW / 2), 0, zBack + unitD / 2);
           // Fold-down hinge plate detailing along inner sides of bed base
-          box(g, 0.014, 0.14, 0.12, pool.mat('#2b2a2c', { metalness: 0.7, roughness: 0.3 }), s * (w / 2 + 0.004), baseY + 0.08, zBack + unitD + 0.08);
+          box(g, 0.014, 0.14, 0.12, metal(0.7, 0.3), s * (w / 2 + 0.004), baseY + 0.08, zBack + unitD + 0.08);
         }
         // Headboard niche back panel + wood shelf + warm LED strip
         box(g, w, 1.05, 0.03, m, 0, 0.14, zBack + 0.025);
         box(g, w, 0.035, 0.24, m, 0, 1.12, zBack + 0.14);
         box(g, w - 0.08, 0.016, 0.02, led, 0, 1.88, zBack + unitD - 0.06);
-        // Overhead closed cabinets (glossy white with wood trim) above bed
+        // Overhead closed cabinets matching active style counter/cabinet finish
         const cabH = Math.max(0.32, H - 1.9);
-        box(g, w, cabH, unitD - 0.02, whiteCab, 0, 1.9, zBack + unitD / 2 - 0.01);
+        box(g, w, cabH, unitD - 0.02, cabMat, 0, 1.9, zBack + unitD / 2 - 0.01);
         box(g, w + sideW * 2, 0.035, unitD, m, 0, H - 0.035, zBack + unitD / 2);
-        frontPanels(ctx, g, w, cabH - 0.04, unitD - 0.02, 1.9, Math.max(2, Math.round(w / 0.45)), whiteCab, 'phang');
+        frontPanels(ctx, g, w, cabH - 0.04, unitD - 0.02, 1.9, Math.max(2, Math.round(w / 0.45)), cabMat, 'phang');
       }
       soft(g, w - 0.08, 0.22, d - 0.14, white, 0, matY, 0.04, 0.07);
       soft(g, w - 0.04, 0.09, d * 0.62, f, 0, matY + 0.18, d * 0.17, 0.04);
@@ -1304,39 +1657,6 @@ export function buildFurniture(
         }
         break;
       }
-      if (isLightWoodMulti) {
-        // Glossy black fridge recessed in a full-height light-oak wood surround with built-in microwave niche
-        const H = (lv.ceil || 3) - 0.08;
-        const wm = wood();
-        const blkGlass = pool.mat('#141518', { metalness: 0.4, roughness: 0.12 });
-        const trim = pool.mat('#2e2d2b', { metalness: 0.65, roughness: 0.28 });
-        // Outer wood frame housing
-        for (const s of [-1, 1]) box(g, 0.04, H, d, wm, s * (w / 2 - 0.02), 0, 0);
-        box(g, w, 0.04, d, wm, 0, H - 0.04, 0);
-        box(g, w, 0.035, d, wm, 0, 1.84, 0);
-        // Glossy black double-door fridge
-        const fw = w - 0.1;
-        box(g, fw, 1.82, d - 0.04, blkGlass, 0, 0, -0.015);
-        for (const [y, h] of [
-          [0.02, 0.62],
-          [0.66, 1.14],
-        ]) {
-          box(g, fw - 0.01, h, 0.022, blkGlass, 0, y, d / 2 - 0.015);
-          box(g, 0.016, h * 0.46, 0.026, trim, -fw / 2 + 0.06, y + h * 0.26, d / 2 + 0.01);
-        }
-        // Built-in microwave inside upper compartment framed by wood
-        const mwY = 1.88;
-        const mwH = Math.min(0.42, Math.max(0.28, H - 1.98));
-        box(g, fw, mwH, d - 0.06, pool.mat('#1b1c1f', { roughness: 0.18, metalness: 0.45 }), 0, mwY, -0.02);
-        box(g, fw * 0.62, mwH * 0.66, 0.012, pool.mat('#0a0b0d', { roughness: 0.08, emissive: '#ffcf86', emissiveIntensity: night ? 0.25 : 0.04 }), -fw * 0.12, mwY + mwH * 0.17, d / 2 - 0.042);
-        box(g, 0.012, mwH * 0.62, 0.016, trim, fw * 0.26, mwY + mwH * 0.19, d / 2 - 0.04);
-        // Remaining upper cabinet closed in glossy white
-        const topY = mwY + mwH + 0.025;
-        if (H - 0.04 - topY > 0.16) {
-          box(g, fw, H - 0.04 - topY, d - 0.02, glossyWhite(), 0, topY, -0.01);
-        }
-        break;
-      }
       const m = pool.mat('#c9ccce', { metalness: 0.35, roughness: 0.32 });
       box(g, w, 1.8, d - 0.03, m, 0, 0, -0.015);
       for (const [y, h] of [
@@ -1404,46 +1724,16 @@ export function buildFurniture(
         break;
       }
 
-      if (isLightWoodMulti) {
-        // Pale greenish-white tempered glass backsplash + warm under-cabinet LED strip
-        box(
-          g,
-          w,
-          0.66,
-          0.016,
-          pool.mat('#dde8e1', { roughness: 0.08, metalness: 0.12 }),
-          0,
-          0.86,
-          -d / 2 + 0.008,
-        );
-        const upper = new THREE.Group();
-        upper.position.z = -d / 2 + 0.175;
-        g.add(upper);
-        const uWhite = glossyWhite();
-        const tier1H = 0.72;
-        const tier2H = Math.max(0.2, H - 1.52 - tier1H - 0.08);
-        // Wood surround frame around glossy white 2-tier upper cabinets
-        for (const s of [-1, 1]) {
-          box(upper, 0.028, tier1H + tier2H + 0.02, 0.35, m, s * (w / 2 - 0.014), 1.52, 0);
-        }
-        box(upper, w, 0.026, 0.35, m, 0, 1.52, 0);
-        box(upper, w, 0.028, 0.35, m, 0, 1.52 + tier1H + tier2H, 0);
-        // Tier 1 (lower upper cabinet) — glossy warm white
-        const t1Y = 1.546;
-        const t1H = tier1H - 0.02;
-        box(upper, w - 0.05, t1H, 0.33, uWhite, 0, t1Y, 0);
-        frontPanels(ctx, upper, w - 0.05, t1H, 0.33, t1Y, n, uWhite, 'phang');
-        // Tier 2 (ceiling-high upper cabinet) — glossy warm white
-        const t2Y = t1Y + t1H + 0.012;
-        const t2H = Math.max(0.18, tier2H - 0.018);
-        box(upper, w - 0.05, t2H, 0.34, uWhite, 0, t2Y, 0.005);
-        frontPanels(ctx, upper, w - 0.05, t2H, 0.34, t2Y, n, uWhite, 'phang');
-        // Continuous warm LED strip under upper cabinet
-        box(upper, w - 0.08, 0.014, 0.028, warmLed(), 0, 1.506, 0.08);
-        break;
+      if (hasFeature(pal.st, 'gach_men_xanh')) {
+        const blueTileTex = pool.texture(pal.sofa, 'gach_men_xanh');
+        blueTileTex.repeat.set(Math.max(1, Math.round(w * 1.8)), 1.2);
+        box(g, w, 0.66, 0.016, pool.mat('#ffffff', { map: blueTileTex, roughness: 0.24 }), 0, 0.86, -d / 2 + 0.008);
+      } else {
+        box(g, w, 0.66, 0.015, pool.mat(pal.tile, { map: pal.tiles, roughness: 0.35 }), 0, 0.86, -d / 2 + 0.008);
       }
-
-      box(g, w, 0.66, 0.015, pool.mat(pal.tile, { map: pal.tiles, roughness: 0.35 }), 0, 0.86, -d / 2 + 0.008);
+      if (hasFeature(pal.st, 'vien_dong')) {
+        box(g, w, 0.016, 0.022, pool.mat('#c69a4a', { metalness: 0.82, roughness: 0.26 }), 0, 0.81, d / 2 + 0.006);
+      }
 
       // Fixed: wrap upper cabinet and panels inside dedicated group
       const upper = new THREE.Group();
@@ -1619,19 +1909,20 @@ export function buildFurniture(
     case 'shelf': {
       if (density === 'it') return;
       const m = wood();
-      const tallShelf = isLightWoodMulti || isWarmFluted;
+      const tallShelf = isSpaceSaving || isWarmFluted;
       const h = tallShelf ? (lv.ceil || 3) - 0.08 : 1.9;
       for (const i of [-1, 1]) box(g, 0.03, h, d, m, i * (w / 2 - 0.015));
-      box(g, w, h, 0.012, pool.mat(isLightWoodMulti ? '#f1ede8' : isWarmFluted ? '#593d2b' : pal.wall), 0, 0, -d / 2 + 0.006);
+      box(g, w, h, 0.012, pool.mat(isWarmFluted ? '#593d2b' : pal.wall), 0, 0, -d / 2 + 0.006);
       const tiers = tallShelf ? 7 : 6;
       const led = tallShelf ? warmLed() : null;
-      if (isLightWoodMulti) {
-        // Closed warm-white bottom drawer base
-        box(g, w - 0.04, 0.36, d - 0.01, glossyWhite(), 0, 0.02, 0.005);
-        frontPanels(ctx, g, w - 0.04, 0.36, d - 0.01, 0.02, 2, glossyWhite(), 'phang');
+      if (isSpaceSaving) {
+        // Closed bottom drawer base using active style counter/cabinet finish
+        const baseCab = pool.mat(pal.counter, { roughness: 0.28, metalness: 0.04 });
+        box(g, w - 0.04, 0.36, d - 0.01, baseCab, 0, 0.02, 0.005);
+        frontPanels(ctx, g, w - 0.04, 0.36, d - 0.01, 0.02, 2, baseCab, 'phang');
       }
       for (let k = 0; k < tiers; k++) {
-        const startY = isLightWoodMulti ? 0.38 : 0.02;
+        const startY = isSpaceSaving ? 0.38 : 0.02;
         const y = startY + (k * (h - startY - 0.04)) / (tiers - 1);
         box(g, w, 0.028, d, m, 0, y);
         if (led && k > 0) {
@@ -1642,7 +1933,7 @@ export function buildFurniture(
             if ((j + k) % 3 === 2) continue;
             const x = -w / 2 + 0.14 + (j * (w - 0.28)) / 3;
             if ((j * k) % 2) {
-              cyl(g, 0.04, 0.06, 0.16, pool.mat(isLightWoodMulti ? '#e6e0d6' : pal.acc), x, y + 0.028);
+              cyl(g, 0.04, 0.06, 0.16, pool.mat(pal.acc), x, y + 0.028);
             } else {
               for (let n = 0; n < 4; n++) {
                 box(
@@ -1737,8 +2028,10 @@ export function buildFurniture(
     }
 
     case 'plant': {
-      const k = pal.st.decor.plants;
-      const cnt = k === 'nhieu' ? 3 : k === 'vua' ? 2 : 1;
+      const st = pal.st;
+      const isBroad = hasFeature(st, 'nhieu_cay_la_lon');
+      const k = st.decor.plants;
+      const cnt = isBroad ? 3 : k === 'nhieu' ? 3 : k === 'vua' ? 2 : 1;
       const spots: [number, number, number, boolean][] =
         cnt === 1
           ? [[0, 0, 1, false]]
@@ -1747,33 +2040,43 @@ export function buildFurniture(
                 [-0.09, -0.04, 1.0, true],
                 [0.11, 0.08, 0.68, false],
               ]
-            : [
-                [-0.1, -0.05, 1.08, true],
-                [0.11, 0.06, 0.78, false],
-                [0, 0.12, 0.56, false],
-              ];
-      const potCol = pal.st.furniture.chair === 'may' ? '#b98a4e' : isWarmFluted ? '#694a34' : pal.acc;
+            : isBroad
+              ? [
+                  [-0.12, -0.06, 1.18, true],
+                  [0.14, 0.08, 0.92, true],
+                  [0.0, 0.14, 0.7, false],
+                ]
+              : [
+                  [-0.1, -0.05, 1.08, true],
+                  [0.11, 0.06, 0.78, false],
+                  [0, 0.12, 0.56, false],
+                ];
+      const potCol = st.furniture.chair === 'may' ? '#b98a4e' : hasFeature(st, 'chau_go_tram') ? '#694a34' : pal.acc;
       spots.forEach(([px, pz, sc, tall], idx) => {
         const slot = new THREE.Group();
         slot.position.set(px, 0, pz);
         g.add(slot);
         const fallback = new THREE.Group();
         slot.add(fallback);
-        buildLushPlant(fallback, pool, potCol, Math.max(0.11, w * 0.3), sc, tall);
-        if (idx === 0) {
-          attachGlbModel(
-            slot,
-            fallback,
-            {
-              id: 'plant-tropical',
-              url: MODEL_URLS.plantTropical,
-              w: Math.max(0.45, w),
-              d: Math.max(0.45, d),
-              h: Math.min(0.62, Math.max(0.45, w * 1.1)),
-              tintRole: 'none',
-            },
-            guard,
-          );
+        if (isBroad) {
+          buildBroadLeafPlant(fallback, pool, potCol, Math.max(0.12, w * 0.3), sc, tall);
+        } else {
+          buildLushPlant(fallback, pool, potCol, Math.max(0.11, w * 0.3), sc, tall);
+          if (idx === 0) {
+            attachGlbModel(
+              slot,
+              fallback,
+              {
+                id: 'plant-tropical',
+                url: MODEL_URLS.plantTropical,
+                w: Math.max(0.45, w),
+                d: Math.max(0.45, d),
+                h: Math.min(0.62, Math.max(0.45, w * 1.1)),
+                tintRole: 'none',
+              },
+              guard,
+            );
+          }
         }
       });
       addContactShadow(g, pool, Math.max(0.36, w * 0.9), Math.max(0.36, d * 0.9), 0.34);
@@ -1781,11 +2084,13 @@ export function buildFurniture(
     }
 
     case 'pendant': {
+      const st = pal.st;
       const H = lv.ceil || 3;
       const y = Math.min(1.85, H - 0.6);
-      const glow = pool.mat('#fff0d0', { emissive: '#ffc873', emissiveIntensity: night ? 1.4 : 0.25 });
+      const glow = pool.mat('#fff2d4', { emissive: '#ffca78', emissiveIntensity: night ? 1.5 : 0.32 });
       const me = metal();
-      const lk = pal.st.furniture.lamp;
+      const brassMat = pool.mat('#d1a854', { metalness: 0.85, roughness: 0.24 });
+      const lk = st.furniture.lamp;
       if (isWarmFluted) {
         // Minimalist black arched + horizontal linear pendant light over dining area
         cyl(g, 0.005, 0.005, Math.max(0.1, H - y - 0.48), me, 0, y + 0.48);
@@ -1799,11 +2104,93 @@ export function buildFurniture(
         box(g, 0.88, 0.008, 0.016, glow, 0, y + 0.092);
         break;
       }
-      if (lk === 'thanh_ngang') {
+      if (lk === 'den_tia' || hasFeature(st, 'den_toa_tia')) {
+        // Mid-century Sputnik starburst chandelier (brass hub + 12 angled thin rods + glowing opal bulbs)
+        cyl(g, 0.008, 0.008, Math.max(0.15, H - y - 0.12), brassMat, 0, y + 0.12);
+        addMesh(g, new THREE.SphereGeometry(0.065, 16, 12), brassMat, 0, y + 0.12, 0, false);
+        const nRays = 12;
+        for (let i = 0; i < nRays; i++) {
+          const az = (i / nRays) * Math.PI * 2;
+          const el = i % 3 === 0 ? 0.35 : i % 3 === 1 ? -0.25 : 0.0;
+          const rayLen = i % 2 === 0 ? 0.42 : 0.3;
+          const dir = new THREE.Vector3(
+            Math.cos(az) * Math.cos(el),
+            Math.sin(el),
+            Math.sin(az) * Math.cos(el),
+          );
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, rayLen, 6), brassMat);
+          rod.position.set(dir.x * rayLen * 0.5, y + 0.12 + dir.y * rayLen * 0.5, dir.z * rayLen * 0.5);
+          rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+          g.add(rod);
+          addMesh(g, new THREE.SphereGeometry(0.032, 12, 10), glow, dir.x * rayLen, y + 0.12 + dir.y * rayLen, dir.z * rayLen, false);
+        }
+      } else if (lk === 'chup_vai' || hasFeature(st, 'den_chup_vai')) {
+        // Scandinavian wide drum linen fabric shade pendant
+        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.22), me, 0, y + 0.22);
+        const linen = pool.mat('#f7f2e6', {
+          map: pool.texture('#f7f2e6', 'vai_tho'),
+          roughness: 0.94,
+          emissive: '#ffdfb0',
+          emissiveIntensity: night ? 0.85 : 0.2,
+          side: THREE.DoubleSide,
+        });
+        addMesh(g, new THREE.CylinderGeometry(0.24, 0.28, 0.22, 32, 1, true), linen, 0, y + 0.1, 0, false);
+        addMesh(g, new THREE.CircleGeometry(0.26, 28), glow, 0, y + 0.02, 0, false).rotation.x = Math.PI / 2;
+      } else if (lk === 'den_giay' || hasFeature(st, 'den_giay')) {
+        // Japandi ribbed Akari washi paper lantern pendant
+        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.24), me, 0, y + 0.24);
+        const paper = pool.mat('#fbf4e2', {
+          emissive: '#ffd89a',
+          emissiveIntensity: night ? 1.1 : 0.34,
+          roughness: 0.9,
+        });
+        const orb = addMesh(g, new THREE.SphereGeometry(0.24, 24, 18), paper, 0, y + 0.06, 0, false);
+        orb.scale.set(1.12, 0.88, 1.12);
+        const ribMat = pool.mat('#c8b694', { roughness: 0.9 });
+        for (const ry of [-0.11, -0.04, 0.04, 0.11]) {
+          const rRing = Math.sqrt(Math.max(0.01, 0.24 * 0.24 - ry * ry)) * 1.12;
+          const rib = addMesh(g, new THREE.TorusGeometry(rRing, 0.004, 6, 28), ribMat, 0, y + 0.06 + ry * 0.88, 0, false);
+          rib.rotation.x = Math.PI / 2;
+        }
+      } else if (lk === 'den_ray' || hasFeature(st, 'den_ray_den')) {
+        // Industrial matte-black track spotlight bar
+        const blk = pool.mat('#18191b', { metalness: 0.72, roughness: 0.28 });
+        for (const i of [-0.36, 0.36]) cyl(g, 0.005, 0.005, Math.max(0.1, H - y - 0.15), blk, i, y + 0.15);
+        box(g, 1.08, 0.032, 0.045, blk, 0, y + 0.12);
+        for (const sx of [-0.36, 0, 0.36]) {
+          const spot = cyl(g, 0.028, 0.032, 0.095, blk, sx, y + 0.035, 0, 12);
+          spot.rotation.z = sx * 0.35;
+          addMesh(g, new THREE.CircleGeometry(0.026, 12), glow, sx, y + 0.032, 0, false).rotation.x = Math.PI / 2;
+        }
+      } else if (lk === 'cau' || hasFeature(st, 'den_cau')) {
+        // Pastel / minimal pure opal white globe pendant with slender brass stem
+        cyl(g, 0.006, 0.006, Math.max(0.1, H - y - 0.22), brassMat, 0, y + 0.22);
+        cyl(g, 0.042, 0.03, 0.035, brassMat, 0, y + 0.22);
+        const opal = pool.mat('#ffffff', {
+          emissive: '#ffe9c8',
+          emissiveIntensity: night ? 1.15 : 0.38,
+          roughness: 0.15,
+        });
+        addMesh(g, new THREE.SphereGeometry(0.2, 28, 18), opal, 0, y + 0.04, 0, false);
+      } else if (lk === 'thanh_ngang') {
         for (const i of [-0.3, 0.3]) cyl(g, 0.004, 0.004, Math.max(0.1, H - y), me, i, y);
         box(g, 0.9, 0.04, 0.06, me, 0, y);
         box(g, 0.86, 0.008, 0.05, glow, 0, y - 0.008);
-      } else if (lk === 'chup_non') {
+      } else if (lk === 'may_dan') {
+        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
+        addMesh(
+          g,
+          new THREE.SphereGeometry(0.25, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
+          pool.mat('#c79b5c', { map: pal.weave, side: THREE.DoubleSide }),
+          0,
+          y + 0.04,
+          0,
+          false,
+        );
+        const rim = addMesh(g, new THREE.TorusGeometry(0.22, 0.01, 6, 28), pool.mat('#6e4823'), 0, y - 0.07, 0, false);
+        rim.rotation.x = Math.PI / 2;
+        addMesh(g, new THREE.SphereGeometry(0.07, 14, 10), glow, 0, y + 0.05, 0, false);
+      } else {
         const fallback = new THREE.Group();
         g.add(fallback);
         cyl(fallback, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
@@ -1824,44 +2211,13 @@ export function buildFurniture(
           },
           guard,
         );
-      } else if (lk === 'may_dan') {
-        cyl(g, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
-        addMesh(
-          g,
-          new THREE.SphereGeometry(0.24, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
-          pool.mat('#c79b5c', { map: pal.weave, side: THREE.DoubleSide }),
-          0,
-          y + 0.04,
-          0,
-          false,
-        );
-        addMesh(g, new THREE.SphereGeometry(0.07, 14, 10), glow, 0, y + 0.05, 0, false);
-      } else {
-        const fallback = new THREE.Group();
-        g.add(fallback);
-        cyl(fallback, 0.004, 0.004, Math.max(0.1, H - y - 0.2), me, 0, y + 0.2);
-        addMesh(fallback, new THREE.SphereGeometry(0.2, 28, 18), glow, 0, y + 0.05, 0, false);
-        attachGlbModel(
-          g,
-          fallback,
-          {
-            id: 'pendant-modern',
-            url: MODEL_URLS.pendantModern,
-            w: 0.38,
-            d: 0.38,
-            h: 0.88,
-            baseY: y - 0.1,
-            tintRole: 'lamp',
-            night,
-          },
-          guard,
-        );
       }
       break;
     }
 
     case 'art': {
-      const k = pal.st.decor.art;
+      const st = pal.st;
+      const k = st.decor.art;
       if (k === 'khong') return;
       if (isWarmFluted) {
         // White fluted + walnut fluted accent wall + vertical warm LED + black sconce + tall monochrome arch art
@@ -1880,31 +2236,62 @@ export function buildFurniture(
         box(g, aw * 0.2, 0.38, 0.003, pool.mat('#e5e0d8'), ax, 1.24, 0.065);
         break;
       }
-      if (isLightWoodMulti) {
-        // Cream rounded-corner wall accent paint panel + crisp 2x2 grid of 4 black & white photo frames
-        roundedPanel(g, w + 0.28, 1.55, 0.008, 0.18, pool.mat('#f4ece0', { roughness: 0.94 }), 0, 0.88, -0.006);
-        const fw = Math.min(0.42, (w - 0.14) / 2);
-        const fh = 0.44;
-        const gx = 0.06;
-        const gy = 0.06;
-        const blk = pool.mat('#1a1b1d');
-        const matBoard = pool.mat('#f7f6f2');
-        const inks = ['#1e1f22', '#4a4c50', '#2b2c30', '#606266'];
-        for (let r = 0; r < 2; r++) {
-          for (let c = 0; c < 2; c++) {
-            const x = (c - 0.5) * (fw + gx);
-            const y = 1.15 + r * (fh + gy);
-            box(g, fw, fh, 0.024, blk, x, y, 0.015);
-            box(g, fw - 0.04, fh - 0.04, 0.004, matBoard, x, y + 0.02, 0.028);
-            const ink = pool.mat(inks[r * 2 + c]);
-            if ((r + c) % 2 === 0) {
-              addMesh(g, new THREE.CircleGeometry(fw * 0.22, 24), ink, x, y + fh * 0.52, 0.033, false);
-            } else {
-              box(g, fw * 0.48, fh * 0.44, 0.003, ink, x, y + fh * 0.28, 0.032);
-            }
+      if (hasFeature(st, 'vom_cong')) {
+        // Mediterranean recessed arched masonry wall alcove around artwork
+        const aw = Math.min(w + 0.2, 1.55);
+        const rArch = aw / 2;
+        const frameMat = pool.mat(pal.wall, { roughness: 0.94 });
+        const nicheMat = pool.mat('#e9e2d4', { roughness: 0.92 });
+        const archShape = new THREE.Shape();
+        archShape.moveTo(-rArch, 0);
+        archShape.lineTo(rArch, 0);
+        archShape.lineTo(rArch, 0.72);
+        archShape.absarc(0, 0.72, rArch, 0, Math.PI, false);
+        archShape.closePath();
+        addMesh(g, new THREE.ExtrudeGeometry(archShape, { depth: 0.05, bevelEnabled: false }), frameMat, 0, 0.92, -0.005, false);
+        const inner = new THREE.Shape();
+        const ri = rArch - 0.08;
+        inner.moveTo(-ri, 0.06);
+        inner.lineTo(ri, 0.06);
+        inner.lineTo(ri, 0.72);
+        inner.absarc(0, 0.72, ri, 0, Math.PI, false);
+        inner.closePath();
+        addMesh(g, new THREE.ExtrudeGeometry(inner, { depth: 0.012, bevelEnabled: false }), nicheMat, 0, 0.92, 0.042, false);
+        // Built-in ledge & ceramic amphora vase inside arch
+        box(g, ri * 2, 0.036, 0.14, frameMat, 0, 0.96, 0.07);
+        cyl(g, 0.055, 0.04, 0.18, pool.mat(pal.sofa, { roughness: 0.4 }), -ri * 0.35, 0.996, 0.07);
+        cyl(g, 0.045, 0.035, 0.14, pool.mat(pal.acc, { roughness: 0.7 }), ri * 0.28, 0.996, 0.07);
+        break;
+      }
+      if (hasFeature(st, 'khung_cua_chop')) {
+        // Indochine decorative louvered wooden shutter frames flanking artwork
+        const wm = wood();
+        for (const s of [-1, 1]) {
+          const sx = s * (w / 2 + 0.14);
+          box(g, 0.22, 0.92, 0.032, wm, sx, 1.12, 0.01);
+          for (let l = 0; l < 11; l++) {
+            const lou = box(g, 0.16, 0.018, 0.028, pool.mat(pal.wood, { roughness: 0.7 }), sx, 1.17 + l * 0.072, 0.028);
+            lou.rotation.x = 0.35;
           }
         }
-        break;
+      }
+      if (hasFeature(st, 'nan_go_manh')) {
+        // Japandi slim vertical wood slat accent panel behind art
+        const pw = w + 0.36;
+        const nS = Math.max(8, Math.round(pw / 0.09));
+        const wm = wood();
+        for (let i = 0; i <= nS; i++) {
+          box(g, 0.022, 1.4, 0.018, wm, -pw / 2 + (i * pw) / nS, 0.92, -0.004);
+        }
+      }
+      if (hasFeature(st, 'mang_do')) {
+        // Modern single architectural red accent plane beside framed art
+        box(g, Math.max(0.45, w * 0.52), 1.48, 0.018, pool.mat(pal.acc, { roughness: 0.62 }), w * 0.38, 0.85, 0.005);
+      }
+      if (hasFeature(st, 'ke_treo')) {
+        // Modern floating wall shelf below art
+        box(g, Math.max(0.9, w * 0.92), 0.03, 0.18, pool.mat(pal.metal, { roughness: 0.38, metalness: 0.3 }), 0, 1.04, 0.09);
+        buildPropCluster(ctx, g, 0, 1.07, 0.09, Math.min(0.6, w * 0.55), 1, 2);
       }
       if (k === 'anh_khung') {
         const n = w > 0.8 ? 3 : 2;
@@ -1925,6 +2312,10 @@ export function buildFurniture(
         box(g, Math.max(0.1, w - 0.07), 0.63, 0.004, pool.mat('#f4efe4'), 0, 1.285, 0.015);
         addMesh(g, new THREE.CircleGeometry(0.17, 32), pool.mat(pal.acc), -w * 0.18, 1.68, 0.019, false);
         box(g, Math.max(0.1, w * 0.45), 0.14, 0.003, pool.mat(pal.sofa), w * 0.1, 1.42, 0.019);
+      }
+      if (hasFeature(st, 'binh_gom') && hasFeature(st, 'canh_kho')) {
+        // Wabi-sabi tall floor stoneware vase with dried branches beside wall art
+        buildDriedBranchVase(pool, g, w / 2 + 0.26, 0, 0.22, pal.wall, 1.35);
       }
       break;
     }

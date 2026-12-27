@@ -9,6 +9,7 @@ import type {
   BeautyShot,
   EffectivePalette,
   GraphicsQuality,
+  LevelPlan,
   OrbitPreset,
   OrbitView,
   PhotoCaptureResult,
@@ -19,7 +20,8 @@ import type {
   SavedRoute,
   UiPrefs,
 } from '../types/app';
-import { addContactShadow, box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
+import { addContactShadow, addMesh, box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
+import { hasFeature } from './styles';
 import {
   activeIdx,
   bounds,
@@ -239,8 +241,10 @@ export class Engine3D {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.8;
+    this.renderer.toneMapping = initialConfig.night
+      ? THREE.ACESFilmicToneMapping
+      : THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = initialConfig.night ? 0.96 : 1.08;
     this.pool.setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     // Procedural studio environment reflections (intensity tuned in rebuild)
@@ -248,7 +252,7 @@ export class Engine3D {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTex;
-      this.scene.environmentIntensity = initialConfig.night ? 0.2 : 0.3;
+      this.scene.environmentIntensity = initialConfig.night ? 0.2 : 0.34;
       pmrem.dispose();
     } catch {
       // ignore if unsupported
@@ -292,7 +296,7 @@ export class Engine3D {
 
       const gtaoPass = new GTAOPass(this.scene, this.camera, Math.floor(w * pr), Math.floor(h * pr));
       gtaoPass.output = GTAOPass.OUTPUT.Default;
-      gtaoPass.blendIntensity = this.config.night ? 0.52 : 0.65;
+      gtaoPass.blendIntensity = this.config.night ? 0.52 : 0.3;
       gtaoPass.updateGtaoMaterial({
         radius: 0.42,
         distanceExponent: 1.5,
@@ -673,31 +677,43 @@ export class Engine3D {
       ),
     };
 
-    const wallTex = st.materials.wall === 'son_phang' ? null : this.pool.texture('#ffffff', st.materials.wall);
-    const wallNorm =
-      st.materials.wall === 'son_phang'
+    const wallKind = st.materials.wall;
+    const wallUsesBakedColor = wallKind === 'gach_tran' || wallKind === 'giay_dan';
+    const wallTex =
+      wallKind === 'son_phang'
         ? null
-        : this.pool.normalTexture(st.materials.wall, st.materials.wall === 'op_go' ? 1.8 : 1.0).clone();
-    const wallRough = st.materials.wall === 'son_phang' ? null : this.pool.roughnessTexture(st.materials.wall).clone();
+        : this.pool.texture(wallUsesBakedColor ? pal.wall : '#ffffff', wallKind);
+    const wallNorm =
+      wallKind === 'son_phang'
+        ? null
+        : this.pool
+            .normalTexture(wallKind, wallKind === 'op_go' ? 1.8 : wallKind === 'gach_tran' ? 2.1 : 1.0)
+            .clone();
+    const wallRough = wallKind === 'son_phang' ? null : this.pool.roughnessTexture(wallKind).clone();
     if (wallTex && wallNorm && wallRough) {
-      const rep = st.materials.wall === 'op_go' ? 1.5 : 1;
-      wallTex.repeat.set(rep, 1);
-      wallNorm.repeat.set(rep, 1);
+      const repX = wallKind === 'op_go' ? 1.5 : wallKind === 'gach_tran' ? 2.2 : wallKind === 'giay_dan' ? 1.8 : 1;
+      const repY = wallKind === 'gach_tran' ? 2.2 : wallKind === 'giay_dan' ? 1.8 : 1;
+      wallTex.repeat.set(repX, repY);
+      wallNorm.repeat.set(repX, repY);
       wallNorm.needsUpdate = true;
-      wallRough.repeat.set(rep, 1);
+      wallRough.repeat.set(repX, repY);
       wallRough.needsUpdate = true;
       this.pool.texPool.push(wallNorm, wallRough);
     }
     const wall = this.pool.mat(
-      pal.wall,
+      wallUsesBakedColor ? '#ffffff' : pal.wall,
       wallTex && wallNorm && wallRough
         ? {
             map: wallTex,
             normalMap: wallNorm,
             normalScale:
-              st.materials.wall === 'op_go' ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(0.35, 0.35),
+              wallKind === 'op_go'
+                ? new THREE.Vector2(0.85, 0.85)
+                : wallKind === 'gach_tran'
+                  ? new THREE.Vector2(1.15, 1.15)
+                  : new THREE.Vector2(0.35, 0.35),
             roughnessMap: wallRough,
-            roughness: st.materials.wall === 'op_go' ? 1.0 : 1.05,
+            roughness: wallKind === 'op_go' ? 1.0 : wallKind === 'gach_tran' ? 0.96 : 1.05,
           }
         : { roughness: 0.92 },
     );
@@ -893,6 +909,7 @@ export class Engine3D {
         pool: this.pool,
         density: ui.density,
         night,
+        spaceSaving: Boolean(ui.spaceSaving),
         isCurrent: () => gen === this.rebuildGen && !this.disposed,
       };
       for (const it of lv.items) {
@@ -914,7 +931,7 @@ export class Engine3D {
       // Automatic non-blocking indoor greenery & vertical green wall panels:
       // Disabled by default (`ui.autoDecor === false`) and never added on imported JSON plans.
       if (ui.autoDecor && !plan.isImported) {
-        const potCol = st.furniture.chair === 'may' ? '#b98a4e' : st.id === 'hien-dai-am-lam-song' ? '#694a34' : pal.acc;
+        const potCol = st.furniture.chair === 'may' ? '#b98a4e' : hasFeature(st, 'chau_go_tram') ? '#694a34' : pal.acc;
         const doorRects = lv.openings.filter((o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold');
         const voidRects = lv.voids || [];
         const stairEndPts = this.compiledStairs.flatMap((cs) => {
@@ -1025,14 +1042,62 @@ export class Engine3D {
         if (!hasCeiling) continue;
         const area = (r.x1 - r.x0) * (r.z1 - r.z0);
         const l = new THREE.PointLight(
-          night ? '#ffc888' : '#fff0da',
-          (night ? 2.45 : 0.52) * Math.min(1.65, 0.42 + area / 8.5),
-          8.5,
-          1.6,
+          night ? '#ffc888' : '#fff7eb',
+          (night ? 2.45 : 1.3) * Math.min(1.65, 0.42 + area / 8.5),
+          night ? 8.5 : 9.5,
+          night ? 1.6 : 1.4,
         );
         l.position.set(x, H - 0.35, z);
         lg.add(l);
-        if (st.id === 'hien-dai-am-lam-song' && ['living', 'kitchen', 'bed'].includes(useOf(r))) {
+        const rUse = useOf(r);
+        if (hasFeature(st, 'ong_lo') && ['living', 'kitchen', 'bed', 'entry'].includes(rUse)) {
+          // Industrial exposed matte-black ceiling conduit pipes + mounting brackets
+          const pipeLenX = Math.max(0.8, (r.x1 - r.x0) * 0.88);
+          const pipeLenZ = Math.max(0.8, (r.z1 - r.z0) * 0.84);
+          const pNorth = z - pipeLenZ / 2 + 0.12;
+          const pWest = x - pipeLenX / 2 + 0.12;
+          const pX = cyl(cg, 0.024, 0.024, pipeLenX, trackMat, x, H - 0.11, pNorth, 10);
+          pX.rotation.z = Math.PI / 2;
+          pX.castShadow = false;
+          const pZ = cyl(cg, 0.024, 0.024, pipeLenZ, trackMat, pWest, H - 0.11, z, 10);
+          pZ.rotation.x = Math.PI / 2;
+          pZ.castShadow = false;
+          // Drop elbows / hanger straps
+          for (const ox of [-pipeLenX * 0.32, 0, pipeLenX * 0.32]) {
+            box(cg, 0.04, 0.11, 0.032, trackMat, x + ox, H - 0.11, pNorth).castShadow = false;
+          }
+          addMesh(cg, new THREE.SphereGeometry(0.032, 10, 8), trackMat, pWest, H - 0.098, pNorth, false);
+        }
+        if (hasFeature(st, 'quat_tran') && ['living', 'bed'].includes(rUse)) {
+          // Indochine dark-wood 5-blade ceiling fan with brass hub
+          const fanBrass = this.pool.mat('#b48d44', { metalness: 0.78, roughness: 0.28 });
+          const fanBlade = this.pool.mat(pal.wood, { roughness: 0.56 });
+          cyl(cg, 0.055, 0.055, 0.04, fanBrass, x, H - 0.04, z, 16).castShadow = false;
+          cyl(cg, 0.015, 0.015, 0.26, fanBrass, x, H - 0.28, z, 10).castShadow = false;
+          cyl(cg, 0.12, 0.1, 0.08, fanBrass, x, H - 0.33, z, 18).castShadow = false;
+          const bladeGrp = new THREE.Group();
+          bladeGrp.position.set(x, H - 0.29, z);
+          cg.add(bladeGrp);
+          const bladeR = Math.min(0.62, Math.min(r.x1 - r.x0, r.z1 - r.z0) * 0.22);
+          for (let bIdx = 0; bIdx < 5; bIdx++) {
+            const ang = (bIdx / 5) * Math.PI * 2;
+            const holder = new THREE.Group();
+            holder.rotation.y = ang;
+            bladeGrp.add(holder);
+            const bl = box(holder, bladeR, 0.012, 0.115, fanBlade, bladeR / 2 + 0.08, 0, 0);
+            bl.rotation.x = 0.12;
+            bl.castShadow = false;
+          }
+          addMesh(
+            cg,
+            new THREE.SphereGeometry(0.068, 14, 10),
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.42 }),
+            x,
+            H - 0.34,
+            z,
+            false,
+          );
+        } else if (hasFeature(st, 'den_ray_den') && ['living', 'kitchen', 'bed'].includes(rUse)) {
           const rw = Math.max(0.8, (r.x1 - r.x0) * 0.68);
           const rd = Math.max(0.8, (r.z1 - r.z0) * 0.62);
           box(cg, rw, 0.024, 0.032, trackMat, x, H - 0.024, z - rd / 2).castShadow = false;
@@ -1052,10 +1117,12 @@ export class Engine3D {
               12,
             ).castShadow = false;
           }
-          // Subtle warm accent wash under the north magnetic track rail
-          const wash = new THREE.PointLight('#ffdca8', night ? 1.45 : 0.36, 4.6, 1.85);
-          wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
-          lg.add(wash);
+          if (hasFeature(st, 'led_hat')) {
+            // Subtle warm accent wash under the north magnetic track rail
+            const wash = new THREE.PointLight('#ffdca8', night ? 1.45 : 0.36, 4.6, 1.85);
+            wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
+            lg.add(wash);
+          }
         } else {
           cyl(
             cg,
@@ -1119,13 +1186,19 @@ export class Engine3D {
     }
 
     // Balanced daylight / night key + hemisphere + opposite bounce fill rig (no white-255 blowout)
+    // Daylight uses NeutralToneMapping + clean bounce fill so declared wall colors stay accurate (85-97%).
+    // Night mode stays untouched on ACESFilmicToneMapping.
     const cx = (bAll.x0 + bAll.x1) / 2;
     const cz = (bAll.z0 + bAll.z1) / 2;
     const halfSpan = Math.max(7.5, Math.max(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0) * 0.72);
     this.root.add(
-      new THREE.HemisphereLight(night ? '#7a86ab' : '#e8f0fb', night ? '#261d17' : '#9c876e', night ? 0.16 : 0.32),
+      new THREE.HemisphereLight(
+        night ? '#7a86ab' : '#f4f7fc',
+        night ? '#261d17' : '#eeebe5',
+        night ? 0.16 : 2.45,
+      ),
     );
-    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#ffecd2', night ? 0.14 : 0.95);
+    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#fff1dd', night ? 0.14 : 0.85);
     sun.position.set(cx - 5.2, 13.5, cz + 6.8);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
@@ -1136,7 +1209,7 @@ export class Engine3D {
     sun.shadow.radius = 4;
     this.root.add(sun, sun.target);
 
-    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#d8e5f2', night ? 0.07 : 0.14);
+    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#edf3fa', night ? 0.07 : 0.3);
     fillBounce.position.set(cx + 6.5, 6.5, cz - 5.5);
     fillBounce.castShadow = false;
     this.root.add(fillBounce);
@@ -1144,10 +1217,11 @@ export class Engine3D {
     const bgHex = night ? '#151a27' : '#d2dde4';
     this.scene.background = new THREE.Color(bgHex);
     this.scene.fog = new THREE.Fog(bgHex, 26, 70);
-    this.scene.environmentIntensity = night ? 0.2 : 0.3;
-    this.renderer.toneMappingExposure = night ? 0.96 : 0.8;
+    this.scene.environmentIntensity = night ? 0.2 : 0.34;
+    this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = night ? 0.96 : 1.08;
     if (this.gtaoPass) {
-      this.gtaoPass.blendIntensity = night ? 0.52 : 0.65;
+      this.gtaoPass.blendIntensity = night ? 0.52 : 0.3;
     }
     if (this.activeBeautyShot && this.config.mode === 'walk') {
       this.applyHiddenBackWalls(this.activeBeautyShot);
@@ -1439,6 +1513,7 @@ export class Engine3D {
       this.scene.environmentIntensity = 1;
       this.scene.background = sky;
       this.scene.fog = null;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = night ? 1.52 : 1.58;
 
       const pt = (this.tracer ??= new this.lib.WebGLPathTracer(this.renderer));
@@ -1520,8 +1595,394 @@ export class Engine3D {
     this.photoJob = null;
     sky?.dispose?.();
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = this.config.night ? 0.2 : 0.3;
+    this.scene.environmentIntensity = this.config.night ? 0.2 : 0.34;
+    this.renderer.toneMapping = this.config.night
+      ? THREE.ACESFilmicToneMapping
+      : THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = this.config.night ? 0.96 : 1.08;
     if (!skipRebuild && !this.disposed) this.rebuild();
+  }
+
+  /**
+   * Computes a deterministic hero camera for a room ('living' or 'kitchen')
+   * so all style thumbnails and side-by-side comparisons share the exact same angle.
+   */
+  private pickShowcaseCamera(
+    area: 'living' | 'kitchen',
+  ): { lvIdx: number; lv: LevelPlan; pos: THREE.Vector3; target: THREE.Vector3 } | null {
+    const ls = levelsOf(this.config.plan);
+    if (!ls.length) return null;
+
+    let lvIdx = 0;
+    let chosenRoom = ls[0].rooms[0];
+    let anchorItem = undefined as (typeof ls[0]['items'])[number] | undefined;
+
+    for (let i = 0; i < ls.length; i++) {
+      const lv = ls[i];
+      if (area === 'kitchen') {
+        const kr = lv.rooms.find((r) => useOf(r) === 'kitchen');
+        const cnt = lv.items.find((it) => it.type === 'counter');
+        if (kr || cnt) {
+          lvIdx = i;
+          chosenRoom = kr || lv.rooms[0];
+          anchorItem = cnt;
+          break;
+        }
+      } else {
+        const lr = lv.rooms.find((r) => useOf(r) === 'living');
+        const sf = lv.items.find((it) => it.type === 'sofa');
+        if (lr || sf) {
+          lvIdx = i;
+          chosenRoom = lr || lv.rooms[0];
+          anchorItem = sf;
+          break;
+        }
+      }
+    }
+
+    const lv = ls[lvIdx];
+    const y0 = levelFloorY(lvIdx, this.config.plan);
+    const H = lv.ceil || 3;
+    const rm = chosenRoom || { x0: 0, z0: 0, x1: 4, z1: 4, name: 'Phòng', floor: 'wood' as const };
+    const rcx = (rm.x0 + rm.x1) / 2;
+    const rcz = (rm.z0 + rm.z1) / 2;
+
+    if (anchorItem) {
+      // Aim from across the room toward the anchor sofa/counter front face
+      const rad = (anchorItem.rot * Math.PI) / 180;
+      const fx = Math.sin(rad);
+      const fz = Math.cos(rad);
+      const rx = Math.cos(rad);
+      const rz = -Math.sin(rad);
+      const dist = area === 'kitchen' ? 2.55 : 2.95;
+      const side = area === 'kitchen' ? 0.65 : 0.88;
+      let cx = anchorItem.x + fx * dist + rx * side;
+      let cz = anchorItem.z + fz * dist + rz * side;
+      // Keep camera comfortably inside the level bounding box
+      const b = bounds(this.config.plan, lv);
+      cx = Math.max(b.x0 + 0.42, Math.min(b.x1 - 0.42, cx));
+      cz = Math.max(b.z0 + 0.42, Math.min(b.z1 - 0.42, cz));
+      return {
+        lvIdx,
+        lv,
+        pos: new THREE.Vector3(cx, y0 + Math.min(1.52, H * 0.52), cz),
+        target: new THREE.Vector3(
+          anchorItem.x,
+          y0 + (area === 'kitchen' ? 1.12 : 0.82),
+          anchorItem.z,
+        ),
+      };
+    }
+
+    return {
+      lvIdx,
+      lv,
+      pos: new THREE.Vector3(rm.x0 + 0.55, y0 + 1.48, rm.z1 - 0.55),
+      target: new THREE.Vector3(rcx + (rm.x1 - rm.x0) * 0.12, y0 + 0.88, rcz - (rm.z1 - rm.z0) * 0.12),
+    };
+  }
+
+  /**
+   * Synchronously renders a same-angle snapshot for any style using the real 3D engine
+   * materials, procedural furniture, lighting, and tone mapping — with zero screen flicker.
+   */
+  captureStyleSnapshot(
+    pal: EffectivePalette,
+    area: 'living' | 'kitchen' = 'living',
+    width = 360,
+    height = 225,
+  ): string | null {
+    if (this.disposed || this.photoJob || this.canvas.width < 16 || this.canvas.height < 16) return null;
+    const shot = this.pickShowcaseCamera(area);
+    if (!shot) return null;
+    const { lvIdx, lv, pos, target } = shot;
+    const { plan, night, foldOpen, slideOpen, ui } = this.config;
+    const st = pal.st;
+
+    const snapPool = new MaterialPool();
+    snapPool.setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    const snapRoot = new THREE.Group();
+    const y0 = levelFloorY(lvIdx, plan);
+    const H = lv.ceil || 3;
+    const lg = new THREE.Group();
+    lg.position.y = y0;
+    snapRoot.add(lg);
+
+    const prevRootVis = this.root.visible;
+    const prevClip = this.renderer.clippingPlanes;
+    const prevBg = this.scene.background;
+    const prevFog = this.scene.fog;
+    const prevExposure = this.renderer.toneMappingExposure;
+    const prevTm = this.renderer.toneMapping;
+    const prevEnvI = this.scene.environmentIntensity;
+
+    try {
+      const fabKind = st.materials.fabric === 'da' ? 'da_fabric' : st.materials.fabric;
+      const fullPal = {
+        ...pal,
+        weave: snapPool.texture('#ffffff', fabKind === 'vai_tron' ? 'weave' : fabKind),
+        grain: snapPool.texture('#ffffff', 'go_thang'),
+        tiles: snapPool.texture('#ffffff', 'tile'),
+        cntTex: snapPool.texture(
+          '#ffffff',
+          st.materials.counter === 'da_van'
+            ? 'da_van'
+            : st.materials.counter === 'go'
+              ? 'go_thang'
+              : st.materials.counter === 'be_tong'
+                ? 'be_tong'
+                : 'son_phang',
+        ),
+      };
+
+      const wallKind = st.materials.wall;
+      const wallUsesBakedColor = wallKind === 'gach_tran' || wallKind === 'giay_dan';
+      const wallTex =
+        wallKind === 'son_phang'
+          ? null
+          : snapPool.texture(wallUsesBakedColor ? pal.wall : '#ffffff', wallKind);
+      const wallNorm =
+        wallKind === 'son_phang'
+          ? null
+          : snapPool
+              .normalTexture(wallKind, wallKind === 'op_go' ? 1.8 : wallKind === 'gach_tran' ? 2.1 : 1.0)
+              .clone();
+      const wallRough = wallKind === 'son_phang' ? null : snapPool.roughnessTexture(wallKind).clone();
+      if (wallTex && wallNorm && wallRough) {
+        const repX = wallKind === 'op_go' ? 1.5 : wallKind === 'gach_tran' ? 2.2 : wallKind === 'giay_dan' ? 1.8 : 1;
+        const repY = wallKind === 'gach_tran' ? 2.2 : wallKind === 'giay_dan' ? 1.8 : 1;
+        wallTex.repeat.set(repX, repY);
+        wallNorm.repeat.set(repX, repY);
+        wallNorm.needsUpdate = true;
+        wallRough.repeat.set(repX, repY);
+        wallRough.needsUpdate = true;
+        snapPool.texPool.push(wallNorm, wallRough);
+      }
+      const wallMat = snapPool.mat(
+        wallUsesBakedColor ? '#ffffff' : pal.wall,
+        wallTex && wallNorm && wallRough
+          ? {
+              map: wallTex,
+              normalMap: wallNorm,
+              normalScale:
+                wallKind === 'op_go'
+                  ? new THREE.Vector2(0.85, 0.85)
+                  : wallKind === 'gach_tran'
+                    ? new THREE.Vector2(1.15, 1.15)
+                    : new THREE.Vector2(0.35, 0.35),
+              roughnessMap: wallRough,
+              roughness: wallKind === 'op_go' ? 1.0 : wallKind === 'gach_tran' ? 0.96 : 1.05,
+            }
+          : { roughness: 0.92 },
+      );
+      const woodMat = snapPool.mat(pal.wood, {
+        map: fullPal.grain,
+        normalMap: snapPool.normalTexture('go_thang', 1.3),
+        normalScale: new THREE.Vector2(0.5, 0.5),
+        roughnessMap: snapPool.roughnessTexture('go_thang'),
+        roughness: 1.0,
+      });
+      const frameMat = snapPool.mat(pal.metal, { metalness: 0.58, roughness: 0.32 });
+      const glassMat = snapPool.mat('#bcdbe6', {
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.05,
+        metalness: 0.1,
+        depthWrite: false,
+      });
+
+      const b = bounds(plan, lv);
+      const slab = (parent: THREE.Object3D, r: Rect, y: number, h: number, m: THREE.Material) => {
+        const w = r.x1 - r.x0;
+        const d = r.z1 - r.z0;
+        if (w <= 0 || d <= 0 || h <= 0) return null;
+        return box(parent, w, h, d, m, r.x0 + w / 2, y, r.z0 + d / 2);
+      };
+      const slabTh = levelFloorThickness(lvIdx, plan);
+      slab(lg, b, -slabTh, slabTh, snapPool.floorMat(pal.floor, st.materials.floor, b.x1 - b.x0, b.z1 - b.z0));
+      for (const r of lv.rooms) {
+        if (r.floor !== 'wood') {
+          slab(
+            lg,
+            r,
+            0,
+            r.floor === 'out' ? 0.008 : 0.01,
+            snapPool.floorMat(
+              r.floor === 'out' ? '#a8a49c' : pal.tile,
+              st.materials.floor === 'gach_lon' ? 'gach_lon' : 'tile',
+              r.x1 - r.x0,
+              r.z1 - r.z0,
+            ),
+          );
+        }
+      }
+      for (const r of cut(lv.walls, lv.openings)) {
+        slab(lg, r, 0, H, wallMat);
+        slab(lg, { x0: r.x0 - 0.008, z0: r.z0 - 0.008, x1: r.x1 + 0.008, z1: r.z1 + 0.008 }, 0.012, 0.07, snapPool.mat(pal.wood));
+      }
+      for (const o of lv.openings) {
+        const hor = o.x1 - o.x0 >= o.z1 - o.z0;
+        const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
+        const th = hor ? o.z1 - o.z0 : o.x1 - o.x0;
+        const og = new THREE.Group();
+        og.position.set((o.x0 + o.x1) / 2, 0, (o.z0 + o.z1) / 2);
+        if (!hor) og.rotation.y = -Math.PI / 2;
+        lg.add(og);
+        if (o.type === 'window') {
+          const sill = Math.max(0.1, Math.min(H - 0.4, o.sill ?? 0.9));
+          const top = Math.max(sill + 0.3, Math.min(o.head ?? 2.4, H - 0.1));
+          box(og, len, sill, th, wallMat);
+          if (H - top > 0.01) box(og, len, H - top, th, wallMat, 0, top);
+          box(og, len, top - sill, 0.02, glassMat, 0, sill).castShadow = false;
+          box(og, len, 0.05, 0.06, frameMat, 0, top - 0.05);
+          box(og, len, 0.04, 0.06, frameMat, 0, sill + 0.01);
+        } else if (o.type === 'rail') {
+          box(og, len, 0.12, th, wallMat);
+          box(og, len, 0.05, 0.075, frameMat, 0, 1.05);
+        } else {
+          buildDoorAssembly(og, snapPool, o, len, th, H, lvIdx, wallMat, woodMat, frameMat, glassMat, foldOpen, slideOpen);
+        }
+      }
+
+      // Synchronous furniture build (no async GLB swaps for snapshot)
+      const ctx = {
+        pal: fullPal,
+        pool: snapPool,
+        density: ui.density,
+        night,
+        spaceSaving: Boolean(ui.spaceSaving),
+        isCurrent: () => false,
+      };
+      for (const it of lv.items) {
+        if (it.type === 'stair') continue;
+        const fg = new THREE.Group();
+        fg.position.set(it.x, 0, it.z);
+        fg.rotation.y = (it.rot * Math.PI) / 180;
+        lg.add(fg);
+        buildFurniture(ctx, fg, it, lv);
+      }
+
+      // Ceiling + style ceiling signatures (ong_lo, quat_tran, den_ray_den)
+      const cm = snapPool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0.02, roughness: 0.96 });
+      const trackMat = snapPool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
+      slab(lg, b, H, 0.08, cm);
+      for (const r of lv.rooms.slice(0, 8)) {
+        const rx = (r.x0 + r.x1) / 2;
+        const rz = (r.z0 + r.z1) / 2;
+        const rArea = (r.x1 - r.x0) * (r.z1 - r.z0);
+        const rUse = useOf(r);
+        const pl = new THREE.PointLight(
+          night ? '#ffc888' : '#fff7eb',
+          (night ? 2.45 : 1.3) * Math.min(1.65, 0.42 + rArea / 8.5),
+          night ? 8.5 : 9.5,
+          night ? 1.6 : 1.4,
+        );
+        pl.position.set(rx, H - 0.35, rz);
+        lg.add(pl);
+        if (hasFeature(st, 'ong_lo') && ['living', 'kitchen', 'bed', 'entry'].includes(rUse)) {
+          const pipeLenX = Math.max(0.8, (r.x1 - r.x0) * 0.88);
+          const pipeLenZ = Math.max(0.8, (r.z1 - r.z0) * 0.84);
+          const pNorth = rz - pipeLenZ / 2 + 0.12;
+          const pWest = rx - pipeLenX / 2 + 0.12;
+          cyl(lg, 0.024, 0.024, pipeLenX, trackMat, rx, H - 0.11, pNorth, 8).rotation.z = Math.PI / 2;
+          cyl(lg, 0.024, 0.024, pipeLenZ, trackMat, pWest, H - 0.11, rz, 8).rotation.x = Math.PI / 2;
+        }
+        if (hasFeature(st, 'quat_tran') && ['living', 'bed'].includes(rUse)) {
+          const fanBrass = snapPool.mat('#b48d44', { metalness: 0.78, roughness: 0.28 });
+          const fanBlade = snapPool.mat(pal.wood, { roughness: 0.56 });
+          cyl(lg, 0.015, 0.015, 0.26, fanBrass, rx, H - 0.28, rz, 8);
+          cyl(lg, 0.12, 0.1, 0.08, fanBrass, rx, H - 0.33, rz, 14);
+          const bladeR = Math.min(0.62, Math.min(r.x1 - r.x0, r.z1 - r.z0) * 0.22);
+          for (let bIdx = 0; bIdx < 5; bIdx++) {
+            const h = new THREE.Group();
+            h.position.set(rx, H - 0.29, rz);
+            h.rotation.y = (bIdx / 5) * Math.PI * 2;
+            lg.add(h);
+            box(h, bladeR, 0.012, 0.115, fanBlade, bladeR / 2 + 0.08, 0, 0).rotation.x = 0.12;
+          }
+        } else if (hasFeature(st, 'den_ray_den') && ['living', 'kitchen', 'bed'].includes(rUse)) {
+          const rw = Math.max(0.8, (r.x1 - r.x0) * 0.68);
+          const rd = Math.max(0.8, (r.z1 - r.z0) * 0.62);
+          box(lg, rw, 0.024, 0.032, trackMat, rx, H - 0.024, rz - rd / 2);
+          box(lg, rw, 0.024, 0.032, trackMat, rx, H - 0.024, rz + rd / 2);
+          for (const sx of [-rw * 0.3, 0, rw * 0.3]) {
+            cyl(lg, 0.022, 0.022, 0.065, trackMat, rx + sx, H - 0.088, rz - rd / 2, 10);
+          }
+        }
+      }
+
+      // Match exact Step 1 lighting rig
+      const hemi = new THREE.HemisphereLight(night ? '#3d4c72' : '#f4f7fc', night ? '#2e2620' : '#eeebe5', night ? 0.52 : 2.45);
+      snapRoot.add(hemi);
+      const sun = new THREE.DirectionalLight(night ? '#7f9ad6' : '#fff1dd', night ? 0.55 : 0.85);
+      sun.position.set(b.x1 + 8, y0 + 14, b.z1 + 6);
+      snapRoot.add(sun);
+      const fill = new THREE.DirectionalLight(night ? '#3b4a6e' : '#edf3fa', night ? 0.12 : 0.3);
+      fill.position.set(b.x0 - 6, y0 + 6, b.z0 - 5);
+      snapRoot.add(fill);
+
+      this.root.visible = false;
+      this.scene.add(snapRoot);
+      this.scene.background = new THREE.Color(night ? '#121626' : '#d8e3ee');
+      this.scene.fog = null;
+      this.renderer.clippingPlanes = [];
+      this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+      this.renderer.toneMappingExposure = night ? 0.96 : 1.08;
+      this.scene.environmentIntensity = night ? 0.2 : 0.34;
+
+      const snapCam = new THREE.PerspectiveCamera(64, width / Math.max(1, height), 0.1, 80);
+      snapCam.position.copy(pos);
+      snapCam.lookAt(target);
+      snapCam.updateMatrixWorld();
+
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, snapCam);
+
+      const out = document.createElement('canvas');
+      out.width = width;
+      out.height = height;
+      const g2 = out.getContext('2d');
+      if (!g2) return null;
+      // Center-crop from main canvas preserving target aspect ratio
+      const sw = this.canvas.width;
+      const sh = this.canvas.height;
+      const srcAspect = sw / Math.max(1, sh);
+      const dstAspect = width / Math.max(1, height);
+      let sx = 0;
+      let sy = 0;
+      let cw = sw;
+      let ch = sh;
+      if (srcAspect > dstAspect) {
+        cw = sh * dstAspect;
+        sx = (sw - cw) / 2;
+      } else {
+        ch = sw / dstAspect;
+        sy = (sh - ch) / 2;
+      }
+      g2.drawImage(this.canvas, sx, sy, cw, ch, 0, 0, width, height);
+      return out.toDataURL('image/jpeg', 0.84);
+    } catch {
+      return null;
+    } finally {
+      this.scene.remove(snapRoot);
+      snapRoot.traverse((o) => {
+        if (o instanceof THREE.Mesh && !o.userData.sharedGeo) o.geometry?.dispose();
+      });
+      snapPool.dispose();
+      this.root.visible = prevRootVis;
+      this.scene.background = prevBg;
+      this.scene.fog = prevFog;
+      this.renderer.clippingPlanes = prevClip;
+      this.renderer.toneMapping = prevTm;
+      this.renderer.toneMappingExposure = prevExposure;
+      this.scene.environmentIntensity = prevEnvI;
+      // Immediately repaint active scene in the same synchronous turn (zero flicker)
+      if (this.config.graphics === 'high' && !this.isSoftwareGl && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
   }
 
   private scheduleNextFrame(): void {

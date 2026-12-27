@@ -38,6 +38,12 @@ export interface Viewport3DHandle {
   setOrbitPreset: (preset: OrbitPreset) => void;
   startPlayback: (route: SavedRoute) => boolean;
   stopPlayback: () => void;
+  captureStyleSnapshot: (
+    pal: EffectivePalette,
+    area?: 'living' | 'kitchen',
+    width?: number,
+    height?: number,
+  ) => string | null;
 }
 
 interface Viewport3DProps {
@@ -134,6 +140,11 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       prevBuildKeyRef.current = JSON.stringify({
         plan,
         pal: palette.st.id,
+        feats: (palette.st.features || []).join(','),
+        matFloor: palette.st.materials.floor,
+        matWall: palette.st.materials.wall,
+        sofaK: palette.st.furniture.sofa,
+        lampK: palette.st.furniture.lamp,
         wall: palette.wall,
         floor: palette.floor,
         wood: palette.wood,
@@ -141,6 +152,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         acc: palette.acc,
         dens: ui.density,
         autoDecor: Boolean(ui.autoDecor),
+        spaceSaving: Boolean(ui.spaceSaving),
         carColor: ui.carColor || '',
         night,
         graphics,
@@ -209,6 +221,11 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       const buildKey = JSON.stringify({
         plan,
         pal: palette.st.id,
+        feats: (palette.st.features || []).join(','),
+        matFloor: palette.st.materials.floor,
+        matWall: palette.st.materials.wall,
+        sofaK: palette.st.furniture.sofa,
+        lampK: palette.st.furniture.lamp,
         wall: palette.wall,
         floor: palette.floor,
         wood: palette.wood,
@@ -216,6 +233,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         acc: palette.acc,
         dens: ui.density,
         autoDecor: Boolean(ui.autoDecor),
+        spaceSaving: Boolean(ui.spaceSaving),
         carColor: ui.carColor || '',
         night,
         graphics,
@@ -302,6 +320,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       stopPlayback: () => {
         engineRef.current?.stopPlayback();
       },
+      captureStyleSnapshot: (pal, area = 'living', width = 360, height = 225) =>
+        engineRef.current?.captureStyleSnapshot(pal, area, width, height) ?? null,
     }));
 
     const bindPad = (key: string) => ({

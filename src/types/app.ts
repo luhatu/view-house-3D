@@ -10,14 +10,25 @@ export interface StyleColors {
 }
 
 export interface StyleMaterials {
-  floor: 'go_thang' | 'go_xuong_ca' | 'gach_lon' | 'da' | 'be_tong';
-  wall: 'son_phang' | 'son_hieu_ung' | 'op_go' | 'giay_dan';
+  floor: 'go_thang' | 'go_xuong_ca' | 'gach_lon' | 'da' | 'be_tong' | 'gach_bong' | 'dat_nung';
+  wall: 'son_phang' | 'son_hieu_ung' | 'op_go' | 'giay_dan' | 'gach_tran';
   fabric: 'vai_tron' | 'vai_tho' | 'nhung' | 'da';
   counter: 'da_tron' | 'da_van' | 'go' | 'be_tong';
 }
 
 export interface StyleFurniture {
-  sofa: 'vuong' | 'bo_tron' | 'chan_go' | 'module_thap';
+  sofa:
+    | 'vuong'
+    | 'bo_tron'
+    | 'chan_go'
+    | 'module_thap'
+    | 'khung_go_thap'
+    | 'khung_go_may'
+    | 'module_huu_co'
+    | 'xay_be'
+    | 'khung_may'
+    | 'chan_xien'
+    | 'da_khung_thep';
   coffeeTable: 'tron' | 'vuong' | 'doi_long_nhau';
   tvUnit: 'thap_chan_go' | 'treo_tuong' | 'kin_cham_san';
   diningTable: 'chu_nhat' | 'tron' | 'oval';
@@ -25,8 +36,42 @@ export interface StyleFurniture {
   bed: 'bet_thap' | 'dau_boc_nem' | 'khung_go' | 'dau_may';
   wardrobe: 'canh_phang' | 'canh_kinh' | 'canh_may' | 'nan_go';
   kitchenCabinet: 'phang' | 'vien_khung' | 'nan_go';
-  lamp: 'cau' | 'chup_non' | 'thanh_ngang' | 'may_dan';
+  lamp:
+    | 'cau'
+    | 'chup_non'
+    | 'thanh_ngang'
+    | 'may_dan'
+    | 'chup_vai'
+    | 'den_giay'
+    | 'den_tia'
+    | 'den_ray';
 }
+
+export type StyleFeature =
+  | 'goi_vang'
+  | 'den_chup_vai'
+  | 'nan_go_manh'
+  | 'den_giay'
+  | 'ke_treo'
+  | 'mang_do'
+  | 'may_dan'
+  | 'quat_tran'
+  | 'khung_cua_chop'
+  | 'binh_gom'
+  | 'canh_kho'
+  | 'vom_cong'
+  | 'gach_men_xanh'
+  | 'nhieu_cay_la_lon'
+  | 'den_toa_tia'
+  | 'tu_chan_xien'
+  | 'ong_lo'
+  | 'den_ray_den'
+  | 'guong_cong'
+  | 'den_cau'
+  | 'led_hat'
+  | 'vien_dong'
+  | 'lam_song_tram'
+  | 'chau_go_tram';
 
 export type DecorProp =
   | 'binh_gom'
@@ -60,6 +105,7 @@ export interface InteriorStyle {
   materials: StyleMaterials;
   furniture: StyleFurniture;
   decor: StyleDecor;
+  features?: StyleFeature[];
   layout: {
     density: Density;
     notes: string[];
@@ -300,6 +346,7 @@ export interface UiPrefs {
   search: string;
   graphics?: GraphicsQuality;
   autoDecor?: boolean;
+  spaceSaving?: boolean;
   carColor?: string;
 }
 

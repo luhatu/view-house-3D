@@ -117,6 +117,66 @@ export class MaterialPool {
         g.arc(rnd() * 512, rnd() * 512, 4 + rnd() * 14, 0, Math.PI * 2);
         g.fill();
       }
+    } else if (kind === 'gach_tran') {
+      // Exposed running-bond brick wall with recessed mortar channels
+      const rows = 8;
+      const cols = 4;
+      const bh = 512 / rows;
+      const bw = 512 / cols;
+      g.fillStyle = '#262626';
+      g.fillRect(0, 0, 512, 512);
+      for (let r = 0; r < rows; r++) {
+        const off = r % 2 === 0 ? 0 : bw / 2;
+        for (let c0 = -1; c0 <= cols; c0++) {
+          const v = 175 + Math.floor(rnd() * 48);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(c0 * bw + off + 5, r * bh + 5, bw - 10, bh - 10);
+        }
+      }
+      for (let i = 0; i < 2400; i++) {
+        const v = 120 + Math.floor(rnd() * 80);
+        g.fillStyle = `rgba(${v},${v},${v},0.18)`;
+        g.fillRect(rnd() * 512, rnd() * 512, 3, 3);
+      }
+    } else if (kind === 'gach_bong') {
+      // Classic encaustic square tiles (2x2 per repeat) with subtle hairline joints
+      const step = 256;
+      g.fillStyle = '#d8d8d8';
+      g.fillRect(0, 0, 512, 512);
+      g.strokeStyle = '#383838';
+      g.lineWidth = 4;
+      for (let i = 0; i <= 512; i += step) {
+        g.beginPath();
+        g.moveTo(i, 0);
+        g.lineTo(i, 512);
+        g.stroke();
+        g.beginPath();
+        g.moveTo(0, i);
+        g.lineTo(512, i);
+        g.stroke();
+      }
+      for (let i = 0; i < 1800; i++) {
+        const v = 190 + Math.floor(rnd() * 30);
+        g.fillStyle = `rgba(${v},${v},${v},0.14)`;
+        g.fillRect(rnd() * 512, rnd() * 512, 3, 3);
+      }
+    } else if (kind === 'dat_nung') {
+      // Handmade terracotta clay tiles with wide recessed sandy mortar lines
+      const step = 128;
+      g.fillStyle = '#2e2e2e';
+      g.fillRect(0, 0, 512, 512);
+      for (let ry = 0; ry < 4; ry++) {
+        for (let cx = 0; cx < 4; cx++) {
+          const v = 185 + Math.floor(rnd() * 34);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(cx * step + 6, ry * step + 6, step - 12, step - 12);
+        }
+      }
+      for (let i = 0; i < 2800; i++) {
+        const v = 130 + Math.floor(rnd() * 75);
+        g.fillStyle = `rgba(${v},${v},${v},0.16)`;
+        g.fillRect(rnd() * 512, rnd() * 512, 4, 4);
+      }
     } else if (kind === 'da' || kind === 'da_van') {
       for (let v = 0; v < 8; v++) {
         g.strokeStyle = 'rgba(70,70,70,0.28)';
@@ -210,7 +270,20 @@ export class MaterialPool {
     c.width = 512;
     c.height = 512;
     const g = c.getContext('2d')!;
-    const base = kind === 'da' || kind === 'da_van' ? 75 : kind === 'gach_lon' || kind === 'tile' ? 105 : kind === 'go_thang' || kind === 'wood' ? 145 : 210;
+    const base =
+      kind === 'da' || kind === 'da_van'
+        ? 75
+        : kind === 'gach_lon' || kind === 'tile'
+          ? 105
+          : kind === 'gach_bong'
+            ? 125
+            : kind === 'go_thang' || kind === 'wood'
+              ? 145
+              : kind === 'dat_nung'
+                ? 198
+                : kind === 'gach_tran'
+                  ? 236
+                  : 210;
     g.fillStyle = `rgb(${base},${base},${base})`;
     g.fillRect(0, 0, 512, 512);
 
@@ -420,19 +493,196 @@ export class MaterialPool {
         g.fillStyle = grad;
         g.fillRect(i * step, 0, step, 512);
       }
-    } else if (kind === 'giay_dan') {
-      g.strokeStyle = 'rgba(0,0,0,.07)';
-      g.lineWidth = 1.6;
-      for (let y = 0; y < 512; y += 64) {
-        for (let x = 0; x < 512; x += 64) {
-          g.beginPath();
-          g.moveTo(x + 32, y);
-          g.lineTo(x + 64, y + 32);
-          g.lineTo(x + 32, y + 64);
-          g.lineTo(x, y + 32);
-          g.closePath();
-          g.stroke();
+    } else if (kind === 'gach_tran') {
+      // Exposed running-bond brick wall inheriting wall base color
+      const rows = 8;
+      const cols = 4;
+      const bh = 512 / rows;
+      const bw = 512 / cols;
+      g.fillStyle = '#d8cec0';
+      g.fillRect(0, 0, 512, 512);
+      const bc = new THREE.Color(base);
+      const hsl = { h: 0, s: 0, l: 0 };
+      bc.getHSL(hsl);
+      for (let r = 0; r < rows; r++) {
+        const off = r % 2 === 0 ? 0 : bw / 2;
+        for (let c0 = -1; c0 <= cols; c0++) {
+          const brick = new THREE.Color().setHSL(
+            (hsl.h + (rnd() - 0.5) * 0.025 + 1) % 1,
+            Math.max(0.05, Math.min(1, hsl.s + (rnd() - 0.5) * 0.14)),
+            Math.max(0.18, Math.min(0.75, hsl.l + (rnd() - 0.5) * 0.14)),
+          );
+          g.fillStyle = '#' + brick.getHexString();
+          g.fillRect(c0 * bw + off + 5, r * bh + 5, bw - 10, bh - 10);
+          // Slight sunlit top highlight per brick
+          g.fillStyle = 'rgba(255,244,230,0.08)';
+          g.fillRect(c0 * bw + off + 5, r * bh + 5, bw - 10, 5);
         }
+      }
+      for (let i = 0; i < 4200; i++) {
+        g.fillStyle = `rgba(${rnd() > 0.5 ? '255,245,235' : '28,16,10'},${0.03 + rnd() * 0.05})`;
+        g.fillRect(rnd() * 512, rnd() * 512, 3, 3);
+      }
+    } else if (kind === 'gach_bong') {
+      // Classic Indochine encaustic patterned tile floor (2x2 symmetrical tiles)
+      const step = 256;
+      const cream = '#f1e7cf';
+      const ink = '#24473c';
+      const sage = '#5c8c78';
+      const ochre = '#c99438';
+      const warmBrown = '#6c3e26';
+      g.fillStyle = '#d3cbb7';
+      g.fillRect(0, 0, 512, 512);
+      for (let ry = 0; ry < 2; ry++) {
+        for (let cx = 0; cx < 2; cx++) {
+          const ox = cx * step;
+          const oy = ry * step;
+          const midX = ox + step / 2;
+          const midY = oy + step / 2;
+          // Tile cream base & double border
+          g.fillStyle = cream;
+          g.fillRect(ox + 3, oy + 3, step - 6, step - 6);
+          g.strokeStyle = ink;
+          g.lineWidth = 6;
+          g.strokeRect(ox + 10, oy + 10, step - 20, step - 20);
+          g.strokeStyle = ochre;
+          g.lineWidth = 2;
+          g.strokeRect(ox + 19, oy + 19, step - 38, step - 38);
+          // Outer diamond rotated square
+          g.fillStyle = sage;
+          g.beginPath();
+          g.moveTo(midX, oy + 26);
+          g.lineTo(ox + step - 26, midY);
+          g.lineTo(midX, oy + step - 26);
+          g.lineTo(ox + 26, midY);
+          g.closePath();
+          g.fill();
+          // Cream quatrefoil petals
+          g.fillStyle = cream;
+          for (let a = 0; a < 4; a++) {
+            const ang = (a * Math.PI) / 2;
+            g.beginPath();
+            g.arc(midX + Math.cos(ang) * 34, midY + Math.sin(ang) * 34, 24, 0, Math.PI * 2);
+            g.fill();
+          }
+          // Corner quarter-florets
+          g.fillStyle = warmBrown;
+          const corners: [number, number][] = [
+            [ox + 3, oy + 3],
+            [ox + step - 3, oy + 3],
+            [ox + step - 3, oy + step - 3],
+            [ox + 3, oy + step - 3],
+          ];
+          for (const [kx, ky] of corners) {
+            g.beginPath();
+            g.arc(kx, ky, 34, 0, Math.PI * 2);
+            g.fill();
+          }
+          g.fillStyle = ochre;
+          for (const [kx, ky] of corners) {
+            g.beginPath();
+            g.arc(kx, ky, 18, 0, Math.PI * 2);
+            g.fill();
+          }
+          // Center star & blossom
+          g.fillStyle = ink;
+          g.beginPath();
+          for (let k = 0; k < 8; k++) {
+            const ang = (k * Math.PI) / 4;
+            const r = k % 2 === 0 ? 46 : 20;
+            const px = midX + Math.cos(ang) * r;
+            const py = midY + Math.sin(ang) * r;
+            if (k === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.closePath();
+          g.fill();
+          g.fillStyle = ochre;
+          g.beginPath();
+          g.arc(midX, midY, 14, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      // Subtle weathered grain over encaustic tiles
+      for (let i = 0; i < 2400; i++) {
+        g.fillStyle = `rgba(${rnd() > 0.5 ? '255,250,240' : '40,30,20'},0.03)`;
+        g.fillRect(rnd() * 512, rnd() * 512, 3, 3);
+      }
+    } else if (kind === 'dat_nung') {
+      // Handmade Mediterranean terracotta square tiles with pale sandy grout
+      const step = 128;
+      g.fillStyle = '#ddd0be';
+      g.fillRect(0, 0, 512, 512);
+      const tc = new THREE.Color(base);
+      const hsl = { h: 0, s: 0, l: 0 };
+      tc.getHSL(hsl);
+      for (let ry = 0; ry < 4; ry++) {
+        for (let cx = 0; cx < 4; cx++) {
+          const tileCol = new THREE.Color().setHSL(
+            (hsl.h + (rnd() - 0.5) * 0.02 + 1) % 1,
+            Math.max(0.12, Math.min(1, hsl.s + (rnd() - 0.5) * 0.14)),
+            Math.max(0.24, Math.min(0.75, hsl.l + (rnd() - 0.5) * 0.12)),
+          );
+          const ox = cx * step + 5;
+          const oy = ry * step + 5;
+          const sz = step - 10;
+          g.fillStyle = '#' + tileCol.getHexString();
+          g.fillRect(ox, oy, sz, sz);
+          // Warm handmade inner bevel variation
+          g.fillStyle = 'rgba(255,235,210,0.08)';
+          g.fillRect(ox, oy, sz, 6);
+          g.fillStyle = 'rgba(55,20,8,0.08)';
+          g.fillRect(ox, oy + sz - 6, sz, 6);
+        }
+      }
+      for (let i = 0; i < 4800; i++) {
+        g.fillStyle = `rgba(${rnd() > 0.5 ? '255,238,215' : '62,24,10'},${0.03 + rnd() * 0.04})`;
+        g.fillRect(rnd() * 512, rnd() * 512, 3 + rnd() * 4, 3 + rnd() * 4);
+      }
+    } else if (kind === 'giay_dan') {
+      // Lush botanical tropical leaf wallpaper motif (palm & monstera silhouettes)
+      const leafCols = ['rgba(46,112,62,0.22)', 'rgba(66,138,78,0.18)', 'rgba(34,88,48,0.16)'];
+      for (let i = 0; i < 16; i++) {
+        const lx = (i * 137 + 42) % 512;
+        const ly = (Math.floor(i / 4) * 128 + (i % 2) * 44 + 28) % 512;
+        const ang = (i % 2 === 0 ? -1 : 1) * (0.35 + (i % 3) * 0.25);
+        const len = 58 + (i % 3) * 20;
+        const wid = 24 + (i % 2) * 10;
+        const drawLeaf = (ox: number, oy: number) => {
+          g.save();
+          g.translate(ox, oy);
+          g.rotate(ang);
+          g.fillStyle = leafCols[i % leafCols.length];
+          g.beginPath();
+          g.moveTo(0, -len / 2);
+          g.bezierCurveTo(wid, -len * 0.22, wid * 0.9, len * 0.28, 0, len / 2);
+          g.bezierCurveTo(-wid * 0.9, len * 0.28, -wid, -len * 0.22, 0, -len / 2);
+          g.closePath();
+          g.fill();
+          // Central vein
+          g.strokeStyle = 'rgba(28,74,40,0.24)';
+          g.lineWidth = 1.6;
+          g.beginPath();
+          g.moveTo(0, -len * 0.44);
+          g.lineTo(0, len * 0.48);
+          g.stroke();
+          // Side ribs
+          for (let v = -2; v <= 2; v++) {
+            const vy = v * (len * 0.14);
+            g.beginPath();
+            g.moveTo(0, vy);
+            g.lineTo(wid * 0.56, vy - 10);
+            g.moveTo(0, vy);
+            g.lineTo(-wid * 0.56, vy - 10);
+            g.stroke();
+          }
+          g.restore();
+        };
+        drawLeaf(lx, ly);
+        if (lx < 90) drawLeaf(lx + 512, ly);
+        if (lx > 422) drawLeaf(lx - 512, ly);
+        if (ly < 90) drawLeaf(lx, ly + 512);
+        if (ly > 422) drawLeaf(lx, ly - 512);
       }
     } else if (kind === 'vai_tho') {
       for (let y = 0; y < 512; y += 4) {
@@ -474,6 +724,47 @@ export class MaterialPool {
       g.strokeStyle = 'rgba(42,38,34,0.22)';
       g.lineWidth = 10;
       g.strokeRect(10, 10, 492, 492);
+    } else if (kind === 'gach_men_xanh') {
+      // Mediterranean cobalt-blue & white glazed ceramic backsplash tiles
+      const step = 128;
+      g.fillStyle = '#e7edf2';
+      g.fillRect(0, 0, 512, 512);
+      const cobalt = base && base !== '#ffffff' ? base : '#1f55b5';
+      const sky = '#4f86d4';
+      for (let ry = 0; ry < 4; ry++) {
+        for (let cx = 0; cx < 4; cx++) {
+          const ox = cx * step;
+          const oy = ry * step;
+          const midX = ox + step / 2;
+          const midY = oy + step / 2;
+          g.fillStyle = '#fbfcfa';
+          g.fillRect(ox + 3, oy + 3, step - 6, step - 6);
+          g.strokeStyle = cobalt;
+          g.lineWidth = 4;
+          g.strokeRect(ox + 8, oy + 8, step - 16, step - 16);
+          // Geometric star flower motif
+          g.fillStyle = (ry + cx) % 2 === 0 ? cobalt : sky;
+          g.beginPath();
+          for (let k = 0; k < 8; k++) {
+            const ang = (k * Math.PI) / 4;
+            const r = k % 2 === 0 ? 34 : 15;
+            const px = midX + Math.cos(ang) * r;
+            const py = midY + Math.sin(ang) * r;
+            if (k === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.closePath();
+          g.fill();
+          g.fillStyle = '#fbfcfa';
+          g.beginPath();
+          g.arc(midX, midY, 10, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = cobalt;
+          g.beginPath();
+          g.arc(midX, midY, 5, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
     } else if (kind === 'tile') {
       g.strokeStyle = 'rgba(0,0,0,.18)';
       g.lineWidth = 3;
@@ -515,26 +806,58 @@ export class MaterialPool {
 
   floorMat(base: string, kind: string, w: number, d: number): THREE.MeshStandardMaterial {
     const t = this.texture(base, kind);
-    const nStrength = kind === 'go_thang' || kind === 'go_xuong_ca' ? 1.5 : kind === 'gach_lon' ? 1.8 : 1.1;
+    const nStrength =
+      kind === 'go_thang' || kind === 'go_xuong_ca'
+        ? 1.5
+        : kind === 'gach_lon' || kind === 'dat_nung'
+          ? 1.85
+          : kind === 'gach_bong'
+            ? 1.35
+            : 1.1;
     const norm = this.normalTexture(kind, nStrength).clone();
     norm.needsUpdate = true;
     this.texPool.push(norm);
     const rough = this.roughnessTexture(kind).clone();
     rough.needsUpdate = true;
     this.texPool.push(rough);
-    const s = kind === 'go_xuong_ca' ? 1.8 : kind === 'go_thang' || kind === 'wood' ? 1.45 : 2.2;
+    const s =
+      kind === 'go_xuong_ca'
+        ? 1.8
+        : kind === 'go_thang' || kind === 'wood'
+          ? 1.45
+          : kind === 'gach_bong'
+            ? 1.15
+            : kind === 'dat_nung'
+              ? 1.4
+              : 2.2;
     const rx = Math.max(0.5, w / s);
     const ry = Math.max(0.5, d / s);
     t.repeat.set(rx, ry);
     norm.repeat.set(rx, ry);
     rough.repeat.set(rx, ry);
-    const nScale = kind === 'gach_lon' ? 0.85 : kind === 'go_thang' || kind === 'go_xuong_ca' ? 0.72 : 0.55;
+    const nScale =
+      kind === 'gach_lon' || kind === 'dat_nung'
+        ? 0.88
+        : kind === 'go_thang' || kind === 'go_xuong_ca'
+          ? 0.72
+          : kind === 'gach_bong'
+            ? 0.58
+            : 0.55;
     return new THREE.MeshStandardMaterial({
       map: t,
       normalMap: norm,
       normalScale: new THREE.Vector2(nScale, nScale),
       roughnessMap: rough,
-      roughness: kind === 'gach_lon' || kind === 'da' || kind === 'tile' ? 0.42 : kind === 'be_tong' ? 0.9 : 0.62,
+      roughness:
+        kind === 'gach_lon' || kind === 'da' || kind === 'tile'
+          ? 0.42
+          : kind === 'gach_bong'
+            ? 0.5
+            : kind === 'dat_nung'
+              ? 0.86
+              : kind === 'be_tong'
+                ? 0.9
+                : 0.62,
       metalness: kind === 'da' ? 0.06 : 0.0,
     });
   }
