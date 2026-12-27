@@ -3,12 +3,22 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Download,
+  FolderOpen,
+  Home,
+  Moon,
+  MoreHorizontal,
+  Palette,
   PanelRightClose,
   PanelRightOpen,
+  Save,
+  Sun,
   Upload,
 } from 'lucide-react';
 import { EditPanel } from './components/EditPanel';
 import { FloorPlanEditor } from './components/FloorPlanEditor';
+import { ImportModal } from './components/ImportModal';
+import { RoutePlanner } from './components/RoutePlanner';
 import { StylePanel } from './components/StylePanel';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
 import { makeOptions } from './core/layoutGen';
@@ -16,19 +26,17 @@ import {
   activeIdx,
   clonePlan,
   curLevel,
+  formatSchemaIssues,
   isMulti,
   levelsOf,
+  normalizeToV2,
   sampleC16,
   sampleTownhouse3F,
   toMultiPlan,
-  validPlan,
+  validatePlanSchema,
 } from './core/plan';
-import {
-  analyzeFloorplanImage,
-  buildPlanFromTrace,
-  populateLevelFurniture,
-  type TraceResult,
-} from './core/floorplanTrace';
+import { runPlanChecks, type PlanCheckIssue } from './core/planChecks';
+import { sampleHouseA } from './core/sampleHouseA';
 import {
   deleteSavedPlan,
   loadSavedPlans,
@@ -57,9 +65,13 @@ import type {
   GraphicsQuality,
   InteriorStyle,
   LayoutOption,
+  LevelPlan,
   OrbitView,
   Plan,
+  Rect,
+  SavedRoute,
   SelectedEntity,
+  StairSpec,
   StyleStatus,
   UiPrefs,
 } from './types/app';
@@ -125,9 +137,13 @@ export default function App() {
   const [orbitView, setOrbitView] = useState<OrbitView>('level');
   const [photoActive, setPhotoActive] = useState(false);
 
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Layout generator state
   const [goal, setGoal] = useState('std');
@@ -140,16 +156,67 @@ export default function App() {
   const [tool, setTool] = useState<EditTool>('select');
   const [furnType, setFurnType] = useState<FurnitureType>('sofa');
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
-  const [bg, setBg] = useState<BgImage | null>(null);
+  const [bgsByLevel, setBgsByLevel] = useState<Record<number, BgImage>>({});
   const [bgAlpha, setBgAlpha] = useState(0.6);
-  const [traceResult, setTraceResult] = useState<TraceResult | null>(null);
-  const [traceWallM, setTraceWallM] = useState(0.1);
-  const [traceWidthM, setTraceWidthM] = useState('');
-  const [traceDepthM, setTraceDepthM] = useState('');
-  const [traceName, setTraceName] = useState('');
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [focusRect, setFocusRect] = useState<Rect | null>(null);
   const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(() => loadSavedPlans());
   const [editMessage, setEditMessage] = useState('Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.');
   const [resetViewSignal, setResetViewSignal] = useState(0);
+
+  const actLv = activeIdx(plan);
+  const bg = bgsByLevel[actLv] || null;
+  const checkIssues = useMemo(() => runPlanChecks(plan), [plan]);
+
+  useEffect(() => {
+    if (!focusRect) return;
+    const t = window.setTimeout(() => setFocusRect(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [focusRect]);
+
+  // Close top header popovers on outside click or Escape
+  useEffect(() => {
+    if (!projectMenuOpen && !moreMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (projectMenuOpen && projectMenuRef.current && !projectMenuRef.current.contains(target)) {
+        setProjectMenuOpen(false);
+      }
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProjectMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [projectMenuOpen, moreMenuOpen]);
+
+  const setLevelBg = useCallback((lvIdx: number, nextBg: BgImage | null) => {
+    setBgsByLevel((prev) => {
+      const next = { ...prev };
+      if (nextBg) next[lvIdx] = nextBg;
+      else delete next[lvIdx];
+      return next;
+    });
+  }, []);
+
+  const recomputeElevations = useCallback((draft: Plan) => {
+    if (!draft.levels?.length) return;
+    let y = draft.levels[0].elevation ?? 0;
+    for (const lv of draft.levels) {
+      lv.elevation = +y.toFixed(3);
+      y += lv.floorHeight ?? +((lv.ceil || 3) + 0.15).toFixed(3);
+    }
+  }, []);
 
   const stylesList = useMemo(
     () => mergeStyles(fetchedStyles, userStyles),
@@ -241,8 +308,15 @@ export default function App() {
         if (lower.endsWith('.json')) {
           try {
             const parsed = JSON.parse(await f.text());
-            if (validPlan(parsed)) {
-              applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${f.name}.`);
+            const isPlanLike =
+              parsed &&
+              typeof parsed === 'object' &&
+              !Array.isArray(parsed) &&
+              ((typeof parsed.schema === 'string' && parsed.schema.startsWith('canho3d/')) ||
+                Array.isArray(parsed.levels) ||
+                Array.isArray(parsed.walls));
+            if (isPlanLike) {
+              handleValidatedPlan(parsed, `mặt bằng từ ${f.name}`);
               return;
             }
           } catch {
@@ -368,8 +442,7 @@ export default function App() {
       setOptionNote('Chưa có phòng trên tầng này. Vào "Sửa mặt bằng" và vẽ từng phòng trước.');
       return;
     }
-    const targetLevel = lv.items.length === 0 ? { ...lv, items: populateLevelFurniture(lv, activeIdx(plan)) } : lv;
-    const opts = makeOptions(targetLevel, goal, nextSeed, ui.density);
+    const opts = makeOptions(lv, goal, nextSeed, ui.density);
     setNextSeed((s) => s + 60);
     setOptions(opts);
     if (!opts.length) {
@@ -420,15 +493,23 @@ export default function App() {
   };
 
   const handleModeChange = (m: AppMode) => {
+    setProjectMenuOpen(false);
+    setMoreMenuOpen(false);
     if (photoActive) viewportRef.current?.stopPhoto();
+    if (m !== 'walk') viewportRef.current?.stopPlayback();
     setMode(m);
-    if (m === 'edit') {
+    if (m === 'walk') {
+      setDrawerOpen(false);
+      setMobileSheetOpen(false);
+    } else if (m === 'edit') {
+      setDrawerOpen(true);
       setResetViewSignal((n) => n + 1);
     }
   };
 
   const handleSelectLevel = (idx: number) => {
     setSelected(null);
+    setFocusRect(null);
     clearOptions();
     if (isMulti(plan)) {
       mutatePlan((draft) => {
@@ -482,114 +563,68 @@ export default function App() {
     setCanUndo(histRef.current.length > 0);
   };
 
-  const runTrace = useCallback(
-    (img: HTMLImageElement, wallM: number, widthStr: string, depthStr: string): TraceResult | null => {
-      try {
-        const tw = Number(widthStr);
-        const td = Number(depthStr);
-        const res = analyzeFloorplanImage(img, {
-          wallThicknessM: wallM,
-          targetWidthM: Number.isFinite(tw) && tw > 1.5 ? tw : undefined,
-          targetDepthM: Number.isFinite(td) && td > 1.5 ? td : undefined,
+  const loadFileAsImage = async (file: File): Promise<HTMLImageElement> => {
+    const img = new Image();
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const win = window as any;
+      if (!win.pdfjsLib) {
+        await new Promise<void>((ok, no) => {
+          const s = document.createElement('script');
+          s.src = base + 'pdf.min.js';
+          s.onload = () => ok();
+          s.onerror = () => no(new Error('Không tải được pdf.js'));
+          document.head.append(s);
         });
-        setTraceResult(res);
-        setBg({ img, m: res.metersPerPx });
-        return res;
-      } catch {
-        setTraceResult(null);
-        return null;
       }
-    },
-    [],
-  );
+      win.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+      const doc = await win.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const page = await doc.getPage(1);
+      const vp = page.getViewport({ scale: 2.5 });
+      const c = document.createElement('canvas');
+      c.width = vp.width;
+      c.height = vp.height;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      img.src = c.toDataURL();
+    } else {
+      img.src = URL.createObjectURL(file);
+    }
+    await img.decode();
+    return img;
+  };
 
-  const handleUploadBg = async (file: File) => {
-    setEditMessage('Đang đọc & tự đo tỷ lệ bản vẽ…');
+  const handleUploadBg = async (file: File, targetLevelIdx = activeIdx(plan)) => {
+    setEditMessage('Đang nạp bản vẽ nền cho tầng này…');
     try {
-      const img = new Image();
-      if (file.type === 'application/pdf') {
-        const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const win = window as any;
-        if (!win.pdfjsLib) {
-          await new Promise<void>((ok, no) => {
-            const s = document.createElement('script');
-            s.src = base + 'pdf.min.js';
-            s.onload = () => ok();
-            s.onerror = () => no(new Error('Không tải được pdf.js'));
-            document.head.append(s);
-          });
-        }
-        win.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
-        const doc = await win.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-        const page = await doc.getPage(1);
-        const vp = page.getViewport({ scale: 2.5 });
-        const c = document.createElement('canvas');
-        c.width = vp.width;
-        c.height = vp.height;
-        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-        img.src = c.toDataURL();
-      } else {
-        img.src = URL.createObjectURL(file);
-      }
-      await img.decode();
-      const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-      setTraceName(baseName.slice(0, 40) || 'Bản vẽ mới');
-      setTraceWidthM('');
-      setTraceDepthM('');
-      const res = runTrace(img, traceWallM, '', '');
-      if (!res) {
-        setBg({ img, m: 10 / Math.max(img.width, img.height) });
-        setEditMessage('Đã nạp ảnh. Bấm 2 điểm đầu của một kích thước đã biết để đặt tỷ lệ.');
-      } else {
-        setEditMessage(
-          `Đã đo tự động: ${res.levelCount} tầng · tường ~${res.wallThickPx}px · ước tính ${res.widthM} × ${res.depthM} m. Kiểm tra tỷ lệ rồi bấm “Tự dựng mặt bằng & Lưu”.`,
-        );
-      }
-      setTool('select');
+      const img = await loadFileAsImage(file);
+      setLevelBg(targetLevelIdx, { img, m: 10 / Math.max(img.width, img.height) });
+      setTool('scale');
       setResetViewSignal((n) => n + 1);
+      setEditMessage('Đã nạp ảnh nền. Bấm 2 điểm đầu của một kích thước đã biết trên bản vẽ để đặt tỷ lệ.');
     } catch {
-      setEditMessage('Không đọc được file này. Hãy thử ảnh PNG/JPG chụp rõ mặt bằng.');
+      setEditMessage('Không đọc được file này. Hãy thử ảnh PNG/JPG hoặc PDF rõ nét.');
     }
   };
 
   const handleRotateBg = () => {
-    if (!bg) return;
+    const idx = activeIdx(plan);
+    const curBg = bgsByLevel[idx];
+    if (!curBg) return;
     const c = document.createElement('canvas');
-    c.width = bg.img.height;
-    c.height = bg.img.width;
+    c.width = curBg.img.height;
+    c.height = curBg.img.width;
     const g = c.getContext('2d');
     if (!g) return;
     g.translate(c.width / 2, c.height / 2);
     g.rotate(Math.PI / 2);
-    g.drawImage(bg.img, -bg.img.width / 2, -bg.img.height / 2);
+    g.drawImage(curBg.img, -curBg.img.width / 2, -curBg.img.height / 2);
     const img = new Image();
     img.onload = () => {
-      const res = runTrace(img, traceWallM, traceWidthM, traceDepthM);
-      if (!res) setBg({ img, m: bg.m });
+      setLevelBg(idx, { img, m: curBg.m });
       setResetViewSignal((n) => n + 1);
     };
     img.src = c.toDataURL();
-  };
-
-  const handleBuildFromTrace = () => {
-    if (!traceResult) return;
-    const tw = Number(traceWidthM);
-    const td = Number(traceDepthM);
-    const built = buildPlanFromTrace(traceResult, traceName, {
-      wallThicknessM: traceWallM,
-      targetWidthM: Number.isFinite(tw) && tw > 1.5 ? tw : undefined,
-      targetDepthM: Number.isFinite(td) && td > 1.5 ? td : undefined,
-    });
-    const saved = savePlanToLibrary(built, built.name);
-    setSavedPlans(saved.list);
-    const lsBuilt = built.levels || [built];
-    const totalItems = lsBuilt.reduce((s, l) => s + l.items.length, 0);
-    applyLoadedPlan(
-      built,
-      `Đã tự dựng ${traceResult.levelCount} tầng (${traceResult.wallCount} tường, ${traceResult.roomCount} phòng, ${totalItems} vật dụng)` +
-        (saved.ok ? ' và lưu vào Thư viện.' : '. (Bộ nhớ trình duyệt đầy, chưa lưu được vào Thư viện).'),
-    );
   };
 
   const handleCopyJson = async () => {
@@ -601,36 +636,205 @@ export default function App() {
     }
   };
 
-  const applyLoadedPlan = (loaded: Plan, note: string) => {
+  const applyLoadedPlan = (loaded: Plan, note: string, targetLevelIdx = 0) => {
     clearOptions();
+    setFocusRect(null);
     setPlan((prev) => {
       histRef.current.push(JSON.stringify(prev));
       return loaded;
     });
     setCanUndo(true);
     setSelected(null);
-    setWalkLevel(0);
+    setWalkLevel(targetLevelIdx);
     setResetViewSignal((n) => n + 1);
     setEditMessage(note);
   };
 
-  const handleImportJsonText = (txt: string) => {
+  const handleValidatedPlan = (parsed: unknown, sourceLabel: string): boolean => {
+    const check = validatePlanSchema(parsed);
+    if (!check.ok) {
+      setEditMessage(`JSON không hợp lệ (${formatSchemaIssues(check.errors, 4)}).`);
+      return false;
+    }
+    const normalized = normalizeToV2(parsed as Plan);
+    const noteParts = [
+      `Đã nạp ${sourceLabel} (${check.schema === 'canho3d/2' ? 'canho3d/2' : 'chuyển từ bản cũ sang canho3d/2'}).`,
+    ];
+    if (check.warnings.length) {
+      noteParts.push(`${check.warnings.length} cảnh báo: ${formatSchemaIssues(check.warnings, 2)}.`);
+    }
+    if (normalized.conflicts?.length) {
+      noteParts.push(`${normalized.conflicts.length} mâu thuẫn cần kiểm tra trong dữ liệu.`);
+    }
+    setBgsByLevel({});
+    setMode('edit');
+    applyLoadedPlan(normalized, noteParts.join(' '), 0);
+    return true;
+  };
+
+  const handleImportJsonText = (txt: string): boolean => {
     try {
       const parsed = JSON.parse(txt);
-      if (!validPlan(parsed)) throw new Error('Invalid');
-      applyLoadedPlan(parsed, 'Đã nạp mặt bằng thành công.');
+      return handleValidatedPlan(parsed, 'mặt bằng');
     } catch {
-      setEditMessage('Mã JSON mặt bằng không đúng định dạng.');
+      setEditMessage('Mã JSON mặt bằng không đúng cú pháp JSON.');
+      return false;
     }
+  };
+
+  const handleImportSingleLevelJsonText = (txt: string): boolean => {
+    try {
+      const raw = JSON.parse(txt);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        setEditMessage('JSON tầng phải là một đối tượng (object).');
+        return false;
+      }
+      const obj = raw as Record<string, unknown>;
+      const incomingLevel = (
+        Array.isArray(obj.levels) && obj.levels.length > 0 ? obj.levels[0] : obj
+      ) as Partial<LevelPlan>;
+      const base = normalizeToV2(toMultiPlan(clonePlan(plan)));
+      const levels = base.levels || [];
+      const newIdx = levels.length;
+      const existingIds = new Set(levels.map((l) => l.id).filter(Boolean));
+      let lvId =
+        typeof incomingLevel.id === 'string' && incomingLevel.id.trim()
+          ? incomingLevel.id.trim()
+          : `t${newIdx + 1}`;
+      if (existingIds.has(lvId)) lvId = `${lvId}_${newIdx + 1}`;
+
+      const ceil = typeof incomingLevel.ceil === 'number' ? incomingLevel.ceil : 3.2;
+      const floorHeight =
+        typeof incomingLevel.floorHeight === 'number'
+          ? incomingLevel.floorHeight
+          : +(ceil + 0.15).toFixed(2);
+      const nextLv: LevelPlan = {
+        ...incomingLevel,
+        id: lvId,
+        name:
+          typeof incomingLevel.name === 'string' && incomingLevel.name.trim()
+            ? incomingLevel.name.trim()
+            : `Tầng ${newIdx + 1}`,
+        ceil,
+        floorHeight,
+        walls: Array.isArray(incomingLevel.walls) ? incomingLevel.walls : [],
+        openings: Array.isArray(incomingLevel.openings) ? incomingLevel.openings : [],
+        rooms: Array.isArray(incomingLevel.rooms) ? incomingLevel.rooms : [],
+        items: Array.isArray(incomingLevel.items) ? incomingLevel.items : [],
+      };
+
+      const candidate: Plan = {
+        ...base,
+        levels: [...levels, nextLv],
+        activeLevel: newIdx,
+      };
+      recomputeElevations(candidate);
+
+      if (Array.isArray(obj.stairs)) {
+        candidate.stairs = [...(base.stairs || []), ...(obj.stairs as StairSpec[])];
+      }
+      if (Array.isArray(obj.assumptions)) {
+        candidate.assumptions = [...(base.assumptions || []), ...(obj.assumptions as string[])];
+      }
+      if (Array.isArray(obj.conflicts)) {
+        candidate.conflicts = [...(base.conflicts || []), ...(obj.conflicts as string[])];
+      }
+
+      const check = validatePlanSchema(candidate);
+      if (!check.ok) {
+        setEditMessage(`JSON tầng không hợp lệ (${formatSchemaIssues(check.errors, 4)}).`);
+        return false;
+      }
+      setMode('edit');
+      const warnText = check.warnings.length
+        ? ` · ${check.warnings.length} cảnh báo: ${formatSchemaIssues(check.warnings, 2)}.`
+        : '';
+      applyLoadedPlan(candidate, `Đã thêm tầng “${nextLv.name}” (giữ nguyên ${levels.length} tầng trước)${warnText}`, newIdx);
+      return true;
+    } catch {
+      setEditMessage('JSON tầng không đúng cú pháp JSON.');
+      return false;
+    }
+  };
+
+  const handleStartManualFloor = async (opts: {
+    file?: File;
+    levelName: string;
+    floorHeight: number;
+    ceil: number;
+    appendAsNewLevel: boolean;
+  }) => {
+    let targetIdx = activeIdx(plan);
+    const base = normalizeToV2(toMultiPlan(clonePlan(plan)));
+    const levels = base.levels || [];
+    if (opts.appendAsNewLevel) {
+      targetIdx = levels.length;
+      levels.push({
+        id: `t${targetIdx + 1}`,
+        name: opts.levelName,
+        floorHeight: opts.floorHeight,
+        ceil: opts.ceil,
+        walls: [],
+        openings: [],
+        rooms: [],
+        items: [],
+      });
+    } else {
+      const cur = levels[targetIdx];
+      cur.name = opts.levelName;
+      cur.floorHeight = opts.floorHeight;
+      cur.ceil = opts.ceil;
+    }
+    base.levels = levels;
+    base.activeLevel = targetIdx;
+    recomputeElevations(base);
+
+    setMode('edit');
+    applyLoadedPlan(
+      base,
+      opts.file
+        ? `Đã mở tầng “${opts.levelName}”. Đang nạp ảnh nền…`
+        : `Đã mở tầng “${opts.levelName}”. Chọn công cụ Tường hoặc Cột để vẽ.`,
+      targetIdx,
+    );
+
+    if (opts.file) {
+      await handleUploadBg(opts.file, targetIdx);
+    } else {
+      setTool('wall');
+    }
+  };
+
+  const handleJumpIssue = (issue: PlanCheckIssue) => {
+    setMode('edit');
+    setSelected(null);
+    if (isMulti(plan) && issue.levelIdx !== activeIdx(plan)) {
+      mutatePlan((draft) => {
+        draft.activeLevel = issue.levelIdx;
+      }, true);
+    }
+    setWalkLevel(issue.levelIdx);
+    setFocusRect(issue.rect);
+    setResetViewSignal((n) => n + 1);
+    setEditMessage(`[${issue.levelName}] ${issue.message}`);
+  };
+
+  const handleLoadSampleHouseA = () => {
+    setBgsByLevel({});
+    setMode('edit');
+    applyLoadedPlan(
+      sampleHouseA(),
+      'Đã nạp mẫu Nhà phố 5x10 – phương án A (canho3d/2 · thang 21 bậc · cột thẳng trục).',
+      0,
+    );
   };
 
   const handleImportPlanFile = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text());
-      if (!validPlan(parsed)) throw new Error('Invalid');
-      applyLoadedPlan(parsed, `Đã nạp mặt bằng từ ${file.name}.`);
+      handleValidatedPlan(parsed, `mặt bằng từ ${file.name}`);
     } catch {
-      setEditMessage('File .json không đúng cấu trúc mặt bằng (walls/openings/rooms/items hoặc levels).');
+      setEditMessage(`File ${file.name} không đúng cú pháp JSON.`);
     }
   };
 
@@ -655,6 +859,7 @@ export default function App() {
         bgAlpha={bgAlpha}
         canUndo={canUndo}
         message={editMessage}
+        checkIssues={checkIssues}
         onSelectLevel={handleSelectLevel}
         onAddLevel={() => {
           let addedNum = 2;
@@ -666,15 +871,18 @@ export default function App() {
             draft.levels!.push({
               id: `t${addedNum}`,
               name: `Tầng ${addedNum}`,
+              floorHeight: prev.floorHeight ?? +((prev.ceil || 3) + 0.15).toFixed(2),
               ceil: prev.ceil || 3,
               walls: prev.walls.map((w) => ({ ...w })),
               openings: [],
               rooms: [],
               items: [],
             });
+            recomputeElevations(draft);
             draft.activeLevel = draft.levels!.length - 1;
           });
           setSelected(null);
+          setFocusRect(null);
           clearOptions();
           setEditMessage(`Đã thêm tầng ${addedNum} (sao chép khung tường tầng dưới).`);
         }}
@@ -696,10 +904,20 @@ export default function App() {
         }}
         onDeleteLevel={() => {
           if (!isMulti(plan) || (plan.levels?.length || 0) <= 1) return;
+          const idx = activeIdx(plan);
+          setBgsByLevel((prev) => {
+            const next: Record<number, BgImage> = {};
+            Object.entries(prev).forEach(([k, v]) => {
+              const n = Number(k);
+              if (n < idx) next[n] = v;
+              else if (n > idx) next[n - 1] = v;
+            });
+            return next;
+          });
           mutatePlan((draft) => {
-            const idx = activeIdx(draft);
-            draft.levels!.splice(idx, 1);
-            draft.activeLevel = Math.max(0, idx - 1);
+            const dIdx = activeIdx(draft);
+            draft.levels!.splice(dIdx, 1);
+            draft.activeLevel = Math.max(0, dIdx - 1);
             if (draft.levels!.length === 1) {
               const l = draft.levels![0];
               delete draft.levels;
@@ -710,9 +928,12 @@ export default function App() {
               draft.rooms = l.rooms;
               draft.items = l.items;
               draft.base = l.base;
+            } else {
+              recomputeElevations(draft);
             }
           });
           setSelected(null);
+          setFocusRect(null);
           setWalkLevel(0);
         }}
         onToolChange={(t) => {
@@ -720,11 +941,13 @@ export default function App() {
           const tips: Record<EditTool, string> = {
             select: 'Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.',
             wall: 'Kéo từ đầu này tới đầu kia để vẽ tường (ngang hoặc dọc).',
+            column: 'Bấm vào giao điểm trục để đặt cột kết cấu 200×200 mm.',
             door: 'Kéo dọc theo tường đúng bề rộng cửa đi.',
             slidedoor: 'Kéo dọc theo tường đúng bề rộng cửa lùa.',
             window: 'Kéo dọc theo tường đúng bề rộng cửa sổ.',
             rail: 'Kéo dọc mép ban công / lô gia.',
             room: 'Kéo khung chữ nhật, đặt trùng tên để ghép phòng chữ L.',
+            stair: 'Bấm để đặt cầu thang chữ U 1.5×3.0 m.',
             furn: 'Bấm vào vị trí cần đặt món đồ đã chọn.',
             scale: 'Bấm 2 điểm đầu của một kích thước đã biết trên ảnh nền.',
           };
@@ -735,18 +958,27 @@ export default function App() {
         onCycleStairType={handleCycleStairType}
         onDeleteSelected={handleDeleteSelected}
         onUndo={handleUndo}
+        onFloorHeightChange={(h) => {
+          mutatePlan((draft) => {
+            curLevel(draft).floorHeight = h;
+            recomputeElevations(draft);
+          });
+        }}
         onCeilChange={(h) => {
           mutatePlan((draft) => {
             curLevel(draft).ceil = h;
+            recomputeElevations(draft);
           });
         }}
-        onUploadBg={handleUploadBg}
+        onUploadBg={(file) => handleUploadBg(file)}
         onRotateBg={handleRotateBg}
         onBgAlphaChange={setBgAlpha}
         onNewPlan={() => {
           clearOptions();
           histRef.current.push(JSON.stringify(plan));
           setCanUndo(true);
+          setBgsByLevel({});
+          setFocusRect(null);
           setPlan({ name: 'Mới', ceil: 3, walls: [], openings: [], rooms: [], items: [] });
           setSelected(null);
           setWalkLevel(0);
@@ -757,42 +989,31 @@ export default function App() {
           clearOptions();
           histRef.current.push(JSON.stringify(plan));
           setCanUndo(true);
-          setBg(null);
-          setTraceResult(null);
+          setBgsByLevel({});
+          setFocusRect(null);
           setPlan(sampleC16());
           setSelected(null);
           setWalkLevel(0);
           setResetViewSignal((n) => n + 1);
           setEditMessage('Đã khôi phục mẫu căn hộ C-16.');
         }}
-        onCopyJson={handleCopyJson}
-        onImportJsonText={handleImportJsonText}
-        onImportPlanFile={handleImportPlanFile}
+        onLoadSampleHouseA={handleLoadSampleHouseA}
         onLoadTownhouse3F={() => {
-          setBg(null);
-          setTraceResult(null);
-          applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng (Trệt – Lầu 1 – Sân thượng).');
+          setBgsByLevel({});
+          applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng cũ (Trệt – Lầu 1 – Sân thượng).');
         }}
+        onOpenImportModal={() => setImportModalOpen(true)}
+        onJumpIssue={handleJumpIssue}
+        onConfirmAndBuild3D={() => {
+          setFocusRect(null);
+          setMode('orbit');
+        }}
+        onCopyJson={handleCopyJson}
+        onImportJsonText={(txt) => {
+          handleImportJsonText(txt);
+        }}
+        onImportPlanFile={handleImportPlanFile}
         onDownloadJson={handleDownloadJson}
-        traceResult={traceResult}
-        traceWallM={traceWallM}
-        traceWidthM={traceWidthM}
-        traceDepthM={traceDepthM}
-        traceName={traceName}
-        onTraceWallMChange={(v) => {
-          setTraceWallM(v);
-          if (bg) runTrace(bg.img, v, traceWidthM, traceDepthM);
-        }}
-        onTraceWidthMChange={(v) => {
-          setTraceWidthM(v);
-          if (bg) runTrace(bg.img, traceWallM, v, traceDepthM);
-        }}
-        onTraceDepthMChange={(v) => {
-          setTraceDepthM(v);
-          if (bg) runTrace(bg.img, traceWallM, traceWidthM, v);
-        }}
-        onTraceNameChange={setTraceName}
-        onBuildFromTrace={handleBuildFromTrace}
         savedPlans={savedPlans}
         onSaveCurrentToLibrary={() => {
           const saved = savePlanToLibrary(plan, plan.name || 'Mặt bằng mới');
@@ -804,8 +1025,7 @@ export default function App() {
           );
         }}
         onOpenSavedPlan={(entry) => {
-          setBg(null);
-          setTraceResult(null);
+          setBgsByLevel({});
           applyLoadedPlan(entry.plan, `Đã mở “${entry.name}” từ Thư viện.`);
         }}
         onDeleteSavedPlan={(id) => {
@@ -868,25 +1088,117 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Compact responsive header — 2 neat rows on <640px so every button is visible on 390px */}
-      <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[var(--line)] bg-white px-3 py-2 sm:h-13 sm:flex-nowrap sm:gap-4 sm:px-4 sm:py-0">
+      {/* Compact responsive header: Dự án · Đi bộ · Lộ trình · Toàn cảnh · Sửa */}
+      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[var(--line)] bg-white px-3 py-2 sm:h-13 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0">
         <span className="font-display order-1 shrink-0 whitespace-nowrap text-[15px] font-bold tracking-tight text-[var(--ink)] md:text-base">
           Căn hộ &amp; Nhà 3D
         </span>
 
-        {/* Workspace Mode Tabs */}
+        {/* Workspace Main Navigation */}
         <nav className="order-3 flex w-full items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 sm:order-2 sm:w-auto sm:p-1">
+          {/* Dự án dropdown trigger */}
+          <div ref={projectMenuRef} className="relative flex-1 sm:flex-none">
+            <button
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setProjectMenuOpen((v) => !v);
+              }}
+              aria-expanded={projectMenuOpen}
+              className={`flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-semibold transition-colors sm:w-auto sm:px-3 ${
+                projectMenuOpen
+                  ? 'bg-white text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <span>Dự án</span>
+              <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+            </button>
+
+            {projectMenuOpen && (
+              <div className="absolute top-full left-0 z-50 mt-1.5 w-60 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    setImportModalOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Nhập bản vẽ / JSON…</span>
+                </button>
+                <div className="my-1 border-t border-[var(--line)]" />
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    handleLoadSampleHouseA();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Home className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  <span>Mẫu Nhà phố 5×10 (PA A)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    clearOptions();
+                    histRef.current.push(JSON.stringify(plan));
+                    setCanUndo(true);
+                    setBgsByLevel({});
+                    setFocusRect(null);
+                    setPlan(sampleC16());
+                    setSelected(null);
+                    setWalkLevel(0);
+                    setResetViewSignal((n) => n + 1);
+                    setEditMessage('Đã khôi phục mẫu căn hộ C-16.');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Home className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  <span>Mẫu căn hộ C-16</span>
+                </button>
+                <div className="my-1 border-t border-[var(--line)]" />
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    const saved = savePlanToLibrary(plan, plan.name || 'Mặt bằng mới');
+                    setSavedPlans(saved.list);
+                    setEditMessage(
+                      saved.ok
+                        ? `Đã lưu “${saved.entry?.name}” vào Thư viện.`
+                        : 'Bộ nhớ trình duyệt đã đầy, hãy xuất JSON sao lưu hoặc xóa bớt bản cũ.',
+                    );
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Save className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  <span>Lưu vào Thư viện</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    handleDownloadJson();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  <span>Xuất JSON</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {(
             [
               ['walk', 'Đi bộ'],
+              ['route', 'Lộ trình'],
               ['orbit', 'Toàn cảnh'],
-              ['edit', 'Sửa mặt bằng'],
+              ['edit', 'Sửa'],
             ] as [AppMode, string][]
           ).map(([m, lbl]) => (
             <button
               key={m}
               onClick={() => handleModeChange(m)}
-              className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
+              className={`flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
                 mode === m
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -897,27 +1209,102 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Actions */}
+        {/* Secondary Actions & Submenu */}
         <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
-          <button
-            onClick={() => {
-              if (mode !== 'walk') handleModeChange('walk');
-              setTimeout(() => viewportRef.current?.startPhoto(), 60);
-            }}
-            disabled={photoActive}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 md:px-3"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span>Ảnh chân thực</span>
-          </button>
-          <button
-            onClick={() => setDrawerOpen((v) => !v)}
-            title="Ẩn/hiện bảng điều khiển (H)"
-            aria-label="Ẩn/hiện bảng điều khiển"
-            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)] md:flex"
-          >
-            {drawerOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-          </button>
+          <div ref={moreMenuRef} className="relative">
+            <button
+              onClick={() => {
+                setProjectMenuOpen(false);
+                setMoreMenuOpen((v) => !v);
+              }}
+              aria-label="Menu phụ"
+              aria-expanded={moreMenuOpen}
+              title="Menu phụ"
+              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                moreMenuOpen
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              <span className="hidden sm:inline">Khác</span>
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute top-full right-0 z-50 mt-1.5 w-56 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (mode !== 'walk') handleModeChange('walk');
+                    setTimeout(() => viewportRef.current?.startPhoto(), 60);
+                  }}
+                  disabled={photoActive}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-45"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Ảnh chân thực</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setNight((v) => !v);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  {night ? (
+                    <Sun className="h-3.5 w-3.5 text-amber-500" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  )}
+                  <span>{night ? 'Chuyển ánh sáng ngày' : 'Chuyển ánh sáng đêm'}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setUi((prev) => ({
+                      ...prev,
+                      graphics: graphics === 'high' ? 'lite' : 'high',
+                    }));
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <span>Đồ họa 3D</span>
+                  <span className="text-[11px] font-semibold text-[var(--mute)]">
+                    {graphics === 'high' ? 'Cao' : 'Nhẹ'}
+                  </span>
+                </button>
+                {mode !== 'route' && (
+                  <>
+                    <div className="my-1 border-t border-[var(--line)]" />
+                    <button
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setDrawerOpen((v) => !v);
+                        setMobileSheetOpen((v) => !v);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <Palette className="h-3.5 w-3.5 text-[var(--mute)]" />
+                      <span>
+                        {mode === 'edit' ? 'Ẩn/hiện bảng vẽ' : 'Ẩn/hiện phong cách'}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {mode !== 'route' && (
+            <button
+              onClick={() => setDrawerOpen((v) => !v)}
+              title="Ẩn/hiện bảng phong cách & điều khiển (H)"
+              aria-label="Ẩn/hiện bảng điều khiển"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)] md:flex"
+            >
+              {drawerOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            </button>
+          )}
         </div>
       </header>
 
@@ -944,10 +1331,9 @@ export default function App() {
           onOrbitViewChange={setOrbitView}
           onJumpRoom={(view, lvIdx) => {
             if (mode !== 'walk') setMode('walk');
+            setDrawerOpen(false);
+            setMobileSheetOpen(false);
             viewportRef.current?.goToRoom(view, lvIdx);
-          }}
-          onEnsureWalk={() => {
-            if (mode !== 'walk') setMode('walk');
           }}
           onExitToOrbit={() => handleModeChange('orbit')}
           onPhotoStateChange={setPhotoActive}
@@ -963,26 +1349,52 @@ export default function App() {
               bg={bg}
               bgAlpha={bgAlpha}
               resetViewSignal={resetViewSignal}
+              focusRect={focusRect}
               onSelect={setSelected}
               onToolChange={setTool}
               onMutate={mutatePlan}
               onScaleBg={(multiplier) => {
-                setBg((prev) => (prev ? { ...prev, m: prev.m * multiplier } : prev));
+                const idx = activeIdx(plan);
+                setBgsByLevel((prev) => {
+                  const cur = prev[idx];
+                  if (!cur) return prev;
+                  return { ...prev, [idx]: { ...cur, m: cur.m * multiplier } };
+                });
               }}
               onMessage={setEditMessage}
             />
           </div>
         )}
 
+        {mode === 'route' && (
+          <RoutePlanner
+            plan={plan}
+            initialLevel={walkLevel}
+            onSaveRoutes={(routes: SavedRoute[]) => {
+              mutatePlan((draft) => {
+                draft.routes = routes;
+              });
+            }}
+            onPlayRoute={(route: SavedRoute) => {
+              setMode('walk');
+              setDrawerOpen(false);
+              setMobileSheetOpen(false);
+              window.setTimeout(() => {
+                viewportRef.current?.startPlayback(route);
+              }, 60);
+            }}
+          />
+        )}
+
         {/* Desktop Right Inspector Drawer */}
-        {!photoActive && drawerOpen && (
+        {!photoActive && drawerOpen && mode !== 'route' && (
           <aside className="clean-scroll absolute top-3 right-3 bottom-3 z-10 hidden w-[292px] overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-3.5 shadow-md md:block">
             {panelContent}
           </aside>
         )}
 
         {/* Mobile Collapsible Bottom Sheet */}
-        {!photoActive && (
+        {!photoActive && mode !== 'route' && (
           <aside
             className={`absolute right-0 bottom-0 left-0 z-20 flex flex-col rounded-t-2xl border-t border-[var(--line)] bg-[var(--panel)] shadow-[0_-6px_24px_rgba(0,0,0,0.08)] transition-transform duration-200 md:hidden ${
               mobileSheetOpen ? 'h-[42%]' : 'h-12'
@@ -1021,6 +1433,17 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <ImportModal
+        open={importModalOpen}
+        levelCount={levelsOf(plan).length}
+        onClose={() => setImportModalOpen(false)}
+        onImportFullJsonText={handleImportJsonText}
+        onImportSingleLevelJsonText={handleImportSingleLevelJsonText}
+        onImportJsonFile={handleImportPlanFile}
+        onLoadSampleHouseA={handleLoadSampleHouseA}
+        onStartManualFloor={handleStartManualFloor}
+      />
     </div>
   );
 }

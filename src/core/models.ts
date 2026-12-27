@@ -44,11 +44,78 @@ export function loadGlbTemplate(url: string): Promise<THREE.Group | null> {
   return p;
 }
 
+const normalizedMapCache = new WeakMap<THREE.Texture, THREE.CanvasTexture>();
+
 /**
- * Luminance-aware style tint so changing fabric/wood/metal colors across styles
- * preserves baked normal/roughness detail without crushing dark woods to black.
+ * Strips baked dark pigment (e.g. black leather on Poly Haven sofas) by remapping
+ * a texture's luminance into a bright high-key detail map (`0.68..1.0`), preserving
+ * cushion folds, stitches, and wood grain so `material.color` reflects the exact style.
  */
-function tintStandardMaterial(
+function normalizeDetailMap(srcMap: THREE.Texture, contrast: number): THREE.CanvasTexture | null {
+  const cached = normalizedMapCache.get(srcMap);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+
+  const img = srcMap.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  if (!img) return null;
+  const natW = 'width' in img ? Number(img.width) : 0;
+  const natH = 'height' in img ? Number(img.height) : 0;
+  if (natW < 2 || natH < 2) return null;
+
+  try {
+    const scale = Math.min(1, 512 / Math.max(natW, natH));
+    const w = Math.max(2, Math.round(natW * scale));
+    const h = Math.max(2, Math.round(natH * scale));
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+    const id = ctx.getImageData(0, 0, w, h);
+    const data = id.data;
+
+    let sumLum = 0;
+    const nPx = w * h;
+    for (let i = 0; i < data.length; i += 4) {
+      sumLum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    const mean = sumLum / Math.max(1, nPx);
+
+    // Remap around mean into high-key [0.68..1.0] (around ~0.90) so target tint is faithful
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const delta = ((lum - mean) / 255) * contrast;
+      const out = Math.max(0.68, Math.min(1, 0.9 + delta));
+      const v = Math.round(out * 255);
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+    }
+    ctx.putImageData(id, 0, 0);
+
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = srcMap.flipY;
+    tex.wrapS = srcMap.wrapS;
+    tex.wrapT = srcMap.wrapT;
+    tex.repeat.copy(srcMap.repeat);
+    tex.offset.copy(srcMap.offset);
+    tex.rotation = srcMap.rotation;
+    tex.anisotropy = srcMap.anisotropy;
+    tex.needsUpdate = true;
+    normalizedMapCache.set(srcMap, tex);
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Applies the active interior style's exact color & PBR roughness/metalness to CC0 GLB
+ * models while preserving baked seam/fold/grain detail (eliminating mismatched dark leather).
+ */
+export function tintStandardMaterial(
   src: THREE.MeshStandardMaterial,
   role: ModelTintRole,
   targetHex: string | undefined,
@@ -71,14 +138,44 @@ function tintStandardMaterial(
   const target = new THREE.Color(targetHex);
   const hsl = { h: 0, s: 0, l: 0 };
   target.getHSL(hsl);
-  // Lift very dark targets slightly because multiplication over diffuse map darkens further
-  if (m.map && hsl.l < 0.45) {
-    target.setHSL(hsl.h, Math.min(0.65, hsl.s), Math.min(0.72, hsl.l + 0.34));
-  } else if (m.map && hsl.l > 0.72) {
-    target.setHSL(hsl.h, hsl.s * 0.75, 0.96);
+
+  if (role === 'fabric') {
+    if (m.map) {
+      const detail = normalizeDetailMap(m.map, 0.85);
+      m.map = detail;
+    }
+    m.color.copy(target);
+    // Matte linen/bouclé fabric feel for light/warm styles; subtle satin sheen only for very dark leather styles
+    m.roughnessMap = null;
+    m.roughness = hsl.l < 0.16 ? 0.52 : 0.88;
+    m.metalness = 0;
+    m.needsUpdate = true;
+    return m;
+  }
+
+  if (role === 'wood') {
+    if (m.map) {
+      const detail = normalizeDetailMap(m.map, 1.05);
+      m.map = detail;
+    }
+    m.color.copy(target);
+    m.roughnessMap = null;
+    m.roughness = 0.6;
+    m.metalness = 0;
+    m.needsUpdate = true;
+    return m;
+  }
+
+  // Metal / lamp shade
+  if (m.map) {
+    const detail = normalizeDetailMap(m.map, 0.7);
+    if (detail) m.map = detail;
   }
   const white = new THREE.Color('#ffffff');
-  m.color.copy(white).lerp(target, Math.min(1, Math.max(0, strength)));
+  m.color.copy(white).lerp(target, Math.min(1, Math.max(0.55, strength)));
+  m.roughness = Math.min(m.roughness, 0.36);
+  m.metalness = Math.max(m.metalness, 0.65);
+  m.needsUpdate = true;
   return m;
 }
 

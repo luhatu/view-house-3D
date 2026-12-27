@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookmarkPlus,
+  Check,
+  CheckCircle2,
   Copy,
   Download,
   FilePlus,
@@ -8,13 +11,13 @@ import {
   Layers,
   Plus,
   RotateCw,
-  ScanLine,
   Trash2,
   Undo2,
   Upload,
 } from 'lucide-react';
 import { activeIdx, curLevel, FNAMES, levelsOf } from '../core/plan';
-import type { TraceResult } from '../core/floorplanTrace';
+import type { PlanCheckIssue } from '../core/planChecks';
+import { FLOORPLAN_READING_PROMPT } from '../core/sampleHouseA';
 import type { SavedPlanEntry } from '../core/savedPlans';
 import type {
   BgImage,
@@ -34,6 +37,7 @@ interface EditPanelProps {
   bgAlpha: number;
   canUndo: boolean;
   message: string;
+  checkIssues: PlanCheckIssue[];
   onSelectLevel: (idx: number) => void;
   onAddLevel: () => void;
   onRenameLevel: (name: string) => void;
@@ -45,28 +49,22 @@ interface EditPanelProps {
   onCycleStairType: () => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
+  onFloorHeightChange: (h: number) => void;
   onCeilChange: (h: number) => void;
   onUploadBg: (file: File) => void;
   onRotateBg: () => void;
   onBgAlphaChange: (a: number) => void;
   onNewPlan: () => void;
   onResetSample: () => void;
+  onLoadSampleHouseA: () => void;
+  onLoadTownhouse3F: () => void;
+  onOpenImportModal: () => void;
+  onJumpIssue: (issue: PlanCheckIssue) => void;
+  onConfirmAndBuild3D: () => void;
   onCopyJson: () => void;
   onImportJsonText: (txt: string) => void;
   onImportPlanFile: (file: File) => void;
-  onLoadTownhouse3F: () => void;
   onDownloadJson: () => void;
-  // Auto-trace from uploaded image/PDF
-  traceResult: TraceResult | null;
-  traceWallM: number;
-  traceWidthM: string;
-  traceDepthM: string;
-  traceName: string;
-  onTraceWallMChange: (v: number) => void;
-  onTraceWidthMChange: (v: string) => void;
-  onTraceDepthMChange: (v: string) => void;
-  onTraceNameChange: (v: string) => void;
-  onBuildFromTrace: () => void;
   // Saved plans library
   savedPlans: SavedPlanEntry[];
   onSaveCurrentToLibrary: () => void;
@@ -78,11 +76,13 @@ interface EditPanelProps {
 const TOOLS: [EditTool, string][] = [
   ['select', 'Chọn/kéo'],
   ['wall', 'Tường'],
+  ['column', 'Cột'],
   ['door', 'Cửa đi'],
   ['slidedoor', 'Cửa lùa'],
   ['window', 'Cửa sổ'],
   ['rail', 'Lan can'],
   ['room', 'Phòng'],
+  ['stair', 'Thang'],
 ];
 
 export const EditPanel: React.FC<EditPanelProps> = ({
@@ -94,6 +94,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   bgAlpha,
   canUndo,
   message,
+  checkIssues,
   onSelectLevel,
   onAddLevel,
   onRenameLevel,
@@ -105,27 +106,22 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   onCycleStairType,
   onDeleteSelected,
   onUndo,
+  onFloorHeightChange,
   onCeilChange,
   onUploadBg,
   onRotateBg,
   onBgAlphaChange,
   onNewPlan,
   onResetSample,
+  onLoadSampleHouseA,
+  onLoadTownhouse3F,
+  onOpenImportModal,
+  onJumpIssue,
+  onConfirmAndBuild3D,
   onCopyJson,
   onImportJsonText,
   onImportPlanFile,
-  onLoadTownhouse3F,
   onDownloadJson,
-  traceResult,
-  traceWallM,
-  traceWidthM,
-  traceDepthM,
-  traceName,
-  onTraceWallMChange,
-  onTraceWidthMChange,
-  onTraceDepthMChange,
-  onTraceNameChange,
-  onBuildFromTrace,
   savedPlans,
   onSaveCurrentToLibrary,
   onOpenSavedPlan,
@@ -136,6 +132,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   const [showJsonTools, setShowJsonTools] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
+  const [promptCopied, setPromptCopied] = useState(false);
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const planFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -145,14 +142,42 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   const selItem =
     selected?.kind === 'items' ? (lv.items[selected.index] as FurnitureItem | undefined) : undefined;
   const isStairSelected = selItem?.type === 'stair';
+  const errCount = checkIssues.filter((i) => i.severity === 'error').length;
+  const warnCount = checkIssues.filter((i) => i.severity === 'warning').length;
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(FLOORPLAN_READING_PROMPT);
+      setPromptCopied(true);
+      setTimeout(() => setPromptCopied(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   return (
     <div className="space-y-4">
+      {/* Start / Project import button */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          onClick={onOpenImportModal}
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] py-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+        >
+          <Upload className="h-3.5 w-3.5" /> Nhập dự án (A / B)
+        </button>
+        <button
+          onClick={onConfirmAndBuild3D}
+          className="flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận &amp; 3D
+        </button>
+      </div>
+
       {/* Multi-level controls */}
       <div>
         <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--mute)]">
           <Layers className="h-3.5 w-3.5" />
-          <span>Tầng (Nhà nhiều tầng)</span>
+          <span>Tầng (bóng mờ tầng dưới tự hiện để căn)</span>
         </div>
         <div className="flex gap-1.5">
           <select
@@ -228,13 +253,90 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             </button>
           </div>
         )}
+
+        {/* Per-floor height & ceiling inputs */}
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <label className="block text-[11px] text-[var(--mute)]">
+            Cao tầng (m)
+            <input
+              type="number"
+              min={2.4}
+              max={6}
+              step={0.05}
+              value={lv.floorHeight ?? +(lv.ceil + 0.15).toFixed(2)}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v >= 2.4 && v <= 6) onFloorHeightChange(v);
+              }}
+              className="tabular-nums mt-0.5 w-full rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-right text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+          </label>
+          <label className="block text-[11px] text-[var(--mute)]">
+            Cao trần (m)
+            <input
+              type="number"
+              min={2.2}
+              max={5.5}
+              step={0.05}
+              value={lv.ceil || 3}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v >= 2.2 && v <= 5.5) onCeilChange(v);
+              }}
+              className="tabular-nums mt-0.5 w-full rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-right text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            />
+          </label>
+        </div>
       </div>
 
       <hr className="border-[var(--line)]" />
 
-      {/* Background Floorplan */}
+      {/* Review checklist (clickable to jump to floor + highlight location) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+            {checkIssues.length === 0 ? (
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#1b5e4e]" />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5 text-[#b42318]" />
+            )}
+            <span>Kiểm tra mặt bằng</span>
+          </h3>
+          <span className="tabular-nums text-[10px] font-semibold text-[var(--mute)]">
+            {errCount} lỗi · {warnCount} cảnh báo
+          </span>
+        </div>
+
+        {checkIssues.length === 0 ? (
+          <p className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] text-[var(--accent)]">
+            Không phát hiện lỗi lệch cột, lệch giếng trời, bậc dốc hay cửa bị chắn.
+          </p>
+        ) : (
+          <div className="max-h-40 space-y-1 overflow-y-auto pr-0.5">
+            {checkIssues.map((iss) => (
+              <button
+                key={iss.id}
+                onClick={() => onJumpIssue(iss)}
+                className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] leading-snug transition-colors ${
+                  iss.severity === 'error'
+                    ? 'border-red-200 bg-red-50/70 text-[#912018] hover:bg-red-100/70'
+                    : 'border-amber-200 bg-amber-50/70 text-[#8a4b10] hover:bg-amber-100/70'
+                }`}
+              >
+                <span className="font-semibold">{iss.levelName}:</span> {iss.message}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <hr className="border-[var(--line)]" />
+
+      {/* Background Floorplan (Cách B2 / B3) */}
       <div>
-        <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">1. Bản vẽ nền (ảnh / PDF)</h3>
+        <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">
+          1. Bản vẽ nền tầng này (B2 / B3)
+        </h3>
         <input
           ref={bgFileRef}
           type="file"
@@ -278,6 +380,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <FilePlus className="h-3.5 w-3.5" /> Bản trống
           </button>
         </div>
+        <button
+          onClick={handleCopyPrompt}
+          className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+        >
+          {promptCopied ? <Check className="h-3 w-3 text-[#1b5e4e]" /> : <Copy className="h-3 w-3" />}
+          {promptCopied ? 'Đã sao chép prompt đọc bản vẽ' : 'B2: Sao chép prompt đọc bản vẽ'}
+        </button>
         {bg && (
           <label className="mt-2 flex items-center gap-2 text-[11px] text-[var(--mute)]">
             <span className="whitespace-nowrap">Độ mờ</span>
@@ -293,96 +402,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <span className="tabular-nums w-8 text-right">{Math.round(bgAlpha * 100)}%</span>
           </label>
         )}
-        {bg && traceResult && (
-          <div className="mt-2 space-y-2 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/55 p-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent)]">
-              <ScanLine className="h-3.5 w-3.5 shrink-0" />
-              <span>Tự đo &amp; dựng từ ảnh/PDF</span>
-            </div>
-            <p className="text-[11px] leading-snug text-[var(--ink)]">
-              Phát hiện <strong>{traceResult.levelCount} tầng</strong> · tường dày ~
-              <strong>{traceResult.wallThickPx}px</strong> · ước tính{' '}
-              <strong>
-                {traceResult.widthM} × {traceResult.depthM} m
-              </strong>{' '}
-              ({traceResult.wallCount} tường, {traceResult.openingCount} cửa, {traceResult.roomCount} phòng,{' '}
-              <strong>{traceResult.itemCount} vật dụng</strong>).
-            </p>
-            {traceResult.scaleSource === 'heuristic_clamped' && (
-              <p className="text-[10px] leading-snug text-[#8a4b10]">
-                Ảnh vẽ nét tường dày hơn thực tế — bạn có thể nhập chiều dài hoặc bề ngang nhà (m) bên dưới để khớp hơn.
-              </p>
-            )}
-            <div className="grid grid-cols-3 gap-1">
-              {[0.1, 0.15, 0.2].map((wt) => (
-                <button
-                  key={wt}
-                  onClick={() => onTraceWallMChange(wt)}
-                  className={`rounded-md border py-1 text-[10px] font-semibold ${
-                    Math.abs(traceWallM - wt) < 0.005
-                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                      : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                  }`}
-                >
-                  Tường {Math.round(wt * 1000)}mm
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <label className="block text-[10px] text-[var(--mute)]">
-                Chiều dài nhà (m)
-                <input
-                  type="number"
-                  min={2}
-                  max={60}
-                  step={0.1}
-                  value={traceWidthM}
-                  onChange={(e) => onTraceWidthMChange(e.target.value)}
-                  placeholder={`${traceResult.widthM}`}
-                  className="mt-0.5 w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                />
-              </label>
-              <label className="block text-[10px] text-[var(--mute)]">
-                Bề ngang nhà (m)
-                <input
-                  type="number"
-                  min={2}
-                  max={40}
-                  step={0.1}
-                  value={traceDepthM}
-                  onChange={(e) => onTraceDepthMChange(e.target.value)}
-                  placeholder={`${traceResult.depthM}`}
-                  className="mt-0.5 w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] tabular-nums text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                />
-              </label>
-            </div>
-            <input
-              type="text"
-              value={traceName}
-              onChange={(e) => onTraceNameChange(e.target.value)}
-              placeholder="Tên mặt bằng (vd: Nhà phố Q7)"
-              className="w-full rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-            />
-            <button
-              onClick={onBuildFromTrace}
-              className="w-full rounded-lg bg-[var(--accent)] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
-            >
-              Tự dựng mặt bằng &amp; Lưu
-            </button>
-          </div>
-        )}
-        {!bg && (
-          <p className="mt-1.5 text-[11px] leading-snug text-[var(--mute)]">
-            Tải ảnh/PDF bản vẽ để app tự đo tỷ lệ, tách tầng, dựng tường/phòng và lưu vào thư viện (không cần chuẩn bị file JSON).
-          </p>
-        )}
       </div>
 
       <hr className="border-[var(--line)]" />
 
       {/* Drawing Tools */}
       <div>
-        <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">2. Vẽ và đặt đồ</h3>
+        <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">2. Vẽ và sửa trực tiếp</h3>
         <div className="flex flex-wrap gap-1.5">
           {TOOLS.map(([k, lbl]) => (
             <button
@@ -456,29 +482,9 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             {selItem?.dir === 'l' ? 'Chữ L' : selItem?.dir === 'u' ? 'Chữ U' : 'Thẳng'})
           </button>
         )}
-      </div>
 
-      <hr className="border-[var(--line)]" />
-
-      {/* Ceiling & status */}
-      <div className="space-y-2">
-        <label className="flex items-center justify-between text-xs font-medium text-[var(--mute)]">
-          <span>Cao trần tầng này (m)</span>
-          <input
-            type="number"
-            min={2.2}
-            max={5}
-            step={0.05}
-            value={lv.ceil || 3}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (v >= 2.2 && v <= 5) onCeilChange(v);
-            }}
-            className="tabular-nums w-20 rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-right text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-          />
-        </label>
         {message && (
-          <p className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--accent)]">
+          <p className="mt-2 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--accent)]">
             {message}
           </p>
         )}
@@ -491,7 +497,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mute)]">
             <FolderOpen className="h-3.5 w-3.5" />
-            <span>Thư viện mặt bằng ({savedPlans.length})</span>
+            <span>Thư viện ({savedPlans.length})</span>
           </h3>
           <button
             onClick={onSaveCurrentToLibrary}
@@ -501,12 +507,19 @@ export const EditPanel: React.FC<EditPanelProps> = ({
           </button>
         </div>
 
+        <button
+          onClick={onLoadSampleHouseA}
+          className="w-full rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+        >
+          Mẫu 5x10 PA A (canho3d/2 · 21 bậc)
+        </button>
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={onLoadTownhouse3F}
-            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+            className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
           >
-            Mẫu nhà phố 3 tầng
+            Mẫu 3 tầng cũ
           </button>
           <button
             onClick={onResetSample}
@@ -516,8 +529,8 @@ export const EditPanel: React.FC<EditPanelProps> = ({
           </button>
         </div>
 
-        {savedPlans.length > 0 ? (
-          <div className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+        {savedPlans.length > 0 && (
+          <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
             {savedPlans.map((entry) => (
               <div
                 key={entry.id}
@@ -526,7 +539,6 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                 <button
                   onClick={() => onOpenSavedPlan(entry)}
                   className="min-w-0 flex-1 text-left"
-                  title="Mở mặt bằng này"
                 >
                   <div className="truncate text-[11px] font-semibold text-[var(--ink)]">{entry.name}</div>
                   <div className="text-[10px] tabular-nums text-[var(--mute)]">
@@ -535,14 +547,14 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                 </button>
                 <button
                   onClick={() => onExportSavedPlan(entry)}
-                  title="Xuất JSON sao lưu"
+                  title="Xuất JSON"
                   className="rounded p-1 text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
                 >
                   <Download className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => onDeleteSavedPlan(entry.id)}
-                  title="Xóa khỏi thư viện"
+                  title="Xóa"
                   className="rounded p-1 text-[#b42318]/80 hover:bg-red-50 hover:text-[#b42318]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -550,10 +562,6 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               </div>
             ))}
           </div>
-        ) : (
-          <p className="rounded-lg bg-[var(--surface-muted)] px-2.5 py-2 text-[11px] text-[var(--mute)]">
-            Chưa có mặt bằng tự lưu. Dựng từ ảnh/PDF hoặc bấm “Lưu bản này” để dùng lại sau.
-          </p>
         )}
 
         <input
@@ -572,13 +580,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             onClick={onDownloadJson}
             className="flex items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
           >
-            <Download className="h-3 w-3" /> Xuất .json
+            <Download className="h-3 w-3" /> Xuất JSON
           </button>
           <button
             onClick={() => setShowJsonTools((v) => !v)}
             className="rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
           >
-            {showJsonTools ? 'Ẩn sao lưu JSON' : 'Khôi phục JSON'}
+            {showJsonTools ? 'Ẩn JSON nhanh' : 'Nạp/Chép JSON'}
           </button>
         </div>
 
@@ -588,8 +596,8 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               rows={2}
               value={jsonText}
               onChange={(e) => setJsonText(e.target.value)}
-              placeholder="Dán mã JSON sao lưu vào đây…"
-              className="w-full rounded-md border border-[var(--line)] bg-white p-1.5 text-[10px] font-mono outline-none focus:border-[var(--accent)]"
+              placeholder="Dán mã JSON canho3d/2 hoặc bản cũ…"
+              className="w-full rounded-md border border-[var(--line)] bg-white p-1.5 font-mono text-[10px] outline-none focus:border-[var(--accent)]"
             />
             <div className="grid grid-cols-3 gap-1">
               <button

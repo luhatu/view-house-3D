@@ -16,6 +16,7 @@ import type {
   PhotoQuality,
   Plan,
   Rect,
+  SavedRoute,
   UiPrefs,
 } from '../types/app';
 import { addContactShadow, box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
@@ -28,13 +29,36 @@ import {
   inside,
   levelFloorY,
   levelsOf,
-  SLAB_THICK,
   SOLID,
-  stairExitEdges,
-  stairProgress,
   subtractRects,
   useOf,
 } from './plan';
+import {
+  buildDoorAssembly,
+  buildExtraProp,
+  buildRoofAssembly,
+  buildSurroundings,
+  levelCeilingRects,
+  levelFloorThickness,
+  levelFloorVoidHoles,
+  mergeColumnRuns,
+  voidGuardrailSegments,
+  type DoorAnimEntry,
+} from './shell3d';
+import {
+  compileRoutePlayback,
+  samplePlaybackAt,
+  type CompiledPlayback,
+} from './routes';
+import { computeRoomDoorView } from './roomView';
+import {
+  buildCompiledStairMesh,
+  createStairNavState,
+  isWalkableOnStair,
+  resolvePlanStairs,
+  updateStairNavigation,
+  type CompiledStair,
+} from './stairs';
 import { MaterialPool } from './textures';
 
 export interface SceneConfig {
@@ -53,6 +77,14 @@ export interface SceneConfig {
 export interface PhotoCallbacks {
   onStatus: (text: string, pct: number, samples: number, target: number, done: boolean) => void;
   onError: (text: string) => void;
+}
+
+export interface PlaybackHudState {
+  active: boolean;
+  name: string;
+  paused: boolean;
+  speed: 0.5 | 1 | 2;
+  progress: number;
 }
 
 interface PhotoJob {
@@ -121,12 +153,27 @@ export class Engine3D {
   private ceilingGroups: THREE.Group[] = [];
   private levelGroups: THREE.Group[] = [];
   private wallEntries: { obj: THREE.Object3D; rect: Rect; lvIdx: number }[] = [];
+  private doorEntries: DoorAnimEntry[] = [];
+  private compiledStairs: CompiledStair[] = [];
+  private stairNav = createStairNavState();
   private levelBlockers: Rect[][] = [[]];
   private config: SceneConfig;
   private onWalkLevelChange: (lv: number) => void;
   private onBeautyShotChange: (id: string | null) => void;
+  private onPlaybackStateChange: (state: PlaybackHudState) => void;
   private onContextLost: () => void;
   private onContextRestored: () => void;
+  private playback: {
+    data: CompiledPlayback;
+    dist: number;
+    paused: boolean;
+    speed: 0.5 | 1 | 2;
+    lookYawOffset: number;
+    lookPitchOffset: number;
+    smoothYaw: number;
+    smoothPitch: number;
+    lastEmit: number;
+  } | null = null;
 
   // Camera state
   eye = { x: 3, z: 3, yaw: Math.PI, pitch: DEFAULT_PITCH };
@@ -168,6 +215,7 @@ export class Engine3D {
     callbacks: {
       onWalkLevelChange: (lv: number) => void;
       onBeautyShotChange?: (id: string | null) => void;
+      onPlaybackStateChange?: (state: PlaybackHudState) => void;
       onContextLost?: () => void;
       onContextRestored?: () => void;
     },
@@ -176,6 +224,7 @@ export class Engine3D {
     this.config = initialConfig;
     this.onWalkLevelChange = callbacks.onWalkLevelChange;
     this.onBeautyShotChange = callbacks.onBeautyShotChange || (() => {});
+    this.onPlaybackStateChange = callbacks.onPlaybackStateChange || (() => {});
     this.onContextLost = callbacks.onContextLost || (() => {});
     this.onContextRestored = callbacks.onContextRestored || (() => {});
     this.isSoftwareGl = detectSoftwareGl();
@@ -213,7 +262,8 @@ export class Engine3D {
     this.rebuild();
 
     const lv = levelsOf(initialConfig.plan)[initialConfig.walkLevel] || curLevel(initialConfig.plan);
-    this.goTo(lv.rooms[1]?.view || lv.rooms[0]?.view, initialConfig.walkLevel);
+    const startRm = lv.rooms[1] || lv.rooms[0];
+    this.goTo(startRm ? computeRoomDoorView(lv, startRm) : undefined, initialConfig.walkLevel);
     if (!this.isSoftwareGl) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -321,10 +371,7 @@ export class Engine3D {
       if (!this.activeBeautyShot && (!inside(b, this.eye.x, this.eye.z, 0) || !this.free(this.eye.x, this.eye.z, next.walkLevel))) {
         const rm = lv.rooms[0];
         if (rm) {
-          this.goTo(
-            rm.view || [(rm.x0 + rm.x1) / 2, (rm.z0 + rm.z1) / 2, (rm.x0 + rm.x1) / 2, rm.z1],
-            next.walkLevel,
-          );
+          this.goTo(computeRoomDoorView(lv, rm), next.walkLevel);
         } else {
           this.eye.x = (b.x0 + b.x1) / 2;
           this.eye.z = (b.z0 + b.z1) / 2;
@@ -377,6 +424,7 @@ export class Engine3D {
     const diff = Math.atan2(Math.sin(rawYaw - this.eye.yaw), Math.cos(rawYaw - this.eye.yaw));
     const toYaw = this.eye.yaw + diff;
 
+    this.stairNav = createStairNavState();
     this.activeBeautyShot = shot;
     this.onBeautyShotChange(shot.id);
     this.applyHiddenBackWalls(shot);
@@ -436,6 +484,7 @@ export class Engine3D {
       this.config.walkLevel = clamped;
       this.onWalkLevelChange(clamped);
     }
+    this.stairNav = createStairNavState();
     this.camAnim = null;
     if (this.activeBeautyShot) {
       this.activeBeautyShot = null;
@@ -478,6 +527,102 @@ export class Engine3D {
     this.orbTarget.r = this.orb.r;
   }
 
+  private emitPlayback(force = false): void {
+    const pb = this.playback;
+    if (!pb) {
+      this.onPlaybackStateChange({ active: false, name: '', paused: false, speed: 1, progress: 0 });
+      return;
+    }
+    const now = performance.now();
+    if (!force && now - pb.lastEmit < 90) return;
+    pb.lastEmit = now;
+    this.onPlaybackStateChange({
+      active: true,
+      name: pb.data.name,
+      paused: pb.paused,
+      speed: pb.speed,
+      progress: pb.data.totalLen > 1e-4 ? Math.min(1, pb.dist / pb.data.totalLen) : 0,
+    });
+  }
+
+  startPlayback(route: SavedRoute): boolean {
+    const compiled = compileRoutePlayback(route, this.config.plan);
+    if (!compiled) return false;
+    this.stairNav = createStairNavState();
+    this.camAnim = null;
+    if (this.activeBeautyShot) {
+      this.activeBeautyShot = null;
+      this.applyHiddenBackWalls(null);
+      this.onBeautyShotChange(null);
+    }
+    const start = samplePlaybackAt(compiled, 0);
+    this.playback = {
+      data: compiled,
+      dist: 0,
+      paused: false,
+      speed: 1,
+      lookYawOffset: 0,
+      lookPitchOffset: 0,
+      smoothYaw: start.yaw,
+      smoothPitch: start.slopePitch,
+      lastEmit: 0,
+    };
+    this.eye.x = start.x;
+    this.eye.z = start.z;
+    this.eye.yaw = start.yaw;
+    this.eye.pitch = start.slopePitch;
+    if (start.lvIdx !== this.config.walkLevel) {
+      this.config.walkLevel = start.lvIdx;
+      this.onWalkLevelChange(start.lvIdx);
+    }
+    this.emitPlayback(true);
+    return true;
+  }
+
+  togglePlaybackPause(): void {
+    if (!this.playback) return;
+    this.playback.paused = !this.playback.paused;
+    this.emitPlayback(true);
+  }
+
+  setPlaybackSpeed(speed: 0.5 | 1 | 2): void {
+    if (!this.playback) return;
+    this.playback.speed = speed;
+    this.emitPlayback(true);
+  }
+
+  seekPlayback(progress01: number): void {
+    if (!this.playback) return;
+    const clamped = Math.max(0, Math.min(1, progress01));
+    this.playback.dist = clamped * this.playback.data.totalLen;
+    const sp = samplePlaybackAt(this.playback.data, this.playback.dist);
+    this.eye.x = sp.x;
+    this.eye.z = sp.z;
+    this.playback.smoothYaw = sp.yaw;
+    this.playback.smoothPitch = sp.slopePitch;
+    if (sp.lvIdx !== this.config.walkLevel) {
+      this.config.walkLevel = sp.lvIdx;
+      this.onWalkLevelChange(sp.lvIdx);
+    }
+    this.emitPlayback(true);
+  }
+
+  restartPlayback(): void {
+    if (!this.playback) return;
+    this.playback.dist = 0;
+    this.playback.paused = false;
+    this.playback.lookYawOffset = 0;
+    this.playback.lookPitchOffset = 0;
+    this.seekPlayback(0);
+  }
+
+  stopPlayback(): void {
+    if (!this.playback) return;
+    this.playback = null;
+    this.stairNav = createStairNavState();
+    this.emitPlayback(true);
+  }
+
   handleMinimapClick(clientX: number, clientY: number): void {
     if (!this.miniCanvas) return;
     const r = this.miniCanvas.getBoundingClientRect();
@@ -485,6 +630,7 @@ export class Engine3D {
     const x = ((clientX - r.left) * k - 6) / this.mm.s + this.mm.b.x0;
     const z = ((clientY - r.top) * k - 6) / this.mm.s + this.mm.b.z0;
     if (this.free(x, z, this.config.walkLevel)) {
+      this.stairNav = createStairNavState();
       this.exitBeautyShot(false);
       this.eye.x = x;
       this.eye.z = z;
@@ -503,8 +649,10 @@ export class Engine3D {
     this.ceilingGroups = [];
     this.levelGroups = [];
     this.wallEntries = [];
+    this.doorEntries = [];
 
     const { plan, pal, night, graphics, foldOpen, slideOpen, ui } = this.config;
+    this.compiledStairs = resolvePlanStairs(plan);
     const isHighGfx = graphics === 'high' && !this.isSoftwareGl;
     const st = pal.st;
     const fabKind = st.materials.fabric === 'da' ? 'da_fabric' : st.materials.fabric;
@@ -572,6 +720,22 @@ export class Engine3D {
     this.levelBlockers = ls.map(() => []);
     const bAll = bounds(plan);
 
+    // Outdoor lot context (sidewalk, street, neighboring lots fading into fog)
+    buildSurroundings(this.root, this.pool, bAll, night);
+
+    // Continuous structural columns spanning foundation -> roof with zero breaks at floor slabs
+    const colMat = this.pool.mat(pal.wall, { roughness: 0.88 });
+    for (const cr of mergeColumnRuns(plan)) {
+      const cw = cr.x1 - cr.x0;
+      const cd = cr.z1 - cr.z0;
+      const ch = cr.y1 - cr.y0;
+      if (cw <= 0.02 || cd <= 0.02 || ch <= 0.05) continue;
+      box(this.root, cw, ch, cd, colMat, cr.x0 + cw / 2, cr.y0, cr.z0 + cd / 2);
+      for (const li of cr.levels) {
+        this.levelBlockers[li]?.push({ x0: cr.x0, x1: cr.x1, z0: cr.z0, z1: cr.z1 });
+      }
+    }
+
     const slab = (g: THREE.Group, r: Rect, y: number, h: number, m: THREE.Material) => {
       const w = r.x1 - r.x0;
       const d = r.z1 - r.z0;
@@ -583,17 +747,24 @@ export class Engine3D {
       const lg = new THREE.Group();
       const y0 = levelFloorY(li, plan);
       const H = lv.ceil || 3;
+      const slabTh = levelFloorThickness(li, plan);
       const blk = this.levelBlockers[li];
       lg.position.y = y0;
       this.root.add(lg);
       this.levelGroups.push(lg);
 
       const b = bounds(plan, lv);
-      const holes = li > 0 ? ls[li - 1].items.filter((i) => i.type === 'stair').map(foot) : [];
+      const holes = levelFloorVoidHoles(li, plan);
 
+      // Floor slab sealed flush to the top of lower walls (zero gap) and cut ONLY at voids
       for (const sr of subtractRects([b], holes)) {
-        slab(lg, sr, -SLAB_THICK, SLAB_THICK, this.pool.floorMat(pal.floor, st.materials.floor, sr.x1 - sr.x0, sr.z1 - sr.z0));
+        slab(lg, sr, -slabTh, slabTh, this.pool.floorMat(pal.floor, st.materials.floor, sr.x1 - sr.x0, sr.z1 - sr.z0));
       }
+      // Subtle exterior floor-band trim along front facade (+Z) on upper floors
+      if (li > 0 && b.x1 - b.x0 > 0.5) {
+        box(lg, b.x1 - b.x0 + 0.08, slabTh + 0.04, 0.06, frame, (b.x0 + b.x1) / 2, -slabTh, b.z1 + 0.02);
+      }
+
       for (const r of lv.rooms) {
         if (r.floor !== 'wood') {
           for (const sr of subtractRects([r], holes)) {
@@ -608,20 +779,32 @@ export class Engine3D {
         }
       }
 
-      // Guardrail around stairwell opening on upper floors, keeping accurate exit edge open
+      // Guardrails around every void cutout (`stair`, `skylight`, `atrium`) on upper floors
       if (li > 0) {
-        for (const stItem of ls[li - 1].items.filter((i) => i.type === 'stair')) {
-          const f = foot(stItem);
-          const openEdges = stairExitEdges(stItem);
-          const edges: ['t' | 'b' | 'l' | 'r', Rect][] = [
-            ['t', { x0: f.x0, x1: f.x1, z0: f.z0 - 0.04, z1: f.z0 + 0.04 }],
-            ['b', { x0: f.x0, x1: f.x1, z0: f.z1 - 0.04, z1: f.z1 + 0.04 }],
-            ['l', { x0: f.x0 - 0.04, x1: f.x0 + 0.04, z0: f.z0, z1: f.z1 }],
-            ['r', { x0: f.x1 - 0.04, x1: f.x1 + 0.04, z0: f.z0, z1: f.z1 }],
-          ];
-          for (const [k, er] of edges) {
-            if (openEdges.has(k)) continue;
-            slab(lg, er, 0, 0.95, frame);
+        const voidsToGuard = [...(lv.voids || [])];
+        if (!voidsToGuard.some((v) => v.kind === 'stair')) {
+          for (const stItem of ls[li - 1].items.filter((i) => i.type === 'stair')) {
+            const f = foot(stItem);
+            voidsToGuard.push({ kind: 'stair', ...f });
+          }
+        }
+        for (const v of voidsToGuard) {
+          for (const er of voidGuardrailSegments(li, plan, v)) {
+            const hor = er.x1 - er.x0 >= er.z1 - er.z0;
+            const len = hor ? er.x1 - er.x0 : er.z1 - er.z0;
+            if (len < 0.08) continue;
+            const rg = new THREE.Group();
+            rg.position.set((er.x0 + er.x1) / 2, 0, (er.z0 + er.z1) / 2);
+            if (!hor) rg.rotation.y = -Math.PI / 2;
+            lg.add(rg);
+            // Low curb + slender balusters + top handrail
+            box(rg, len, 0.08, 0.07, wall, 0, 0, 0);
+            box(rg, len, 0.045, 0.075, frame, 0, 0.92, 0);
+            const steps = Math.max(2, Math.round(len / 0.14));
+            for (let i = 0; i <= steps; i++) {
+              const bx = -len / 2 + (len * i) / steps;
+              cyl(rg, 0.009, 0.009, 0.84, frame, bx, 0.08, 0, 6);
+            }
             blk.push(er);
           }
         }
@@ -636,7 +819,7 @@ export class Engine3D {
         if (bbMesh) this.wallEntries.push({ obj: bbMesh, rect: r, lvIdx: li });
       }
 
-      // Openings (door, slide door, fold, window, rail)
+      // Openings (door, rolling, slide door, fold, window, rail)
       for (const o of lv.openings) {
         const hor = o.x1 - o.x0 >= o.z1 - o.z0;
         const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
@@ -648,10 +831,10 @@ export class Engine3D {
         this.wallEntries.push({ obj: g, rect: o, lvIdx: li });
 
         if (o.type === 'window') {
-          const sill = 0.9;
-          const top = Math.min(2.4, H - 0.2);
+          const sill = Math.max(0.1, Math.min(H - 0.4, o.sill ?? 0.9));
+          const top = Math.max(sill + 0.3, Math.min(o.head ?? 2.4, H - 0.1));
           box(g, len, sill, th, wall);
-          box(g, len, H - top, th, wall, 0, top);
+          if (H - top > 0.01) box(g, len, H - top, th, wall, 0, top);
           box(g, len, 0.04, th + 0.08, this.pool.mat(pal.counter, { roughness: 0.3 }), 0, sill);
           const pane = box(g, len, top - sill, 0.02, glass, 0, sill);
           pane.castShadow = false;
@@ -659,59 +842,49 @@ export class Engine3D {
           const n = Math.max(2, Math.round(len / 0.8));
           for (let i = 0; i <= n; i++) box(g, 0.04, top - sill, 0.06, frame, -len / 2 + (len * i) / n, sill);
           box(g, len, 0.05, 0.06, frame, 0, top - 0.05);
+          box(g, len, 0.04, 0.06, frame, 0, sill + 0.01);
           blk.push(o);
         } else if (o.type === 'rail') {
-          box(g, len, 0.15, th, wall);
-          box(g, len, 0.05, 0.07, frame, 0, 1.15);
-          for (let x = -len / 2 + 0.06; x < len / 2; x += 0.12) cyl(g, 0.01, 0.01, 1, frame, x, 0.15, 0, 6);
-          box(g, len, 0.35, th, wall, 0, H - 0.35);
+          // Open-sky balustrade (low curb + balusters + glass strip + handrail)
+          box(g, len, 0.12, th, wall);
+          box(g, len, 0.05, 0.075, frame, 0, 1.05);
+          const railGlass = box(g, Math.max(0.1, len - 0.08), 0.88, 0.016, glass, 0, 0.14);
+          railGlass.castShadow = false;
+          railGlass.userData.pane = true;
+          const count = Math.max(2, Math.round(len / 0.65));
+          for (let i = 0; i <= count; i++) {
+            box(g, 0.04, 0.94, 0.045, frame, -len / 2 + (len * i) / count, 0.12);
+          }
           blk.push(o);
         } else {
-          const dh = Math.min(o.h || (o.type === 'fold' ? H - 0.3 : 2.2), H);
-          box(g, len, H - dh, th, wall, 0, dh);
-          for (const i of [-1, 1]) box(g, 0.04, dh, th + 0.02, o.type === 'slidedoor' ? frame : wood, i * (len / 2 - 0.02));
-          box(g, len, 0.04, th + 0.02, o.type === 'slidedoor' ? frame : wood, 0, dh - 0.04);
-          if (o.type === 'door') {
-            const piv = new THREE.Group();
-            piv.position.set(len / 2 - 0.04, 0, 0);
-            g.add(piv);
-            const lw = Math.max(0.2, len - 0.08);
-            box(piv, lw, dh - 0.06, 0.045, wood, -lw / 2, 0.01);
-            box(piv, 0.12, 0.025, 0.1, frame, -lw + 0.1, 1);
-            if (o.closed) blk.push(o);
-            else piv.rotation.y = Math.PI * 0.5 * (o.swing || 1);
-          } else if (o.type === 'slidedoor') {
-            const p = new THREE.Group();
-            p.position.set(slideOpen ? len * 0.92 : 0, 0, th / 2 + 0.04);
-            g.add(p);
-            box(p, len, dh - 0.05, 0.012, glass, 0, 0.02).castShadow = false;
-            for (const i of [-1, 0, 1]) box(p, 0.035, dh - 0.05, 0.03, frame, i * (len / 2 - 0.018), 0.02);
-            for (const y of [0.02, dh - 0.07]) box(p, len, 0.04, 0.03, frame, 0, y);
-            if (!slideOpen) blk.push(o);
-          } else if (o.type === 'fold') {
-            const n = 6;
-            const pw = len / n;
-            const a = foldOpen ? 1.38 : 0;
-            for (let i = 0; i < n; i++) {
-              const pan = new THREE.Group();
-              const run = pw * Math.cos(a);
-              pan.position.set(-len / 2 + run * (i + 0.5), 0, 0);
-              pan.rotation.y = (i % 2 ? 1 : -1) * a;
-              g.add(pan);
-              box(pan, pw - 0.012, dh - 0.06, 0.03, wood, 0, 0.01);
-              box(
-                pan,
-                pw * 0.6,
-                dh * 0.62,
-                0.034,
-                this.pool.mat('#f2ead8', { transparent: true, opacity: 0.75, depthWrite: false }),
-                0,
-                dh * 0.24,
-              );
-            }
-            if (!foldOpen) blk.push(o);
-          }
+          const { entry } = buildDoorAssembly(
+            g,
+            this.pool,
+            o,
+            len,
+            th,
+            H,
+            li,
+            wall,
+            wood,
+            frame,
+            glass,
+            foldOpen,
+            slideOpen,
+          );
+          this.doorEntries.push(entry);
         }
+      }
+
+      // Roofs (`concrete` + parapet, `louver` pergola, `glass`, `metal`)
+      for (const rf of lv.roofs || []) {
+        buildRoofAssembly(lg, this.pool, rf, y0, wall, frame, wood, glass);
+      }
+
+      // Extras (`car`, `drying_rack`, `chair`)
+      for (const ex of lv.extras || []) {
+        buildExtraProp(lg, this.pool, ex, wood, frame);
+        blk.push(foot(ex));
       }
 
       // Furniture items
@@ -723,6 +896,7 @@ export class Engine3D {
         isCurrent: () => gen === this.rebuildGen && !this.disposed,
       };
       for (const it of lv.items) {
+        if (it.type === 'stair' && this.compiledStairs.length > 0) continue;
         const g = new THREE.Group();
         g.position.set(it.x, 0, it.z);
         g.rotation.y = (it.rot * Math.PI) / 180;
@@ -801,14 +975,14 @@ export class Engine3D {
         }
       }
 
-      // Ceiling slab + recessed point lights (+ matte-black magnetic track lighting for Hiện đại ấm lam sóng)
+      // Ceiling slab ONLY where there is an upper slab or solid roof above (skylights & terraces stay open)
       const cg = new THREE.Group();
       lg.add(cg);
       this.ceilingGroups.push(cg);
       const cm = this.pool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0.02, roughness: 0.96 });
       cm.userData.ceiling = true;
-      const upperHoles = li < ls.length - 1 ? lv.items.filter((i) => i.type === 'stair').map(foot) : [];
-      for (const cr of subtractRects([b], upperHoles)) {
+      const ceilRects = levelCeilingRects(li, plan);
+      for (const cr of ceilRects) {
         const m = slab(cg, cr, H, 0.08, cm);
         if (m) m.castShadow = false;
       }
@@ -816,6 +990,10 @@ export class Engine3D {
       for (const r of lv.rooms.slice(0, 8)) {
         const x = (r.x0 + r.x1) / 2;
         const z = (r.z0 + r.z1) / 2;
+        const hasCeiling = ceilRects.some(
+          (cr) => x >= cr.x0 && x <= cr.x1 && z >= cr.z0 && z <= cr.z1,
+        );
+        if (!hasCeiling) continue;
         const area = (r.x1 - r.x0) * (r.z1 - r.z0);
         const l = new THREE.PointLight(
           night ? '#ffc888' : '#fff0da',
@@ -863,6 +1041,16 @@ export class Engine3D {
         }
       }
     });
+
+    // Build compiled polyline staircases attached to their `fromIdx` levelGroup
+    // so single-level orbit view hides upper staircases cleanly.
+    for (const st of this.compiledStairs) {
+      const host = this.levelGroups[st.fromIdx] || this.root;
+      const sg = buildCompiledStairMesh(host, st, this.pool, wood, frame, wall);
+      if (host !== this.root) {
+        sg.position.y -= levelFloorY(st.fromIdx, plan);
+      }
+    }
 
     // Soft daylight SpotLights through up to 2 largest windows (keeps total shadow casters ≤ 3)
     if (!night) {
@@ -938,46 +1126,64 @@ export class Engine3D {
   }
 
   private currentEyeY(): number {
-    const ls = levelsOf(this.config.plan);
-    const wl = this.config.walkLevel;
-    if (wl < ls.length - 1) {
-      for (const st of ls[wl].items.filter((i) => i.type === 'stair')) {
-        const t = stairProgress(st, this.eye.x, this.eye.z);
-        if (t !== null) {
-          if (t > 0.88) {
-            this.config.walkLevel = wl + 1;
-            this.onWalkLevelChange(wl + 1);
-            return levelFloorY(wl + 1, this.config.plan) + this.curEyeY;
-          }
-          return levelFloorY(wl, this.config.plan) + t * ((ls[wl].ceil || 3) + SLAB_THICK) + this.curEyeY;
-        }
-      }
+    const sample = updateStairNavigation(
+      this.stairNav,
+      this.compiledStairs,
+      this.config.plan,
+      this.config.walkLevel,
+      this.eye.x,
+      this.eye.z,
+    );
+    if (sample.walkLevel !== this.config.walkLevel) {
+      this.config.walkLevel = sample.walkLevel;
+      this.onWalkLevelChange(sample.walkLevel);
     }
-    if (wl > 0) {
-      for (const st of ls[wl - 1].items.filter((i) => i.type === 'stair')) {
-        const t = stairProgress(st, this.eye.x, this.eye.z);
-        if (t !== null) {
-          if (t < 0.12) {
-            this.config.walkLevel = wl - 1;
-            this.onWalkLevelChange(wl - 1);
-            return levelFloorY(wl - 1, this.config.plan) + this.curEyeY;
-          }
-          return levelFloorY(wl - 1, this.config.plan) + t * ((ls[wl - 1].ceil || 3) + SLAB_THICK) + this.curEyeY;
-        }
-      }
-    }
-    return levelFloorY(wl, this.config.plan) + this.curEyeY;
+    return sample.floorY + this.curEyeY;
   }
 
   free(x: number, z: number, lvIdx = this.config.walkLevel): boolean {
-    const ls = levelsOf(this.config.plan);
-    if (ls[lvIdx]?.items.some((i) => i.type === 'stair' && stairProgress(i, x, z) !== null)) return true;
-    if (lvIdx > 0 && ls[lvIdx - 1]?.items.some((i) => i.type === 'stair' && stairProgress(i, x, z) !== null)) return true;
+    if (isWalkableOnStair(this.stairNav, this.compiledStairs, lvIdx, x, z)) return true;
+    const hitClosedDoor = this.doorEntries.some((d) => {
+      if (d.lvIdx !== lvIdx || d.openAmt >= 0.45) return false;
+      const r = d.rect;
+      const dx = x - Math.max(r.x0, Math.min(x, r.x1));
+      const dz = z - Math.max(r.z0, Math.min(z, r.z1));
+      return dx * dx + dz * dz < 0.16 * 0.16;
+    });
+    if (hitClosedDoor) return false;
     return !(this.levelBlockers[lvIdx] || []).some((r) => {
       const dx = x - Math.max(r.x0, Math.min(x, r.x1));
       const dz = z - Math.max(r.z0, Math.min(z, r.z1));
       return dx * dx + dz * dz < 0.18 * 0.18;
     });
+  }
+
+  private updateAutoDoors(dt: number): void {
+    const wl = this.config.walkLevel;
+    for (const d of this.doorEntries) {
+      const near =
+        this.config.mode === 'walk' &&
+        d.lvIdx === wl &&
+        Math.hypot(this.eye.x - d.worldX, this.eye.z - d.worldZ) < Math.max(1.55, d.len * 0.55);
+      d.targetAmt = near || d.baseOpen ? 1 : 0;
+      if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
+      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, 6.5, dt);
+      if (d.kind === 'swing' && d.pivot) {
+        d.pivot.rotation.y = d.openAmt * Math.PI * 0.48 * d.swingDir;
+      } else if (d.kind === 'slide' && d.slideGroup) {
+        d.slideGroup.position.x = d.openAmt * d.len * 0.85;
+      } else if (d.kind === 'fold' && d.foldPanels) {
+        const a = d.openAmt * 1.35;
+        const run = (d.len / d.foldPanels.length) * Math.cos(a);
+        for (const fp of d.foldPanels) {
+          fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
+          fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
+        }
+      } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
+        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.08);
+        d.rollerCurtain.scale.y = Math.max(0.05, 1 - d.openAmt * 0.94);
+      }
+    }
   }
 
   private moveWalk(dt: number): void {
@@ -1317,7 +1523,7 @@ export class Engine3D {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.config.mode === 'edit') {
+    if (this.config.mode === 'edit' || this.config.mode === 'route') {
       this.frameId = requestAnimationFrame(() => this.tick());
       return;
     }
@@ -1385,9 +1591,34 @@ export class Engine3D {
         }
         if (rawT >= 1) this.camAnim = null;
       }
-      this.moveWalk(dt);
-      this.camera.position.set(this.eye.x, this.currentEyeY(), this.eye.z);
-      this.camera.rotation.set(this.eye.pitch, this.eye.yaw, 0, 'YXZ');
+      if (this.playback) {
+        const pb = this.playback;
+        if (!pb.paused) {
+          pb.dist = Math.min(pb.data.totalLen, pb.dist + 1.35 * pb.speed * dt);
+          if (pb.dist >= pb.data.totalLen - 0.01) pb.paused = true;
+        }
+        const sp = samplePlaybackAt(pb.data, pb.dist);
+        this.eye.x = sp.x;
+        this.eye.z = sp.z;
+        const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
+        pb.smoothYaw += dYaw * (1 - Math.exp(-5.5 * dt));
+        pb.smoothPitch = THREE.MathUtils.damp(pb.smoothPitch, sp.slopePitch, 5.5, dt);
+        this.eye.yaw = pb.smoothYaw + pb.lookYawOffset;
+        this.eye.pitch = Math.max(-1.15, Math.min(1.15, pb.smoothPitch + pb.lookPitchOffset));
+        if (sp.lvIdx !== this.config.walkLevel) {
+          this.config.walkLevel = sp.lvIdx;
+          this.onWalkLevelChange(sp.lvIdx);
+        }
+        this.updateAutoDoors(dt);
+        this.camera.position.set(this.eye.x, sp.eyeY, this.eye.z);
+        this.camera.rotation.set(this.eye.pitch, this.eye.yaw, 0, 'YXZ');
+        this.emitPlayback(pb.paused);
+      } else {
+        this.moveWalk(dt);
+        this.updateAutoDoors(dt);
+        this.camera.position.set(this.eye.x, this.currentEyeY(), this.eye.z);
+        this.camera.rotation.set(this.eye.pitch, this.eye.yaw, 0, 'YXZ');
+      }
       this.renderer.clippingPlanes = [];
       this.ceilingGroups.forEach((cg) => (cg.visible = true));
       this.levelGroups.forEach((lg) => (lg.visible = true));
@@ -1462,8 +1693,16 @@ export class Engine3D {
         if (distNow > 0) this.zoom(distPrev / distNow);
       }
     } else if (this.config.mode === 'walk') {
-      this.eye.yaw += dx * 0.005;
-      this.eye.pitch = Math.max(-1.2, Math.min(1.2, this.eye.pitch + dy * 0.004));
+      if (this.playback) {
+        this.playback.lookYawOffset += dx * 0.005;
+        this.playback.lookPitchOffset = Math.max(
+          -0.95,
+          Math.min(0.95, this.playback.lookPitchOffset + dy * 0.004),
+        );
+      } else {
+        this.eye.yaw += dx * 0.005;
+        this.eye.pitch = Math.max(-1.2, Math.min(1.2, this.eye.pitch + dy * 0.004));
+      }
     } else {
       this.orb.th -= dx * 0.006;
       this.orb.ph = Math.max(0.06, Math.min(1.38, this.orb.ph - dy * 0.005));

@@ -1,6 +1,5 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
-  Aperture,
   Box,
   Camera,
   ChevronDown,
@@ -8,16 +7,18 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  Pause,
+  Play,
   RotateCcw,
   RotateCw,
+  Square,
   X,
 } from 'lucide-react';
-import { computeLevelBeautyShots } from '../core/beautyShots';
-import { Engine3D, PHOTO_SAMPLES } from '../core/engine3d';
+import { Engine3D, PHOTO_SAMPLES, type PlaybackHudState } from '../core/engine3d';
 import { activeIdx, levelsOf } from '../core/plan';
+import { computeRoomDoorView } from '../core/roomView';
 import type {
   AppMode,
-  BeautyShot,
   EffectivePalette,
   GraphicsQuality,
   OrbitPreset,
@@ -26,6 +27,7 @@ import type {
   PhotoFormat,
   PhotoQuality,
   Plan,
+  SavedRoute,
   UiPrefs,
 } from '../types/app';
 
@@ -34,6 +36,8 @@ export interface Viewport3DHandle {
   stopPhoto: () => void;
   goToRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
   setOrbitPreset: (preset: OrbitPreset) => void;
+  startPlayback: (route: SavedRoute) => boolean;
+  stopPlayback: () => void;
 }
 
 interface Viewport3DProps {
@@ -53,7 +57,6 @@ interface Viewport3DProps {
   onSelectLevel: (lv: number) => void;
   onOrbitViewChange: (v: OrbitView) => void;
   onJumpRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
-  onEnsureWalk?: () => void;
   onExitToOrbit?: () => void;
   onPhotoStateChange: (active: boolean) => void;
 }
@@ -77,7 +80,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onSelectLevel,
       onOrbitViewChange,
       onJumpRoom,
-      onEnsureWalk,
       onExitToOrbit,
       onPhotoStateChange,
     },
@@ -99,7 +101,13 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
     const [activeRoomName, setActiveRoomName] = useState<string>('');
-    const [activeShotId, setActiveShotId] = useState<string | null>(null);
+    const [playbackHud, setPlaybackHud] = useState<PlaybackHudState>({
+      active: false,
+      name: '',
+      paused: false,
+      speed: 1,
+      progress: 0,
+    });
 
     // Mount Three.js engine once
     useEffect(() => {
@@ -112,7 +120,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           { plan, pal: palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView },
           {
             onWalkLevelChange,
-            onBeautyShotChange: (id) => setActiveShotId(id),
+            onPlaybackStateChange: (state) => setPlaybackHud(state),
             onContextLost: () => setContextLost(true),
             onContextRestored: () => setContextLost(false),
           },
@@ -139,40 +147,28 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         slideOpen,
       });
 
+      const keyMap: Record<string, string> = {
+        KeyW: 'f',
+        ArrowUp: 'f',
+        KeyS: 'b',
+        ArrowDown: 'b',
+        KeyA: 'l',
+        KeyD: 'r',
+        ArrowLeft: 'ql',
+        ArrowRight: 'qr',
+        KeyQ: 'ql',
+        KeyE: 'qr',
+      };
       const onKeyDown = (e: KeyboardEvent) => {
         if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName || '')) return;
-        const map: Record<string, string> = {
-          KeyW: 'f',
-          ArrowUp: 'f',
-          KeyS: 'b',
-          ArrowDown: 'b',
-          KeyA: 'l',
-          ArrowLeft: 'l',
-          KeyD: 'r',
-          ArrowRight: 'r',
-          KeyQ: 'ql',
-          KeyE: 'qr',
-        };
-        const k = map[e.code];
+        const k = keyMap[e.code];
         if (k) {
           engine.keys[k] = true;
           e.preventDefault();
         }
       };
       const onKeyUp = (e: KeyboardEvent) => {
-        const map: Record<string, string> = {
-          KeyW: 'f',
-          ArrowUp: 'f',
-          KeyS: 'b',
-          ArrowDown: 'b',
-          KeyA: 'l',
-          ArrowLeft: 'l',
-          KeyD: 'r',
-          ArrowRight: 'r',
-          KeyQ: 'ql',
-          KeyE: 'qr',
-        };
-        const k = map[e.code];
+        const k = keyMap[e.code];
         if (k) engine.keys[k] = false;
       };
       const onBlur = () => {
@@ -197,6 +193,13 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     useEffect(() => {
       engineRef.current?.setMinimapCanvas(miniRef.current);
     }, [mode, photoActive]);
+
+    // Stop playback automatically when leaving walk mode
+    useEffect(() => {
+      if (mode !== 'walk') {
+        engineRef.current?.stopPlayback();
+      }
+    }, [mode]);
 
     // Sync config changes into engine, rebuilding 3D scene only when geometry/material state changed
     useEffect(() => {
@@ -292,6 +295,10 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       setOrbitPreset: (preset) => {
         engineRef.current?.setOrbitPreset(preset);
       },
+      startPlayback: (route) => engineRef.current?.startPlayback(route) ?? false,
+      stopPlayback: () => {
+        engineRef.current?.stopPlayback();
+      },
     }));
 
     const bindPad = (key: string) => ({
@@ -313,20 +320,12 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const uniqueRooms = lv.rooms.filter(
       (rm, idx, arr) => arr.findIndex((x) => x.name === rm.name) === idx,
     );
-    const beautyMap = useMemo(() => computeLevelBeautyShots(lv, lvIdx), [lv, lvIdx]);
     const currentRoomName =
       uniqueRooms.some((r) => r.name === activeRoomName)
         ? activeRoomName
-        : uniqueRooms[1]?.name || uniqueRooms[0]?.name || '';
-    const activeShots: BeautyShot[] = currentRoomName ? beautyMap.get(currentRoomName) || [] : [];
+        : '';
 
-    const handlePickBeautyShot = (shot: BeautyShot) => {
-      setActiveRoomName(shot.roomName);
-      if (mode !== 'walk') onEnsureWalk?.();
-      window.setTimeout(() => engineRef.current?.goToBeautyShot(shot), mode !== 'walk' ? 20 : 0);
-    };
-
-    const hidden = mode === 'edit';
+    const hidden = mode === 'edit' || mode === 'route';
     const rightOffset = drawerOpen ? 'md:right-[316px]' : 'md:right-4';
     const mobileBottom = mobileSheetOpen ? 'bottom-[calc(42%+12px)]' : 'bottom-16';
 
@@ -399,15 +398,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                         key={r.name}
                         onClick={() => {
                           setActiveRoomName(r.name);
-                          onJumpRoom(
-                            r.view || [
-                              (r.x0 + r.x1) / 2,
-                              (r.z0 + r.z1) / 2,
-                              (r.x0 + r.x1) / 2,
-                              r.z1,
-                            ],
-                            lvIdx,
-                          );
+                          onJumpRoom(computeRoomDoorView(lv, r), lvIdx);
                         }}
                         className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-xs transition-colors ${
                           isRoomSelected
@@ -422,41 +413,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 </div>
               )}
             </div>
-
-            {/* Auto-computed architectural "Góc đẹp" buttons for active room */}
-            {activeShots.length > 0 && (
-              <div className="clean-scroll pointer-events-auto flex max-w-full flex-row items-center gap-1 overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1 shadow-xs md:flex-col md:items-stretch md:overflow-x-visible">
-                <div className="flex shrink-0 items-center gap-1 px-1.5 text-[10px] font-semibold tracking-wide text-[var(--mute)] uppercase">
-                  <Aperture className="h-3 w-3 text-[var(--accent)]" />
-                  <span className="whitespace-nowrap">Góc đẹp</span>
-                </div>
-                {activeShots.map((shot) => {
-                  const isActive = activeShotId === shot.id;
-                  return (
-                    <button
-                      key={shot.id}
-                      onClick={() => handlePickBeautyShot(shot)}
-                      className={`whitespace-nowrap rounded-md px-2 py-1 text-left text-[11px] font-semibold transition-colors ${
-                        isActive
-                          ? 'bg-[var(--accent)] text-white'
-                          : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                      }`}
-                      title={`Cao ${shot.eyeY.toFixed(2)} m · FOV ${shot.fov}° · Ngang (pitch 0°)${shot.hideBackWall ? ' · Ẩn tường sau' : ''}`}
-                    >
-                      {shot.label}
-                    </button>
-                  );
-                })}
-                {activeShotId && (
-                  <button
-                    onClick={() => engineRef.current?.exitBeautyShot(false)}
-                    className="whitespace-nowrap rounded-md border border-[var(--line)] bg-white px-2 py-1 text-center text-[10px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
-                  >
-                    Thoát góc
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -485,9 +441,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         )}
 
         {/* Subtle desktop hint */}
-        {!photoActive && mode === 'walk' && (
+        {!photoActive && mode === 'walk' && !playbackHud.active && (
           <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[11px] text-[var(--mute)] shadow-xs lg:block">
-            Kéo để nhìn quanh · WASD / mũi tên để đi · Q/E hoặc nút ⟲/⟳ để xoay
+            Arrow ↑/↓ đi · Arrow ←/→ xoay · WASD đi ngang · Kéo nhìn quanh
           </div>
         )}
 
@@ -502,8 +458,89 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           />
         )}
 
+        {/* Route Playback Control Bar */}
+        {!photoActive && mode === 'walk' && playbackHud.active && (
+          <div
+            className={`absolute ${mobileBottom} right-2.5 left-2.5 z-20 mx-auto flex max-w-xl flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2.5 shadow-md md:bottom-3 md:left-[136px] ${
+              drawerOpen ? 'md:right-[316px]' : 'md:right-4'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-xs font-semibold text-[var(--ink)]">
+                  {playbackHud.name || 'Lộ trình'}
+                </span>
+                <span className="tabular-nums shrink-0 text-[11px] font-medium text-[var(--mute)]">
+                  {Math.round(playbackHud.progress * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
+                {([0.5, 1, 2] as const).map((sp) => (
+                  <button
+                    key={sp}
+                    onClick={() => engineRef.current?.setPlaybackSpeed(sp)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                      playbackHud.speed === sp
+                        ? 'bg-white text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {sp}×
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => engineRef.current?.togglePlaybackPause()}
+                aria-label={playbackHud.paused ? 'Phát tiếp' : 'Tạm dừng'}
+                className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              >
+                {playbackHud.paused ? (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    <span>Phát</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>Tạm dừng</span>
+                  </>
+                )}
+              </button>
+              <button
+                onClick={() => engineRef.current?.restartPlayback()}
+                aria-label="Đi lại từ đầu"
+                title="Đi lại từ đầu"
+                className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Đi lại</span>
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.005}
+                value={playbackHud.progress}
+                onChange={(e) => engineRef.current?.seekPlayback(Number(e.target.value))}
+                aria-label="Tiến độ lộ trình"
+                className="min-w-0 flex-1 accent-[var(--accent)]"
+              />
+              <button
+                onClick={() => engineRef.current?.stopPlayback()}
+                aria-label="Thoát phát lộ trình"
+                className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+              >
+                <Square className="h-3 w-3" />
+                <span className="hidden sm:inline">Thoát</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Interactive Walk Navigation Pad */}
-        {!photoActive && mode === 'walk' && (
+        {!photoActive && mode === 'walk' && !playbackHud.active && (
           <div
             className={`absolute ${mobileBottom} right-2.5 z-10 flex flex-col items-end gap-1.5 md:bottom-3 ${rightOffset}`}
           >
@@ -521,7 +558,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               <button
                 {...bindPad('ql')}
                 aria-label="Xoay trái"
-                title="Xoay trái (Q)"
+                title="Xoay trái (← / Q)"
                 className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -537,7 +574,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               <button
                 {...bindPad('qr')}
                 aria-label="Xoay phải"
-                title="Xoay phải (E)"
+                title="Xoay phải (→ / E)"
                 className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
               >
                 <RotateCw className="h-4 w-4" />
@@ -545,7 +582,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               <button
                 {...bindPad('l')}
                 aria-label="Sang trái"
-                title="Sang trái (A / ←)"
+                title="Đi ngang trái (A)"
                 className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
               >
                 <ChevronLeft className="h-5 w-5" />
@@ -561,7 +598,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               <button
                 {...bindPad('r')}
                 aria-label="Sang phải"
-                title="Sang phải (D / →)"
+                title="Đi ngang phải (D)"
                 className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
               >
                 <ChevronRight className="h-5 w-5" />

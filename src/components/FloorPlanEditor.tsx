@@ -30,6 +30,7 @@ interface FloorPlanEditorProps {
   bg: BgImage | null;
   bgAlpha: number;
   resetViewSignal: number;
+  focusRect?: Rect | null;
   onSelect: (sel: SelectedEntity | null) => void;
   onToolChange: (tool: EditTool) => void;
   onMutate: (mutator: (draft: Plan) => void, skipHistory?: boolean) => void;
@@ -47,6 +48,7 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
   bg,
   bgAlpha,
   resetViewSignal,
+  focusRect,
   onSelect,
   onToolChange,
   onMutate,
@@ -165,10 +167,19 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
     const act = activeIdx(plan);
     const lv = curLevel(plan);
 
-    // Lower floor ghost walls
+    // Lower floor ghost underlay (walls, columns, voids, stairs) for alignment verification
     if (act > 0) {
-      for (const w of ls[act - 1].walls) rr(w, 'rgba(0,0,0,0.08)', 'rgba(0,0,0,0.2)');
-      for (const st of ls[act - 1].items.filter((i) => i.type === 'stair')) {
+      const below = ls[act - 1];
+      for (const w of below.walls) rr(w, 'rgba(0,0,0,0.06)', 'rgba(0,0,0,0.18)');
+      for (const col of below.columns || []) {
+        rr(col, 'rgba(73,80,87,0.12)', 'rgba(73,80,87,0.45)');
+      }
+      for (const vd of below.voids || []) {
+        cx.setLineDash([4, 3]);
+        rr(vd, 'rgba(25,113,194,0.05)', 'rgba(25,113,194,0.35)');
+        cx.setLineDash([]);
+      }
+      for (const st of below.items.filter((i) => i.type === 'stair')) {
         rr(rectOf(st), 'rgba(208,159,104,0.12)', 'rgba(181,101,29,0.45)');
       }
     }
@@ -221,6 +232,86 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
     // Walls
     for (const r of lv.walls) rr(r, bg ? 'rgba(34,38,43,0.72)' : '#2d3238', null);
 
+    // Roofs (dashed subtle outline)
+    if (lv.roofs?.length) {
+      cx.setLineDash([6, 4]);
+      for (const rf of lv.roofs) {
+        rr(
+          rf,
+          rf.type === 'louver' ? 'rgba(168,95,28,0.07)' : 'rgba(90,98,106,0.06)',
+          rf.type === 'louver' ? 'rgba(168,95,28,0.55)' : 'rgba(73,80,87,0.45)',
+        );
+      }
+      cx.setLineDash([]);
+    }
+
+    // Voids (skylight / stair shaft openings)
+    if (lv.voids?.length) {
+      for (const vd of lv.voids) {
+        cx.setLineDash([5, 3]);
+        rr(
+          vd,
+          vd.kind === 'skylight' ? 'rgba(25,113,194,0.08)' : 'rgba(181,101,29,0.08)',
+          vd.kind === 'skylight' ? '#1971c2' : '#a85f1c',
+        );
+        cx.setLineDash([]);
+        const [a, b] = sc(vd.x0, vd.z0);
+        const [c, d2] = sc(vd.x1, vd.z1);
+        cx.strokeStyle = vd.kind === 'skylight' ? 'rgba(25,113,194,0.4)' : 'rgba(168,95,28,0.4)';
+        cx.beginPath();
+        cx.moveTo(a, b);
+        cx.lineTo(c, d2);
+        cx.moveTo(c, b);
+        cx.lineTo(a, d2);
+        cx.stroke();
+      }
+    }
+
+    // Extras (car, drying_rack, chair)
+    if (lv.extras?.length) {
+      for (const ex of lv.extras) {
+        const s = ((ex.rot % 180) + 180) % 180 !== 0;
+        const ew = s ? ex.d : ex.w;
+        const ed = s ? ex.w : ex.d;
+        const rc: Rect = { x0: ex.x - ew / 2, x1: ex.x + ew / 2, z0: ex.z - ed / 2, z1: ex.z + ed / 2 };
+        rr(rc, 'rgba(108,117,125,0.18)', '#495057');
+        const [a, b] = sc(ex.x, ex.z);
+        cx.fillStyle = '#343a40';
+        cx.fillText(ex.model || (ex.type === 'car' ? 'Ô tô' : ex.type === 'drying_rack' ? 'Giàn phơi' : 'Ghế'), a, b);
+      }
+    }
+
+    // Structural columns
+    for (const col of lv.columns || []) {
+      rr(col, '#111518', '#000000');
+    }
+
+    // canho3d/2 stair polyline paths starting or ending on this level
+    if (plan.stairs?.length) {
+      for (const st of plan.stairs) {
+        if (st.from !== lv.id && st.to !== lv.id) continue;
+        if (st.path.length < 2) continue;
+        cx.save();
+        cx.strokeStyle = st.from === lv.id ? '#a85f1c' : '#5f3dc4';
+        cx.lineWidth = Math.max(2, Math.min(4, v.s * 0.06));
+        cx.setLineDash(st.from === lv.id ? [] : [5, 4]);
+        cx.beginPath();
+        st.path.forEach(([px, pz], idx) => {
+          const [sx, sz] = sc(px, pz);
+          if (idx === 0) cx.moveTo(sx, sz);
+          else cx.lineTo(sx, sz);
+        });
+        cx.stroke();
+        cx.setLineDash([]);
+        const [sx0, sz0] = sc(st.path[0][0], st.path[0][1]);
+        cx.fillStyle = st.from === lv.id ? '#a85f1c' : '#5f3dc4';
+        cx.beginPath();
+        cx.arc(sx0, sz0, 4, 0, Math.PI * 2);
+        cx.fill();
+        cx.restore();
+      }
+    }
+
     // Openings
     const col: Record<Opening['type'], string> = {
       door: '#d9480f',
@@ -230,6 +321,16 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
       fold: '#9c36b5',
     };
     for (const o of lv.openings) rr(o, col[o.type], null);
+
+    // Highlight active review issue rect
+    if (focusRect) {
+      cx.save();
+      cx.lineWidth = 3;
+      cx.setLineDash([6, 4]);
+      rr(focusRect, 'rgba(180,35,24,0.16)', '#b42318');
+      cx.setLineDash([]);
+      cx.restore();
+    }
 
     // Selection highlight
     if (selected) {
@@ -293,7 +394,7 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, selected, bg, bgAlpha, scalePts, tool]);
+  }, [plan, selected, bg, bgAlpha, scalePts, tool, focusRect]);
 
   const toWorld = (e: React.PointerEvent<HTMLCanvasElement>): [number, number] => {
     const cv = canvasRef.current!;
@@ -327,6 +428,38 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
         setScaleMm('9400');
         setScaleDialogOpen(true);
       }
+      return;
+    }
+
+    if (tool === 'column') {
+      const cx = snap(x);
+      const cz = snap(z);
+      onMutate((draft) => {
+        const lv = curLevel(draft);
+        lv.columns ??= [];
+        lv.columns.push({ x0: cx - 0.1, z0: cz - 0.1, x1: cx + 0.1, z1: cz + 0.1 });
+      });
+      onMessage(`Đã thêm cột 200×200 mm tại (${cx.toFixed(2)}, ${cz.toFixed(2)}).`);
+      return;
+    }
+
+    if (tool === 'stair') {
+      const it: FurnitureItem = {
+        type: 'stair',
+        x: snap(x),
+        z: snap(z),
+        w: 1.5,
+        d: 3.0,
+        rot: 0,
+        dir: 'u',
+      };
+      const newIdx = curLevel(plan).items.length;
+      onMutate((draft) => {
+        curLevel(draft).items.push(it);
+      });
+      onSelect({ kind: 'items', index: newIdx });
+      onToolChange('select');
+      onMessage('Đã đặt ô thang chữ U. Kéo để căn vị trí hoặc xoay 90°.');
       return;
     }
 
@@ -545,6 +678,9 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
         </span>
         <span className="flex items-center gap-1.5">
           <i className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#c92a2a]" /> Cửa lùa
+        </span>
+        <span className="flex items-center gap-1.5">
+          <i className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#111518]" /> Cột
         </span>
         <span className="flex items-center gap-1.5">
           <i className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#a85f1c]" /> Cầu thang

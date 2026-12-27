@@ -10,7 +10,20 @@ import type {
   RoomUse,
 } from '../types/app';
 
+import { validatePlanSchema } from './schemaV2';
+
 export { sampleTownhouse3F } from './townhouse3f';
+export {
+  DEFAULT_SLAB_THICK,
+  MAX_RISER_HEIGHT,
+  SCHEMA_V1,
+  SCHEMA_V2,
+  formatSchemaIssues,
+  normalizeToV2,
+  summarizePlanV2,
+  validatePlanSchema,
+} from './schemaV2';
+export type { PlanV2Summary, SchemaIssue, SchemaValidationResult } from './schemaV2';
 
 export const SLAB_THICK = 0.15;
 
@@ -239,8 +252,15 @@ export const curLevel = (p: Plan): LevelPlan => levelsOf(p)[activeIdx(p)];
 
 export function levelFloorY(i: number, p: Plan): number {
   const ls = levelsOf(p);
+  const target = ls[i];
+  if (target && typeof target.elevation === 'number' && Number.isFinite(target.elevation)) {
+    return target.elevation;
+  }
   let y = 0;
-  for (let k = 0; k < i; k++) y += (ls[k].ceil || 3) + SLAB_THICK;
+  for (let k = 0; k < i; k++) {
+    const fh = ls[k]?.floorHeight;
+    y += typeof fh === 'number' && Number.isFinite(fh) && fh > 0 ? fh : (ls[k].ceil || 3) + SLAB_THICK;
+  }
   return y;
 }
 
@@ -406,41 +426,6 @@ export function stairProgress(it: FurnitureItem, x: number, z: number): number |
   return Math.max(0, Math.min(1, (v + 1) / 2));
 }
 
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const isRect = (r: unknown): r is Rect =>
-  !!r &&
-  typeof r === 'object' &&
-  isNum((r as Rect).x0) &&
-  isNum((r as Rect).z0) &&
-  isNum((r as Rect).x1) &&
-  isNum((r as Rect).z1);
-
-const validLevel = (l: unknown): l is LevelPlan => {
-  if (!l || typeof l !== 'object') return false;
-  const lv = l as LevelPlan;
-  return (
-    isNum(lv.ceil) &&
-    Array.isArray(lv.walls) &&
-    lv.walls.every(isRect) &&
-    Array.isArray(lv.openings) &&
-    lv.openings.every(isRect) &&
-    Array.isArray(lv.rooms) &&
-    lv.rooms.every(isRect) &&
-    Array.isArray(lv.items) &&
-    lv.items.every(
-      (i) =>
-        i &&
-        Object.prototype.hasOwnProperty.call(FNAMES, i.type) &&
-        [i.x, i.z, i.w, i.d, i.rot].every(isNum),
-    )
-  );
-};
-
 export function validPlan(p: unknown): p is Plan {
-  if (!p || typeof p !== 'object') return false;
-  const pl = p as Plan;
-  if (Array.isArray(pl.levels) && pl.levels.length > 0) {
-    return pl.levels.every(validLevel);
-  }
-  return validLevel(pl);
+  return validatePlanSchema(p).ok;
 }

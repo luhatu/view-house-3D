@@ -76,10 +76,14 @@ export interface Rect {
 }
 
 export type OpeningType = 'door' | 'slidedoor' | 'window' | 'rail' | 'fold';
+export type OpeningKind = 'rolling' | 'swing' | 'slide' | 'fold';
 
 export interface Opening extends Rect {
   type: OpeningType;
+  kind?: OpeningKind;
   h?: number;
+  sill?: number;
+  head?: number;
   closed?: boolean;
   swing?: number;
 }
@@ -95,6 +99,44 @@ export interface Room extends Rect {
 }
 
 export type StairDir = 'straight' | 'l' | 'u';
+
+export type VoidKind = 'skylight' | 'stair' | 'atrium';
+
+export interface VoidOpening extends Rect {
+  kind: VoidKind;
+}
+
+export type RoofType = 'concrete' | 'louver' | 'glass' | 'metal';
+
+export interface RoofSlab extends Rect {
+  type: RoofType;
+  elevation: number;
+}
+
+export type ExtraPropType = 'car' | 'drying_rack' | 'chair';
+
+export interface ExtraProp {
+  type: ExtraPropType;
+  model?: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h?: number;
+  rot: number;
+}
+
+export interface StairSpec {
+  id: string;
+  from: string;
+  to: string;
+  rise: number;
+  risersOnDrawing?: number | null;
+  width: number;
+  path: [number, number][];
+}
+
+export type PlanSchemaVersion = 'canho3d/2' | 'canho3d/1';
 
 export type FurnitureType =
   | 'sofa'
@@ -138,23 +180,60 @@ export interface FurnitureItem {
 export interface LevelPlan {
   id?: string;
   name?: string;
+  elevation?: number;
+  floorHeight?: number;
   ceil: number;
   walls: Rect[];
   openings: Opening[];
   rooms: Room[];
   items: FurnitureItem[];
   base?: FurnitureItem[];
+  columns?: Rect[];
+  voids?: VoidOpening[];
+  roofs?: RoofSlab[];
+  extras?: ExtraProp[];
+}
+
+export interface RoutePoint {
+  lvIdx: number;
+  x: number;
+  z: number;
+  stairId?: string;
+}
+
+export interface SavedRoute {
+  id: string;
+  name: string;
+  points: RoutePoint[];
+  createdAt?: number;
 }
 
 export interface Plan extends LevelPlan {
+  schema?: PlanSchemaVersion;
+  unit?: 'm';
   activeLevel?: number;
   levels?: LevelPlan[];
+  stairs?: StairSpec[];
+  routes?: SavedRoute[];
+  assumptions?: string[];
+  conflicts?: string[];
 }
 
-export type AppMode = 'walk' | 'orbit' | 'edit';
+export type AppMode = 'walk' | 'orbit' | 'edit' | 'route';
 export type OrbitView = 'level' | 'all';
 export type OrbitPreset = 'iso' | 'top' | 'front' | 'side';
-export type EditTool = 'select' | 'wall' | 'door' | 'slidedoor' | 'window' | 'rail' | 'room' | 'furn' | 'scale';
+export type EditTool =
+  | 'select'
+  | 'wall'
+  | 'door'
+  | 'slidedoor'
+  | 'window'
+  | 'rail'
+  | 'room'
+  | 'column'
+  | 'stair'
+  | 'furn'
+  | 'scale';
 
 export type PhotoQuality = 'fast' | 'good' | 'best';
 export type PhotoFormat = 'jpeg' | 'png';
