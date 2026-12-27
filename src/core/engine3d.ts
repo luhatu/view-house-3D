@@ -883,7 +883,7 @@ export class Engine3D {
 
       // Extras (`car`, `drying_rack`, `chair`)
       for (const ex of lv.extras || []) {
-        buildExtraProp(lg, this.pool, ex, wood, frame);
+        buildExtraProp(lg, this.pool, ex, wood, frame, ui.carColor);
         blk.push(foot(ex));
       }
 
@@ -911,66 +911,95 @@ export class Engine3D {
         }
       }
 
-      // Automatic non-blocking indoor greenery & vertical green wall panels driven by style decor.plants
-      const potCol = st.furniture.chair === 'may' ? '#b98a4e' : st.id === 'hien-dai-am-lam-song' ? '#694a34' : pal.acc;
-      const spotFree = (px: number, pz: number, pad = 0.24) => {
-        if (lv.items.some((i) => i.type === 'plant' && Math.hypot(i.x - px, i.z - pz) < 0.75)) return false;
-        return !blk.some((r) => px > r.x0 - pad && px < r.x1 + pad && pz > r.z0 - pad && pz < r.z1 + pad);
-      };
-      for (const r of lv.rooms) {
-        const use = useOf(r);
-        if (use !== 'balcony' && use !== 'living' && use !== 'entry') continue;
-        const corners: [number, number][] = [
-          [r.x0 + 0.3, r.z0 + 0.3],
-          [r.x1 - 0.3, r.z0 + 0.3],
-          [r.x0 + 0.3, r.z1 - 0.3],
-          [r.x1 - 0.3, r.z1 - 0.3],
-        ];
-        if (use === 'balcony' || (use === 'living' && st.decor.plants !== 'it')) {
-          const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.2));
-          if (hitCorner) {
-            const pg = new THREE.Group();
-            pg.position.set(hitCorner[0], 0, hitCorner[1]);
-            lg.add(pg);
-            buildLushPlant(pg, this.pool, potCol, 0.14, use === 'balcony' ? 0.96 : 1.05, true);
-            addContactShadow(pg, this.pool, 0.42, 0.42, 0.34);
+      // Automatic non-blocking indoor greenery & vertical green wall panels:
+      // Disabled by default (`ui.autoDecor === false`) and never added on imported JSON plans.
+      if (ui.autoDecor && !plan.isImported) {
+        const potCol = st.furniture.chair === 'may' ? '#b98a4e' : st.id === 'hien-dai-am-lam-song' ? '#694a34' : pal.acc;
+        const doorRects = lv.openings.filter((o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold');
+        const voidRects = lv.voids || [];
+        const stairEndPts = this.compiledStairs.flatMap((cs) => {
+          const pts: [number, number][] = [];
+          if (cs.fromIdx === li && cs.path.length) pts.push(cs.path[0]);
+          if (cs.toIdx === li && cs.path.length) pts.push(cs.path[cs.path.length - 1]);
+          return pts;
+        });
+        const spotFree = (px: number, pz: number, pad = 0.24) => {
+          if (lv.items.some((i) => i.type === 'plant' && Math.hypot(i.x - px, i.z - pz) < 0.75)) return false;
+          // Keep ≥ 0.9 m clearance from every door / passage opening
+          if (
+            doorRects.some((o) => {
+              const dx = px - Math.max(o.x0, Math.min(px, o.x1));
+              const dz = pz - Math.max(o.z0, Math.min(pz, o.z1));
+              return Math.hypot(dx, dz) < 0.9;
+            })
+          ) {
+            return false;
           }
-        }
-        // Subtle indoor framed vertical green wall accent for 'nhieu' styles or Warm Fluted lounge
-        if (use === 'living' && st.decor.plants === 'nhieu' && r.x1 - r.x0 > 2.4 && r.z1 - r.z0 > 2.4) {
-          const zMid = (r.z0 + r.z1) / 2;
-          const wallItems = new Set(['art', 'tv', 'shelf', 'wardrobe', 'fridge', 'counter', 'mirror', 'sofa']);
-          const spanClear = (wx: number) => {
-            const hitOpening = lv.openings.some(
-              (o) => Math.abs((o.x0 + o.x1) / 2 - wx) < 0.28 && o.z1 > zMid - 0.55 && o.z0 < zMid + 0.55,
-            );
-            if (hitOpening) return false;
-            const hitItem = lv.items.some(
-              (i) => wallItems.has(i.type) && Math.abs(i.x - wx) < 0.65 && Math.abs(i.z - zMid) < 1.15,
-            );
-            return !hitItem;
-          };
-          const mount = spanClear(r.x0)
-            ? { x: r.x0 + 0.04, ry: Math.PI / 2 }
-            : spanClear(r.x1)
-              ? { x: r.x1 - 0.04, ry: -Math.PI / 2 }
-              : null;
-          if (mount) {
-            const gp = new THREE.Group();
-            gp.position.set(mount.x, 1.05, zMid);
-            gp.rotation.y = mount.ry;
-            lg.add(gp);
-            buildWallGreenPanel(ctx, gp, 0.72, 1.05, 0.055);
+          // Stay outside voids & skylight cutouts
+          if (voidRects.some((v) => px > v.x0 - 0.15 && px < v.x1 + 0.15 && pz > v.z0 - 0.15 && pz < v.z1 + 0.15)) {
+            return false;
           }
-        }
-        if (use === 'entry' && st.decor.plants === 'nhieu') {
-          const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.2));
-          if (hitCorner) {
-            const pg = new THREE.Group();
-            pg.position.set(hitCorner[0], 0, hitCorner[1]);
-            lg.add(pg);
-            buildLushPlant(pg, this.pool, potCol, 0.12, 0.78, false);
-            addContactShadow(pg, this.pool, 0.34, 0.34, 0.32);
+          // Stay ≥ 0.9 m clear of stair landing entries
+          if (stairEndPts.some(([sx, sz]) => Math.hypot(px - sx, pz - sz) < 0.9)) {
+            return false;
+          }
+          return !blk.some((r) => px > r.x0 - pad && px < r.x1 + pad && pz > r.z0 - pad && pz < r.z1 + pad);
+        };
+        for (const r of lv.rooms) {
+          if (r.autoFurnish === false) continue;
+          const use = useOf(r);
+          if (use !== 'balcony' && use !== 'living' && use !== 'entry') continue;
+          const corners: [number, number][] = [
+            [r.x0 + 0.3, r.z0 + 0.3],
+            [r.x1 - 0.3, r.z0 + 0.3],
+            [r.x0 + 0.3, r.z1 - 0.3],
+            [r.x1 - 0.3, r.z1 - 0.3],
+          ];
+          if (use === 'balcony' || (use === 'living' && st.decor.plants !== 'it')) {
+            const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.24));
+            if (hitCorner) {
+              const pg = new THREE.Group();
+              pg.position.set(hitCorner[0], 0, hitCorner[1]);
+              lg.add(pg);
+              buildLushPlant(pg, this.pool, potCol, 0.14, use === 'balcony' ? 0.96 : 1.05, true);
+              addContactShadow(pg, this.pool, 0.42, 0.42, 0.34);
+            }
+          }
+          if (use === 'living' && st.decor.plants === 'nhieu' && r.x1 - r.x0 > 2.4 && r.z1 - r.z0 > 2.4) {
+            const zMid = (r.z0 + r.z1) / 2;
+            const wallItems = new Set(['art', 'tv', 'shelf', 'wardrobe', 'fridge', 'counter', 'mirror', 'sofa']);
+            const spanClear = (wx: number) => {
+              const hitOpening = lv.openings.some(
+                (o) => Math.abs((o.x0 + o.x1) / 2 - wx) < 0.35 && o.z1 > zMid - 0.9 && o.z0 < zMid + 0.9,
+              );
+              if (hitOpening) return false;
+              const hitItem = lv.items.some(
+                (i) => wallItems.has(i.type) && Math.abs(i.x - wx) < 0.65 && Math.abs(i.z - zMid) < 1.15,
+              );
+              return !hitItem;
+            };
+            const mount = spanClear(r.x0)
+              ? { x: r.x0 + 0.04, ry: Math.PI / 2 }
+              : spanClear(r.x1)
+                ? { x: r.x1 - 0.04, ry: -Math.PI / 2 }
+                : null;
+            if (mount) {
+              const gp = new THREE.Group();
+              gp.position.set(mount.x, 1.05, zMid);
+              gp.rotation.y = mount.ry;
+              lg.add(gp);
+              buildWallGreenPanel(ctx, gp, 0.72, 1.05, 0.055);
+            }
+          }
+          if (use === 'entry' && st.decor.plants === 'nhieu') {
+            const hitCorner = corners.find(([cx, cz]) => spotFree(cx, cz, 0.24));
+            if (hitCorner) {
+              const pg = new THREE.Group();
+              pg.position.set(hitCorner[0], 0, hitCorner[1]);
+              lg.add(pg);
+              buildLushPlant(pg, this.pool, potCol, 0.12, 0.78, false);
+              addContactShadow(pg, this.pool, 0.34, 0.34, 0.32);
+            }
           }
         }
       }

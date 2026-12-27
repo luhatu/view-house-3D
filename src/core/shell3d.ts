@@ -461,6 +461,7 @@ export function buildExtraProp(
   prop: ExtraProp,
   woodMat: THREE.Material,
   frameMat: THREE.Material,
+  carColor?: string,
 ): void {
   const g = new THREE.Group();
   g.position.set(prop.x, 0, prop.z);
@@ -471,26 +472,27 @@ export function buildExtraProp(
     const W = prop.w || 1.78;
     const D = prop.d || 4.45;
     const H = prop.h || 1.71;
+    const resolvedColor = prop.color || carColor || '#d6dde5';
     const paintMat = new THREE.MeshPhysicalMaterial({
-      color: '#cfd5dc',
-      metalness: 0.62,
-      roughness: 0.22,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.12,
+      color: resolvedColor,
+      metalness: 0.28,
+      roughness: 0.32,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.18,
     });
-    const trimMat = pool.mat('#1d2024', { roughness: 0.78, metalness: 0.08 });
-    const chromeMat = pool.mat('#dce1e6', { metalness: 0.9, roughness: 0.18 });
-    const tireMat = pool.mat('#16171a', { roughness: 0.88, metalness: 0.02 });
-    const alloyMat = pool.mat('#b4bac2', { metalness: 0.82, roughness: 0.26 });
-    const glassMat = pool.mat('#1e2c38', { metalness: 0.25, roughness: 0.08, transparent: true, opacity: 0.82 });
-    const headLightMat = pool.mat('#fff6df', { emissive: '#fff0c8', emissiveIntensity: 0.55, roughness: 0.12 });
-    const tailLightMat = pool.mat('#a82020', { emissive: '#781010', emissiveIntensity: 0.45, roughness: 0.18 });
+    const trimMat = pool.mat('#262b32', { roughness: 0.76, metalness: 0.12 });
+    const chromeMat = pool.mat('#e5e9ee', { metalness: 0.85, roughness: 0.2 });
+    const tireMat = pool.mat('#191b1f', { roughness: 0.88, metalness: 0.04 });
+    const alloyMat = pool.mat('#c6cdd6', { metalness: 0.75, roughness: 0.24 });
+    const glassMat = pool.mat('#283c4c', { metalness: 0.2, roughness: 0.1, transparent: true, opacity: 0.84 });
+    const headLightMat = pool.mat('#fff8e6', { emissive: '#fff0c8', emissiveIntensity: 0.65, roughness: 0.12 });
+    const tailLightMat = pool.mat('#b82828', { emissive: '#8e1818', emissiveIntensity: 0.5, roughness: 0.18 });
 
     const wheelR = 0.34;
     const wheelW = 0.22;
-    const clearance = 0.21;
+    const clearance = 0.22;
 
-    // 4 composite wheels (rubber tire + alloy rim + center cap)
+    // 4 composite wheels + sculpted fender arches
     const wheelZ = [D * 0.31, -D * 0.31];
     const wheelX = [W / 2 - wheelW / 2 - 0.02, -W / 2 + wheelW / 2 + 0.02];
     for (const wz of wheelZ) {
@@ -498,75 +500,133 @@ export function buildExtraProp(
         const wg = new THREE.Group();
         wg.position.set(wx, wheelR, wz);
         g.add(wg);
-        const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 20), tireMat);
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 24), tireMat);
         tire.rotation.z = Math.PI / 2;
         tire.castShadow = true;
         tire.receiveShadow = true;
         wg.add(tire);
-        const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.62, wheelR * 0.62, wheelW + 0.015, 14), alloyMat);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.64, wheelR * 0.64, wheelW + 0.015, 16), alloyMat);
         rim.rotation.z = Math.PI / 2;
         wg.add(rim);
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.18, wheelR * 0.18, wheelW + 0.03, 10), trimMat);
+        // Subtle 5-spoke accent bar cross
+        for (let a = 0; a < 3; a++) {
+          const sp = new THREE.Mesh(new THREE.BoxGeometry(wheelW + 0.025, wheelR * 1.12, 0.045), alloyMat);
+          sp.rotation.x = (a * Math.PI) / 3;
+          wg.add(sp);
+        }
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.18, wheelR * 0.18, wheelW + 0.03, 12), trimMat);
         hub.rotation.z = Math.PI / 2;
         wg.add(hub);
       }
+      // Subtle dark SUV wheel arch flare trim on each side
+      for (const sx of [-1, 1]) {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(wheelR + 0.055, 0.042, 8, 18, Math.PI),
+          trimMat,
+        );
+        arch.position.set(sx * (W / 2 - 0.055), wheelR, wz);
+        arch.rotation.y = Math.PI / 2;
+        g.add(arch);
+      }
     }
 
-    // Lower black SUV cladding skirt & bumpers
-    box(g, W - 0.06, 0.16, D - 0.12, trimMat, 0, clearance, 0);
-    box(g, W + 0.02, 0.22, 0.22, trimMat, 0, clearance + 0.02, D / 2 - 0.1);
-    box(g, W + 0.02, 0.24, 0.22, trimMat, 0, clearance + 0.02, -D / 2 + 0.1);
+    // Lower SUV cladding skirt & bumpers
+    box(g, W - 0.08, 0.14, D - 0.24, trimMat, 0, clearance, 0);
+    box(g, W - 0.02, 0.18, 0.24, paintMat, 0, clearance + 0.06, D / 2 - 0.12);
+    box(g, W - 0.02, 0.2, 0.24, paintMat, 0, clearance + 0.06, -D / 2 + 0.12);
+    // Silver skid plates front & back
+    box(g, W * 0.56, 0.07, 0.08, alloyMat, 0, clearance + 0.02, D / 2 - 0.02);
+    box(g, W * 0.56, 0.07, 0.08, alloyMat, 0, clearance + 0.02, -D / 2 + 0.02);
 
-    // Side body profile extruded smoothly for authentic SUV silhouette (hood + sloped windshield + roof + hatch)
-    const bodyShape = new THREE.Shape();
-    bodyShape.moveTo(-D / 2 + 0.08, clearance + 0.14);
-    bodyShape.lineTo(D / 2 - 0.08, clearance + 0.14);
-    bodyShape.lineTo(D / 2 - 0.06, clearance + 0.62); // front bumper/grille top
-    bodyShape.lineTo(D * 0.26, clearance + 0.72); // hood crest
-    bodyShape.lineTo(D * 0.1, H - 0.08); // windshield top
-    bodyShape.lineTo(-D * 0.39, H - 0.08); // roof trailing edge
-    bodyShape.lineTo(-D / 2 + 0.06, clearance + 0.76); // rear hatch slope
-    bodyShape.lineTo(-D / 2 + 0.08, clearance + 0.14);
+    // Lower sculpted beltline body (hood + doors + quarter panels)
+    const lowerShape = new THREE.Shape();
+    lowerShape.moveTo(-D / 2 + 0.1, clearance + 0.14);
+    lowerShape.lineTo(D / 2 - 0.1, clearance + 0.14);
+    lowerShape.lineTo(D / 2 - 0.05, clearance + 0.56);
+    lowerShape.lineTo(D * 0.44, clearance + 0.66); // grille brow
+    lowerShape.lineTo(D * 0.24, clearance + 0.72); // sculpted hood slope
+    lowerShape.lineTo(-D * 0.44, clearance + 0.78); // crisp beltline
+    lowerShape.lineTo(-D / 2 + 0.06, clearance + 0.62); // rear bumper step
+    lowerShape.lineTo(-D / 2 + 0.1, clearance + 0.14);
 
-    const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
-      depth: W - 0.22,
+    const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
+      depth: W - 0.18,
       bevelEnabled: true,
-      bevelThickness: 0.07,
-      bevelSize: 0.05,
+      bevelThickness: 0.06,
+      bevelSize: 0.04,
+      bevelSegments: 3,
+    });
+    lowerGeo.translate(0, 0, -(W - 0.18) / 2);
+    lowerGeo.rotateY(-Math.PI / 2);
+    const lowerMesh = new THREE.Mesh(lowerGeo, paintMat);
+    lowerMesh.castShadow = true;
+    lowerMesh.receiveShadow = true;
+    g.add(lowerMesh);
+
+    // Slightly narrower upper cabin greenhouse so shoulders read authentically
+    const cabinW = W - 0.28;
+    const cabinShape = new THREE.Shape();
+    cabinShape.moveTo(-D * 0.44, clearance + 0.72);
+    cabinShape.lineTo(D * 0.22, clearance + 0.7);
+    cabinShape.lineTo(D * 0.06, H - 0.09); // A-pillar slope
+    cabinShape.lineTo(-D * 0.37, H - 0.09); // clean SUV roofline
+    cabinShape.lineTo(-D * 0.46, clearance + 0.76); // rear hatch angle
+    cabinShape.lineTo(-D * 0.44, clearance + 0.72);
+
+    const cabinGeo = new THREE.ExtrudeGeometry(cabinShape, {
+      depth: cabinW - 0.06,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.03,
       bevelSegments: 2,
     });
-    // Shape uses X=Z_length, Y=Y_height, Z=X_width -> rotate so length aligns with +Z
-    bodyGeo.translate(0, 0, -(W - 0.22) / 2);
-    bodyGeo.rotateY(-Math.PI / 2);
-    const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
-    bodyMesh.castShadow = true;
-    bodyMesh.receiveShadow = true;
-    g.add(bodyMesh);
+    cabinGeo.translate(0, 0, -(cabinW - 0.06) / 2);
+    cabinGeo.rotateY(-Math.PI / 2);
+    const cabinMesh = new THREE.Mesh(cabinGeo, paintMat);
+    cabinMesh.castShadow = true;
+    g.add(cabinMesh);
 
-    // Greenhouse dark tinted window band
-    box(g, W - 0.16, 0.44, D * 0.56, glassMat, 0, clearance + 0.82, -D * 0.14);
-    // Front windshield glass overlay
-    const ws = box(g, W - 0.26, 0.56, 0.03, glassMat, 0, clearance + 0.74, D * 0.18);
-    ws.rotation.x = -0.54;
-    // Rear window glass
-    const rw = box(g, W - 0.28, 0.46, 0.03, glassMat, 0, clearance + 0.82, -D * 0.45);
-    rw.rotation.x = 0.36;
-
-    // Front chrome grille + headlights
-    box(g, W * 0.52, 0.22, 0.05, trimMat, 0, clearance + 0.4, D / 2 - 0.02);
-    box(g, W * 0.52, 0.04, 0.06, chromeMat, 0, clearance + 0.54, D / 2 - 0.01);
+    // Inset tinted side glass panels with body-colored pillars
     for (const sx of [-1, 1]) {
-      box(g, 0.26, 0.12, 0.06, headLightMat, sx * (W * 0.35), clearance + 0.48, D / 2 - 0.03);
-      box(g, 0.24, 0.18, 0.06, tailLightMat, sx * (W * 0.35), clearance + 0.56, -D / 2 + 0.03);
+      const gx = sx * (cabinW / 2 + 0.012);
+      // Front door window
+      box(g, 0.02, 0.34, D * 0.16, glassMat, gx, clearance + 0.78, D * 0.01);
+      // Middle row window
+      box(g, 0.02, 0.34, D * 0.16, glassMat, gx, clearance + 0.79, -D * 0.18);
+      // Rear quarter glass
+      box(g, 0.02, 0.3, D * 0.1, glassMat, gx, clearance + 0.81, -D * 0.35);
+      // Chrome lower window trim line
+      box(g, 0.026, 0.018, D * 0.48, chromeMat, gx, clearance + 0.77, -D * 0.15);
+      // Door handles
+      box(g, 0.035, 0.03, 0.14, chromeMat, sx * (W / 2 - 0.02), clearance + 0.64, D * 0.02);
+      box(g, 0.035, 0.03, 0.14, chromeMat, sx * (W / 2 - 0.02), clearance + 0.66, -D * 0.17);
       // Side wing mirrors
-      box(g, 0.18, 0.1, 0.12, paintMat, sx * (W / 2 + 0.05), clearance + 0.86, D * 0.16);
-      // Roof rails
-      box(g, 0.04, 0.045, D * 0.46, chromeMat, sx * (W * 0.34), H - 0.02, -D * 0.16);
+      box(g, 0.16, 0.09, 0.11, paintMat, sx * (W / 2 + 0.02), clearance + 0.8, D * 0.15);
+      // Roof rails (slim anodized silver)
+      box(g, 0.032, 0.04, D * 0.44, chromeMat, sx * (cabinW * 0.38), H - 0.055, -D * 0.16);
     }
 
+    // Sloped front windshield glass & rear hatch glass
+    const ws = box(g, cabinW - 0.1, 0.56, 0.028, glassMat, 0, clearance + 0.76, D * 0.145);
+    ws.rotation.x = -0.62;
+    const rw = box(g, cabinW - 0.12, 0.46, 0.028, glassMat, 0, clearance + 0.83, -D * 0.435);
+    rw.rotation.x = 0.36;
+
+    // Front grille + chrome bar + headlights + taillights
+    box(g, W * 0.52, 0.2, 0.05, trimMat, 0, clearance + 0.38, D / 2 - 0.04);
+    box(g, W * 0.54, 0.038, 0.06, chromeMat, 0, clearance + 0.49, D / 2 - 0.035);
+    for (const sx of [-1, 1]) {
+      box(g, 0.28, 0.11, 0.06, headLightMat, sx * (W * 0.34), clearance + 0.46, D / 2 - 0.045);
+      box(g, 0.26, 0.16, 0.06, tailLightMat, sx * (W * 0.34), clearance + 0.56, -D / 2 + 0.045);
+    }
+
+    // Subtle hood crease strip + rear spoiler lip
+    box(g, W * 0.42, 0.014, D * 0.16, paintMat, 0, clearance + 0.705, D * 0.31);
+    box(g, cabinW - 0.08, 0.04, 0.12, paintMat, 0, H - 0.1, -D * 0.41);
+
     // License plates
-    box(g, 0.36, 0.1, 0.02, pool.mat('#f4f4f2', { roughness: 0.4 }), 0, clearance + 0.18, D / 2 + 0.015);
-    box(g, 0.36, 0.1, 0.02, pool.mat('#f4f4f2', { roughness: 0.4 }), 0, clearance + 0.32, -D / 2 - 0.015);
+    box(g, 0.36, 0.1, 0.02, pool.mat('#f4f4f2', { roughness: 0.4 }), 0, clearance + 0.18, D / 2 + 0.01);
+    box(g, 0.36, 0.1, 0.02, pool.mat('#f4f4f2', { roughness: 0.4 }), 0, clearance + 0.32, -D / 2 - 0.01);
     addContactShadow(g, pool, W * 1.15, D * 1.05, 0.44);
   } else if (prop.type === 'drying_rack') {
     const W = prop.w || 0.7;

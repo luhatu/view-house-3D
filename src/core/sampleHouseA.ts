@@ -1,287 +1,39 @@
 import type { Plan } from '../types/app';
+import rawHouseA from './data/nhaPho5x10A.json';
 
 /**
- * Prompt text used for B2 ("Sao chép prompt đọc bản vẽ") — matches the specification
- * appendix so users can paste the output JSON straight back into a single level.
+ * Fallback inline copy of `/public/prompts/prompt-ban-ve-sang-json.md` used for
+ * B1/B2 if fetching the markdown file is unavailable in offline/test contexts.
  */
-export const FLOORPLAN_READING_PROMPT = `Đọc ảnh mặt bằng đính kèm, trả về DUY NHẤT một JSON cho tầng này theo cấu trúc một phần tử levels[] của schema canho3d/2 (id, name, elevation, floorHeight, ceil, walls, openings, rooms, items, columns, voids, roofs, extras), kèm stairs[] bắt đầu từ tầng này (id, from, to, rise, risersOnDrawing, width, path), assumptions[] và conflicts[]. Đơn vị mét; x từ trái sang phải; z từ phía sau (0) ra mặt tiền. Lấy kích thước từ số ghi trên bản vẽ, không đo theo pixel. Cộng kiểm tra các chuỗi kích thước và ghi mọi chỗ lệch vào conflicts. Không bịa phần không nhìn thấy.`;
+export const FLOORPLAN_READING_PROMPT = `Đọc ảnh mặt bằng đính kèm, trả về DUY NHẤT một JSON cho tầng này theo cấu trúc một phần tử levels[] của schema canho3d/2 (id, name, elevation, floorHeight, ceil, walls, openings, rooms, items, columns, voids, roofs, extras), kèm stairs[] bắt đầu từ tầng này (id, from, to, rise, risersOnDrawing, width, path), notes[], assumptions[] và conflicts[]. Đơn vị mét; x từ trái sang phải; z từ phía sau (0) ra mặt tiền. Lấy kích thước từ số ghi trên bản vẽ, không đo theo pixel. Cộng kiểm tra các chuỗi kích thước và ghi mọi chỗ lệch vào conflicts. Không bịa phần không nhìn thấy.`;
+
+let cachedPrompt: string | null = null;
 
 /**
- * Finalized `canho3d/2` sample for "Nhà phố 5x10 - phương án A":
- * - Stair `s1` updated to 21 risers (3.55 / 21 = 0.169 m/bậc).
- * - Structural column axes aligned vertically across Tầng trệt, Lầu 1, and Tum
- *   along x ∈ {0..0.2, 3.35..3.55, 4.8..5.0} and z ∈ {0..0.2, 3.55..3.75, 5.25..5.45, 8.95..9.15, 9.8..10.0}.
- * - Rolling door (h: 2.8m, closed: true) and all floor/ceiling heights kept as declared.
- * - `assumptions` cleared per user confirmation.
+ * Loads the shared floorplan-to-JSON prompt from `public/prompts/prompt-ban-ve-sang-json.md`
+ * (used jointly by Cách B1 and Cách B2), falling back to `FLOORPLAN_READING_PROMPT`.
+ */
+export async function loadFloorplanReadingPrompt(): Promise<string> {
+  if (cachedPrompt) return cachedPrompt;
+  try {
+    const res = await fetch('./prompts/prompt-ban-ve-sang-json.md');
+    if (res.ok) {
+      const text = (await res.text()).trim();
+      if (text) {
+        cachedPrompt = text;
+        return text;
+      }
+    }
+  } catch {
+    // ignore fetch error and fall back to inline prompt
+  }
+  return FLOORPLAN_READING_PROMPT;
+}
+
+/**
+ * Returns a fresh deep clone of the user's latest attached JSON
+ * (`nha-pho-5x10-phuong-an-A_d8f69324.json`).
  */
 export function sampleHouseA(): Plan {
-  return {
-    schema: 'canho3d/2',
-    name: 'Nhà phố 5x10 - phương án A',
-    unit: 'm',
-    ceil: 3.4,
-    walls: [],
-    openings: [],
-    rooms: [],
-    items: [],
-    activeLevel: 0,
-    levels: [
-      {
-        id: 'tret',
-        name: 'Tầng trệt',
-        elevation: 0,
-        floorHeight: 3.55,
-        ceil: 3.4,
-        walls: [
-          { x0: 0, z0: 0, x1: 5, z1: 0.1 },
-          { x0: 0, z0: 0.1, x1: 0.1, z1: 9.9 },
-          { x0: 4.9, z0: 0.1, x1: 5, z1: 9.9 },
-          { x0: 0, z0: 9.9, x1: 5, z1: 10 },
-          { x0: 3.4, z0: 4.9, x1: 4.9, z1: 5.0 },
-          { x0: 0.1, z0: 4.9, x1: 0.2, z1: 5.0 },
-          { x0: 3.4, z0: 0.1, x1: 3.5, z1: 1.7 },
-          { x0: 3.5, z0: 1.6, x1: 4.9, z1: 1.7 },
-          { x0: 3.4, z0: 5.0, x1: 3.5, z1: 6.7 },
-          { x0: 3.5, z0: 6.6, x1: 4.9, z1: 6.7 },
-        ],
-        openings: [
-          { type: 'window', x0: 3.4, z0: 0.5, x1: 3.5, z1: 1.4, sill: 0.9, head: 2.4 },
-          { type: 'window', x0: 3.9, z0: 1.6, x1: 4.5, z1: 1.7, sill: 1.4, head: 2.2 },
-          { type: 'door', x0: 0.2, z0: 9.9, x1: 3.4, z1: 10, kind: 'rolling', h: 2.8, closed: true },
-          { type: 'fold', x0: 0.2, z0: 4.9, x1: 3.4, z1: 5.0, h: 2.7 },
-          // Positioned between aligned column (z=5.25..5.45) and lavabo (z=6.17..6.59)
-          { type: 'door', x0: 3.4, z0: 5.48, x1: 3.5, z1: 6.12, h: 2.1 },
-        ],
-        rooms: [
-          { name: 'Đậu xe / đa năng', use: 'entry', floor: 'tile', x0: 0.1, z0: 5.0, x1: 4.9, z1: 9.9, view: [3.0, 9.3, 2.0, 5.0] },
-          { name: 'Bếp + ăn', use: 'kitchen', floor: 'tile', x0: 0.1, z0: 0.1, x1: 3.4, z1: 4.9, view: [2.9, 4.4, 1.0, 1.0] },
-          { name: 'WC trệt', use: 'wc', floor: 'tile', x0: 3.5, z0: 5.0, x1: 4.9, z1: 6.6, view: [4.2, 6.2, 4.2, 5.0] },
-          { name: 'Giếng trời', use: 'balcony', floor: 'out', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6, view: [4.2, 1.2, 4.2, 0.1] },
-          { name: 'Cầu thang', use: 'hall', floor: 'tile', x0: 3.4, z0: 1.7, x1: 4.9, z1: 4.9, view: [4.15, 4.5, 4.15, 1.7] },
-        ],
-        items: [
-          { type: 'counter', x: 1.3, z: 0.4, w: 2.4, d: 0.6, rot: 0 },
-          { type: 'sink', x: 1.3, z: 0.4, w: 0.8, d: 0.46, rot: 0 },
-          { type: 'fridge', x: 2.9, z: 0.42, w: 0.7, d: 0.62, rot: 0 },
-          { type: 'counter', x: 0.4, z: 1.9, w: 2.4, d: 0.6, rot: 90 },
-          { type: 'stove', x: 0.4, z: 1.65, w: 0.6, d: 0.46, rot: 90 },
-          { type: 'dining', x: 2.05, z: 2.4, w: 1.3, d: 1.4, rot: 90 },
-          { type: 'shoecab', x: 0.32, z: 7.6, w: 2.4, d: 0.4, rot: 90 },
-          { type: 'toilet', x: 4.55, z: 6.25, w: 0.45, d: 0.7, rot: 270 },
-          { type: 'basin', x: 3.85, z: 6.38, w: 0.6, d: 0.42, rot: 180 },
-          { type: 'shower', x: 4.5, z: 5.45, w: 0.75, d: 0.8, rot: 270 },
-          { type: 'stair', x: 4.15, z: 3.3, w: 1.5, d: 3.2, rot: 0, dir: 'u' },
-        ],
-        columns: [
-          { x0: 0, z0: 0, x1: 0.2, z1: 0.2 },
-          { x0: 3.35, z0: 0, x1: 3.55, z1: 0.2 },
-          { x0: 4.8, z0: 0, x1: 5.0, z1: 0.2 },
-          { x0: 0, z0: 3.55, x1: 0.2, z1: 3.75 },
-          { x0: 4.8, z0: 3.55, x1: 5.0, z1: 3.75 },
-          { x0: 0, z0: 5.25, x1: 0.2, z1: 5.45 },
-          { x0: 3.35, z0: 5.25, x1: 3.55, z1: 5.45 },
-          { x0: 4.8, z0: 5.25, x1: 5.0, z1: 5.45 },
-          { x0: 0, z0: 8.95, x1: 0.2, z1: 9.15 },
-          { x0: 4.8, z0: 8.95, x1: 5.0, z1: 9.15 },
-          { x0: 0, z0: 9.8, x1: 0.2, z1: 10.0 },
-          { x0: 4.8, z0: 9.8, x1: 5.0, z1: 10.0 },
-        ],
-        voids: [{ kind: 'skylight', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6 }],
-        roofs: [],
-        extras: [{ type: 'car', model: 'Suzuki XL7', x: 1.71, z: 7.4, w: 1.78, d: 4.45, h: 1.71, rot: 0 }],
-      },
-      {
-        id: 'lau1',
-        name: 'Lầu 1',
-        elevation: 3.55,
-        floorHeight: 3.35,
-        ceil: 3.2,
-        walls: [
-          { x0: 0, z0: 0, x1: 5, z1: 0.1 },
-          { x0: 0, z0: 0.1, x1: 0.1, z1: 9.9 },
-          { x0: 4.9, z0: 0.1, x1: 5, z1: 9.9 },
-          { x0: 3.4, z0: 0.1, x1: 3.5, z1: 1.7 },
-          { x0: 3.5, z0: 1.6, x1: 4.9, z1: 1.7 },
-          { x0: 3.4, z0: 1.6, x1: 3.5, z1: 3.7 },
-          { x0: 0.1, z0: 3.6, x1: 3.4, z1: 3.7 },
-          { x0: 2.2, z0: 3.7, x1: 2.3, z1: 5.3 },
-          { x0: 0.1, z0: 5.3, x1: 3.4, z1: 5.4 },
-          { x0: 3.4, z0: 5.3, x1: 4.9, z1: 5.4 },
-          { x0: 3.4, z0: 5.4, x1: 3.5, z1: 9.0 },
-          { x0: 0.1, z0: 9.0, x1: 3.4, z1: 9.1 },
-          { x0: 0, z0: 9.9, x1: 0.1, z1: 10 },
-          { x0: 4.9, z0: 9.9, x1: 5, z1: 10 },
-        ],
-        openings: [
-          { type: 'window', x0: 3.4, z0: 0.5, x1: 3.5, z1: 1.4, sill: 0.9, head: 2.4 },
-          { type: 'window', x0: 3.9, z0: 1.6, x1: 4.5, z1: 1.7, sill: 1.4, head: 2.2 },
-          { type: 'door', x0: 2.5, z0: 3.6, x1: 3.3, z1: 3.7, h: 2.2 },
-          { type: 'door', x0: 2.2, z0: 4.15, x1: 2.3, z1: 4.85, h: 2.1 },
-          { type: 'door', x0: 2.5, z0: 5.3, x1: 3.3, z1: 5.4, h: 2.2 },
-          { type: 'slidedoor', x0: 0.9, z0: 9.0, x1: 2.5, z1: 9.1, h: 2.4 },
-          { type: 'rail', x0: 0.1, z0: 9.9, x1: 4.9, z1: 10 },
-          { type: 'rail', x0: 3.5, z0: 9.0, x1: 4.9, z1: 9.1 },
-        ],
-        rooms: [
-          { name: 'Phòng ngủ 2', use: 'bed', floor: 'wood', x0: 0.1, z0: 0.1, x1: 3.4, z1: 3.6, view: [2.9, 3.2, 1.0, 1.0] },
-          { name: 'WC chung', use: 'wc', floor: 'tile', x0: 0.1, z0: 3.7, x1: 2.2, z1: 5.3, view: [1.15, 4.9, 1.15, 3.7] },
-          { name: 'Sảnh thang lầu 1', use: 'hall', floor: 'wood', x0: 2.3, z0: 3.7, x1: 3.5, z1: 5.3, view: [2.9, 4.9, 2.9, 3.7] },
-          { name: 'Phòng ngủ master', use: 'bed', floor: 'wood', x0: 0.1, z0: 5.4, x1: 3.4, z1: 9.0, view: [2.9, 5.9, 1.0, 8.2] },
-          { name: 'Khoảng trống (chưa rõ)', use: 'balcony', floor: 'out', x0: 3.5, z0: 5.4, x1: 4.9, z1: 9.0, view: [4.2, 8.6, 4.2, 5.4] },
-          { name: 'Ban công', use: 'balcony', floor: 'out', x0: 0.1, z0: 9.1, x1: 4.9, z1: 9.9, view: [4.4, 9.5, 0.5, 9.5] },
-          { name: 'Giếng trời', use: 'balcony', floor: 'out', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6, view: [4.2, 1.2, 4.2, 0.1] },
-          { name: 'Cầu thang', use: 'hall', floor: 'wood', x0: 3.5, z0: 1.7, x1: 4.9, z1: 5.3, view: [4.2, 4.9, 4.2, 1.7] },
-        ],
-        items: [
-          { type: 'bed', x: 1.1, z: 1.6, w: 1.6, d: 2.0, rot: 90 },
-          { type: 'nightstand', x: 0.33, z: 0.55, w: 0.4, d: 0.4, rot: 90 },
-          { type: 'nightstand', x: 0.33, z: 2.65, w: 0.4, d: 0.4, rot: 90 },
-          { type: 'desk', x: 3.14, z: 0.7, w: 1.0, d: 0.5, rot: 270 },
-          { type: 'tvunit', x: 3.27, z: 2.3, w: 1.0, d: 0.22, rot: 270 },
-          { type: 'wardrobe', x: 0.96, z: 3.32, w: 1.65, d: 0.55, rot: 180 },
-          { type: 'shower', x: 0.55, z: 4.2, w: 0.8, d: 1.0, rot: 90 },
-          { type: 'basin', x: 1.8, z: 3.93, w: 0.6, d: 0.45, rot: 0 },
-          { type: 'toilet', x: 1.3, z: 4.93, w: 0.45, d: 0.7, rot: 180 },
-          { type: 'wardrobe', x: 1.05, z: 5.7, w: 1.8, d: 0.55, rot: 0 },
-          { type: 'bed', x: 1.1, z: 7.55, w: 1.8, d: 2.0, rot: 90 },
-          { type: 'nightstand', x: 0.33, z: 6.4, w: 0.4, d: 0.4, rot: 90 },
-          { type: 'nightstand', x: 0.33, z: 8.7, w: 0.4, d: 0.4, rot: 90 },
-          { type: 'tvunit', x: 3.27, z: 7.1, w: 1.2, d: 0.22, rot: 270 },
-          { type: 'desk', x: 3.14, z: 8.4, w: 0.9, d: 0.5, rot: 270 },
-          { type: 'acunit', x: 0.28, z: 9.5, w: 0.7, d: 0.3, rot: 90 },
-          { type: 'stair', x: 4.2, z: 3.5, w: 1.4, d: 3.6, rot: 0, dir: 'u' },
-        ],
-        columns: [
-          { x0: 0, z0: 0, x1: 0.2, z1: 0.2 },
-          { x0: 3.35, z0: 0, x1: 3.55, z1: 0.2 },
-          { x0: 4.8, z0: 0, x1: 5.0, z1: 0.2 },
-          { x0: 0, z0: 3.55, x1: 0.2, z1: 3.75 },
-          { x0: 4.8, z0: 3.55, x1: 5.0, z1: 3.75 },
-          { x0: 0, z0: 5.25, x1: 0.2, z1: 5.45 },
-          { x0: 3.35, z0: 5.25, x1: 3.55, z1: 5.45 },
-          { x0: 4.8, z0: 5.25, x1: 5.0, z1: 5.45 },
-          { x0: 0, z0: 8.95, x1: 0.2, z1: 9.15 },
-          { x0: 4.8, z0: 8.95, x1: 5.0, z1: 9.15 },
-          { x0: 0, z0: 9.8, x1: 0.2, z1: 10.0 },
-          { x0: 4.8, z0: 9.8, x1: 5.0, z1: 10.0 },
-        ],
-        voids: [
-          { kind: 'skylight', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6 },
-          { kind: 'stair', x0: 3.5, z0: 1.7, x1: 4.9, z1: 4.9 },
-        ],
-        roofs: [],
-        extras: [],
-      },
-      {
-        id: 'tum',
-        name: 'Tum + sân thượng',
-        elevation: 6.9,
-        floorHeight: 2.95,
-        ceil: 2.8,
-        walls: [
-          { x0: 0, z0: 0, x1: 5, z1: 0.1 },
-          { x0: 0, z0: 0.1, x1: 0.1, z1: 5.4 },
-          { x0: 4.9, z0: 0.1, x1: 5, z1: 5.4 },
-          { x0: 3.4, z0: 0.1, x1: 3.5, z1: 1.7 },
-          { x0: 3.5, z0: 1.6, x1: 4.9, z1: 1.7 },
-          { x0: 3.4, z0: 1.6, x1: 3.5, z1: 5.4 },
-          { x0: 0.1, z0: 3.5, x1: 3.4, z1: 3.6 },
-          { x0: 3.5, z0: 5.3, x1: 4.9, z1: 5.4 },
-          { x0: 0, z0: 9.9, x1: 0.1, z1: 10 },
-          { x0: 4.9, z0: 9.9, x1: 5, z1: 10 },
-        ],
-        openings: [
-          { type: 'window', x0: 3.4, z0: 0.5, x1: 3.5, z1: 1.4, sill: 0.9, head: 2.4 },
-          { type: 'window', x0: 3.9, z0: 1.6, x1: 4.5, z1: 1.7, sill: 1.4, head: 2.2 },
-          { type: 'door', x0: 2.4, z0: 3.5, x1: 3.2, z1: 3.6, h: 2.1 },
-          { type: 'door', x0: 3.55, z0: 5.3, x1: 4.35, z1: 5.4, h: 2.2 },
-          { type: 'door', x0: 3.4, z0: 4.2, x1: 3.5, z1: 5.0, h: 2.1 },
-          { type: 'rail', x0: 0, z0: 5.4, x1: 0.1, z1: 9.9 },
-          { type: 'rail', x0: 4.9, z0: 5.4, x1: 5, z1: 9.9 },
-          { type: 'rail', x0: 0.1, z0: 9.9, x1: 4.9, z1: 10 },
-        ],
-        rooms: [
-          { name: 'Phòng giặt', use: 'hall', floor: 'tile', x0: 0.1, z0: 0.1, x1: 3.4, z1: 3.5, view: [2.8, 3.0, 1.0, 0.8] },
-          { name: 'Sân thượng', use: 'balcony', floor: 'out', x0: 0.1, z0: 3.6, x1: 3.4, z1: 9.9, view: [2.8, 4.2, 1.0, 9.0] },
-          { name: 'Sân thượng trước', use: 'balcony', floor: 'out', x0: 3.4, z0: 5.4, x1: 4.9, z1: 9.9, view: [4.15, 9.5, 4.15, 5.4] },
-          { name: 'Giếng trời', use: 'balcony', floor: 'out', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6, view: [4.2, 1.2, 4.2, 0.1] },
-          { name: 'Tum thang', use: 'hall', floor: 'tile', x0: 3.5, z0: 1.7, x1: 4.9, z1: 5.3, view: [4.2, 4.9, 4.2, 1.7] },
-        ],
-        items: [
-          { type: 'washer', x: 0.45, z: 0.7, w: 0.6, d: 0.6, rot: 90 },
-          { type: 'washer', x: 0.45, z: 2.7, w: 0.6, d: 0.6, rot: 90 },
-          { type: 'sink', x: 0.4, z: 1.7, w: 0.8, d: 0.46, rot: 90 },
-          { type: 'shelf', x: 3.2, z: 1.2, w: 1.4, d: 0.35, rot: 270 },
-          { type: 'plant', x: 0.55, z: 9.45, w: 0.6, d: 0.6, rot: 0 },
-          { type: 'plant', x: 1.7, z: 9.55, w: 0.45, d: 0.45, rot: 0 },
-          { type: 'plant', x: 3.0, z: 9.55, w: 0.45, d: 0.45, rot: 0 },
-          { type: 'plant', x: 4.4, z: 9.4, w: 0.6, d: 0.6, rot: 0 },
-          { type: 'coffee', x: 3.9, z: 7.9, w: 0.7, d: 0.7, rot: 0 },
-        ],
-        columns: [
-          { x0: 0, z0: 0, x1: 0.2, z1: 0.2 },
-          { x0: 3.35, z0: 0, x1: 3.55, z1: 0.2 },
-          { x0: 4.8, z0: 0, x1: 5.0, z1: 0.2 },
-          { x0: 0, z0: 3.55, x1: 0.2, z1: 3.75 },
-          { x0: 4.8, z0: 3.55, x1: 5.0, z1: 3.75 },
-          { x0: 0, z0: 5.25, x1: 0.2, z1: 5.45 },
-          { x0: 3.35, z0: 5.25, x1: 3.55, z1: 5.45 },
-          { x0: 4.8, z0: 5.25, x1: 5.0, z1: 5.45 },
-        ],
-        voids: [
-          { kind: 'skylight', x0: 3.5, z0: 0.1, x1: 4.9, z1: 1.6 },
-          { kind: 'stair', x0: 3.5, z0: 1.7, x1: 4.9, z1: 4.9 },
-        ],
-        roofs: [
-          { type: 'concrete', elevation: 9.85, x0: 0, z0: 0, x1: 3.5, z1: 3.6 },
-          { type: 'concrete', elevation: 9.85, x0: 3.4, z0: 1.6, x1: 5, z1: 5.4 },
-          { type: 'louver', elevation: 9.7, x0: 0, z0: 3.6, x1: 3.4, z1: 6.6 },
-        ],
-        extras: [
-          { type: 'drying_rack', x: 0.7, z: 7.3, w: 0.7, d: 1.8, rot: 0 },
-          { type: 'chair', x: 3.9, z: 7.2, w: 0.55, d: 0.55, rot: 0 },
-          { type: 'chair', x: 3.9, z: 8.6, w: 0.55, d: 0.55, rot: 180 },
-        ],
-      },
-    ],
-    stairs: [
-      {
-        id: 's1',
-        from: 'tret',
-        to: 'lau1',
-        rise: 3.55,
-        risersOnDrawing: 21,
-        width: 0.75,
-        path: [
-          [3.2, 4.55],
-          [4.5, 4.55],
-          [4.5, 2.1],
-          [3.85, 2.1],
-          [3.85, 3.55],
-          [3.2, 3.9],
-        ],
-      },
-      {
-        id: 's2',
-        from: 'lau1',
-        to: 'tum',
-        rise: 3.35,
-        risersOnDrawing: null,
-        width: 0.7,
-        path: [
-          [3.2, 4.9],
-          [4.5, 4.9],
-          [4.5, 2.1],
-          [3.85, 2.1],
-          [3.85, 4.7],
-        ],
-      },
-    ],
-    assumptions: [],
-    conflicts: [
-      'WC ghi "dưới gầm thang" nhưng vẽ ngoài vùng cầu thang. Đã đặt theo hình vẽ.',
-      'Lầu 1: ô x 3,5–4,9, z 5,4–9,0 không ghi công năng.',
-      'Ô tô 4,45 m trong khoảng 4,9 m; bên trái cách tủ giày khoảng 0,3 m, khó mở cửa xe.',
-    ],
-  };
+  return JSON.parse(JSON.stringify(rawHouseA)) as Plan;
 }

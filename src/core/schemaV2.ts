@@ -668,6 +668,9 @@ export function validatePlanSchema(input: unknown): SchemaValidationResult {
 
   checkStringList(input.assumptions, 'assumptions', errors);
   checkStringList(input.conflicts, 'conflicts', errors);
+  if (input.notes !== undefined && !Array.isArray(input.notes)) {
+    errors.push({ path: 'notes', message: 'phải là mảng ghi chú', severity: 'error' });
+  }
 
   return {
     ok: errors.length === 0,
@@ -754,6 +757,9 @@ export function normalizeToV2(input: Plan): Plan {
     stairs: Array.isArray(copy.stairs) ? (copy.stairs as StairSpec[]) : [],
     assumptions: Array.isArray(copy.assumptions) ? copy.assumptions : [],
     conflicts: Array.isArray(copy.conflicts) ? copy.conflicts : [],
+    ...(Array.isArray(copy.notes) ? { notes: copy.notes } : {}),
+    ...(Array.isArray(copy.acknowledgedNotes) ? { acknowledgedNotes: copy.acknowledgedNotes } : {}),
+    ...(copy.isImported ? { isImported: true } : {}),
     ...(Array.isArray(copy.routes) ? { routes: copy.routes } : {}),
   };
 }

@@ -331,39 +331,40 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
           }}
         />
 
-        {/* Level switcher pills */}
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
-          {ls.map((l, i) => (
+        {/* Responsive Top Toolbar: stacks on 2 rows on mobile (<640px) so pills never overlap */}
+        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="pointer-events-auto flex max-w-full flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
+            {ls.map((l, i) => (
+              <button
+                key={i}
+                onClick={() => setLvIdx(i)}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  lvIdx === i ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                }`}
+              >
+                {l.name || `Tầng ${i + 1}`}
+              </button>
+            ))}
+          </div>
+
+          <div className="pointer-events-auto flex shrink-0 gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
             <button
-              key={i}
-              onClick={() => setLvIdx(i)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                lvIdx === i ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+              onClick={() => setDrawMode('tap')}
+              className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                drawMode === 'tap' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
               }`}
             >
-              {l.name || `Tầng ${i + 1}`}
+              Chạm điểm
             </button>
-          ))}
-        </div>
-
-        {/* Drawing Mode Toggle */}
-        <div className="absolute top-3 right-3 flex gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
-          <button
-            onClick={() => setDrawMode('tap')}
-            className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-              drawMode === 'tap' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-            }`}
-          >
-            Chạm điểm
-          </button>
-          <button
-            onClick={() => setDrawMode('freehand')}
-            className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-              drawMode === 'freehand' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-            }`}
-          >
-            Vẽ tay
-          </button>
+            <button
+              onClick={() => setDrawMode('freehand')}
+              className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                drawMode === 'freehand' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+              }`}
+            >
+              Vẽ tay
+            </button>
+          </div>
         </div>
 
         {/* Legend */}

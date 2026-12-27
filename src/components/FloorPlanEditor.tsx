@@ -322,13 +322,41 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
     };
     for (const o of lv.openings) rr(o, col[o.type], null);
 
-    // Highlight active review issue rect
+    // Highlight active review issue rect + visible pin marker at its center
     if (focusRect) {
       cx.save();
       cx.lineWidth = 3;
       cx.setLineDash([6, 4]);
-      rr(focusRect, 'rgba(180,35,24,0.16)', '#b42318');
+      rr(focusRect, 'rgba(180,35,24,0.14)', '#b42318');
       cx.setLineDash([]);
+      const [px, pz] = sc((focusRect.x0 + focusRect.x1) / 2, (focusRect.z0 + focusRect.z1) / 2);
+      // Outer target halo
+      cx.fillStyle = 'rgba(180,35,24,0.22)';
+      cx.beginPath();
+      cx.arc(px, pz, 18, 0, Math.PI * 2);
+      cx.fill();
+      cx.strokeStyle = '#b42318';
+      cx.lineWidth = 2;
+      cx.beginPath();
+      cx.arc(px, pz, 12, 0, Math.PI * 2);
+      cx.stroke();
+      // Center pin dot
+      cx.fillStyle = '#b42318';
+      cx.beginPath();
+      cx.arc(px, pz, 6, 0, Math.PI * 2);
+      cx.fill();
+      cx.fillStyle = '#fff';
+      cx.beginPath();
+      cx.arc(px, pz, 2.2, 0, Math.PI * 2);
+      cx.fill();
+      // Pin stem triangle below
+      cx.fillStyle = '#b42318';
+      cx.beginPath();
+      cx.moveTo(px - 5, pz + 4);
+      cx.lineTo(px + 5, pz + 4);
+      cx.lineTo(px, pz + 16);
+      cx.closePath();
+      cx.fill();
       cx.restore();
     }
 

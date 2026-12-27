@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { FLOORPLAN_READING_PROMPT } from '../core/sampleHouseA';
+import { loadFloorplanReadingPrompt } from '../core/sampleHouseA';
 
 interface ImportModalProps {
   open: boolean;
@@ -58,7 +58,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   const handleCopyPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(FLOORPLAN_READING_PROMPT);
+      const promptText = await loadFloorplanReadingPrompt();
+      await navigator.clipboard.writeText(promptText);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {

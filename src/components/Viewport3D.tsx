@@ -1,12 +1,12 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
-  Box,
   Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
+  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -57,7 +57,6 @@ interface Viewport3DProps {
   onSelectLevel: (lv: number) => void;
   onOrbitViewChange: (v: OrbitView) => void;
   onJumpRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
-  onExitToOrbit?: () => void;
   onPhotoStateChange: (active: boolean) => void;
 }
 
@@ -80,7 +79,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onSelectLevel,
       onOrbitViewChange,
       onJumpRoom,
-      onExitToOrbit,
       onPhotoStateChange,
     },
     ref,
@@ -101,6 +99,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
     const [activeRoomName, setActiveRoomName] = useState<string>('');
+    const [navOpen, setNavOpen] = useState<boolean>(false);
     const [playbackHud, setPlaybackHud] = useState<PlaybackHudState>({
       active: false,
       name: '',
@@ -141,6 +140,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         sofa: palette.sofa,
         acc: palette.acc,
         dens: ui.density,
+        autoDecor: Boolean(ui.autoDecor),
+        carColor: ui.carColor || '',
         night,
         graphics,
         foldOpen,
@@ -214,6 +215,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         sofa: palette.sofa,
         acc: palette.acc,
         dens: ui.density,
+        autoDecor: Boolean(ui.autoDecor),
+        carColor: ui.carColor || '',
         night,
         graphics,
         foldOpen,
@@ -348,71 +351,102 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Quick Level, Room & Beauty-Shot Dock */}
+        {/* Single Collapsible Level & Room Selector */}
         {!photoActive && (
-          <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5 md:top-3 md:right-auto md:left-3 md:max-h-[calc(100%-210px)] md:overflow-y-auto">
-            <div className="clean-scroll pointer-events-auto flex max-w-full flex-row items-center gap-1.5 overflow-x-auto md:flex-col md:items-start md:overflow-x-visible">
-              {ls.length > 1 && (
-                <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-1 shadow-xs md:flex-wrap">
-                  {ls.map((l, i) => {
-                    const isActive =
-                      mode === 'orbit' ? orbitView === 'level' && activeIdx(plan) === i : walkLevel === i;
-                    return (
-                      <button
-                        key={i}
-                        onClick={() => {
-                          onOrbitViewChange('level');
-                          onSelectLevel(i);
-                        }}
-                        className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                          isActive
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                        }`}
-                      >
-                        {l.name || `Tầng ${i + 1}`}
-                      </button>
-                    );
-                  })}
-                  {mode === 'orbit' && (
-                    <button
-                      onClick={() => onOrbitViewChange('all')}
-                      className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        orbitView === 'all'
-                          ? 'bg-[var(--accent)] text-white'
-                          : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                      }`}
-                    >
-                      Cả nhà
-                    </button>
-                  )}
-                </div>
-              )}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex max-w-[calc(100%-20px)] flex-col items-start gap-1.5 md:top-3 md:left-3 md:max-w-[240px]">
+            <button
+              type="button"
+              onClick={() => setNavOpen((v) => !v)}
+              aria-expanded={navOpen}
+              className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-xs transition-colors hover:border-[var(--accent)]"
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <span className="truncate">
+                {mode === 'orbit' && orbitView === 'all'
+                  ? 'Cả nhà'
+                  : lv.name || `Tầng ${lvIdx + 1}`}
+                {currentRoomName ? ` · ${currentRoomName}` : ''}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-[var(--mute)] transition-transform ${navOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
 
-              {uniqueRooms.length > 0 && (
-                <div className="flex shrink-0 items-center gap-1 md:flex-col md:items-start md:gap-1">
-                  {uniqueRooms.map((r) => {
-                    const isRoomSelected = r.name === currentRoomName;
-                    return (
-                      <button
-                        key={r.name}
-                        onClick={() => {
-                          setActiveRoomName(r.name);
-                          onJumpRoom(computeRoomDoorView(lv, r), lvIdx);
-                        }}
-                        className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-xs transition-colors ${
-                          isRoomSelected
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                        }`}
-                      >
-                        {r.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {navOpen && (
+              <div className="clean-scroll pointer-events-auto flex max-h-[52vh] w-[min(230px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2 shadow-md">
+                {ls.length > 1 && (
+                  <div className="space-y-1">
+                    <div className="px-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                      Tầng
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {ls.map((l, i) => {
+                        const isActive =
+                          mode === 'orbit' ? orbitView === 'level' && activeIdx(plan) === i : walkLevel === i;
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => {
+                              onOrbitViewChange('level');
+                              onSelectLevel(i);
+                            }}
+                            className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                              isActive
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
+                            }`}
+                          >
+                            {l.name || `Tầng ${i + 1}`}
+                          </button>
+                        );
+                      })}
+                      {mode === 'orbit' && (
+                        <button
+                          onClick={() => onOrbitViewChange('all')}
+                          className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                            orbitView === 'all'
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
+                          }`}
+                        >
+                          Cả nhà
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {uniqueRooms.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                      Phòng
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {uniqueRooms.map((r) => {
+                        const isRoomSelected = r.name === currentRoomName;
+                        return (
+                          <button
+                            key={r.name}
+                            onClick={() => {
+                              setActiveRoomName(r.name);
+                              setNavOpen(false);
+                              onJumpRoom(computeRoomDoorView(lv, r), lvIdx);
+                            }}
+                            className={`w-full truncate rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                              isRoomSelected
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            {r.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -544,16 +578,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           <div
             className={`absolute ${mobileBottom} right-2.5 z-10 flex flex-col items-end gap-1.5 md:bottom-3 ${rightOffset}`}
           >
-            {onExitToOrbit && (
-              <button
-                onClick={onExitToOrbit}
-                aria-label="Thoát ra toàn cảnh"
-                className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] shadow-xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                <Box className="h-3.5 w-3.5" />
-                <span>Toàn cảnh</span>
-              </button>
-            )}
             <div className="grid grid-cols-3 gap-1">
               <button
                 {...bindPad('ql')}

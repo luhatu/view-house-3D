@@ -96,6 +96,7 @@ export interface Room extends Rect {
   use?: RoomUse;
   floor: RoomFloor;
   view?: [number, number, number, number];
+  autoFurnish?: boolean;
 }
 
 export type StairDir = 'straight' | 'l' | 'u';
@@ -118,6 +119,7 @@ export type ExtraPropType = 'car' | 'drying_rack' | 'chair';
 export interface ExtraProp {
   type: ExtraPropType;
   model?: string;
+  color?: string;
   x: number;
   z: number;
   w: number;
@@ -175,6 +177,7 @@ export interface FurnitureItem {
   d: number;
   rot: number;
   dir?: StairDir;
+  fixed?: boolean;
 }
 
 export interface LevelPlan {
@@ -208,6 +211,19 @@ export interface SavedRoute {
   createdAt?: number;
 }
 
+export type NoteSeverity = 'error' | 'warning' | 'info';
+
+export interface PlanNote {
+  id?: string;
+  level?: string | number;
+  severity?: NoteSeverity | 'warn';
+  message: string;
+  x?: number;
+  z?: number;
+  rect?: Rect;
+  ack?: boolean;
+}
+
 export interface Plan extends LevelPlan {
   schema?: PlanSchemaVersion;
   unit?: 'm';
@@ -215,6 +231,9 @@ export interface Plan extends LevelPlan {
   levels?: LevelPlan[];
   stairs?: StairSpec[];
   routes?: SavedRoute[];
+  notes?: PlanNote[];
+  acknowledgedNotes?: string[];
+  isImported?: boolean;
   assumptions?: string[];
   conflicts?: string[];
 }
@@ -280,6 +299,8 @@ export interface UiPrefs {
   density: Density;
   search: string;
   graphics?: GraphicsQuality;
+  autoDecor?: boolean;
+  carColor?: string;
 }
 
 export interface EffectivePalette extends StyleColors {

@@ -1,23 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
   Camera,
   ChevronDown,
   ChevronUp,
   Download,
   FolderOpen,
   Home,
+  Info,
   Moon,
-  MoreHorizontal,
-  Palette,
   PanelRightClose,
   PanelRightOpen,
   Save,
+  Settings,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { EditPanel } from './components/EditPanel';
 import { FloorPlanEditor } from './components/FloorPlanEditor';
 import { ImportModal } from './components/ImportModal';
+import { NotesModal, type UnifiedPlanNote } from './components/NotesModal';
 import { RoutePlanner } from './components/RoutePlanner';
 import { StylePanel } from './components/StylePanel';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
@@ -85,7 +89,122 @@ const INITIAL_UI: UiPrefs = {
   density: 'vua',
   search: '',
   graphics: DEFAULT_GRAPHICS,
+  autoDecor: false,
+  carColor: '#d5dbe2',
 };
+
+function guessNoteLevel(text: string, plan: Plan): { idx: number; label: string } {
+  const ls = levelsOf(plan);
+  const low = text.toLowerCase();
+  for (let i = 0; i < ls.length; i++) {
+    const nm = (ls[i].name || `Tầng ${i + 1}`).toLowerCase();
+    const id = (ls[i].id || '').toLowerCase();
+    if (nm && low.includes(nm)) return { idx: i, label: ls[i].name || `Tầng ${i + 1}` };
+    if (id && new RegExp(`\\b${id}\\b`, 'i').test(text)) {
+      return { idx: i, label: ls[i].name || `Tầng ${i + 1}` };
+    }
+  }
+  if (/trệt|garage|xe|cửa cuốn|bếp/i.test(low) && ls.length > 0) {
+    return { idx: 0, label: ls[0].name || 'Tầng 1' };
+  }
+  if (/lầu 1|lau 1|ngủ/i.test(low) && ls.length > 1) {
+    return { idx: 1, label: ls[1].name || 'Tầng 2' };
+  }
+  if (/tum|sân thượng|phòng giặt|phơi/i.test(low) && ls.length > 2) {
+    return { idx: 2, label: ls[2].name || 'Tầng 3' };
+  }
+  return { idx: -1, label: 'Toàn nhà' };
+}
+
+function buildUnifiedNotes(plan: Plan, checkIssues: PlanCheckIssue[]): UnifiedPlanNote[] {
+  const ls = levelsOf(plan);
+  const ackSet = new Set(plan.acknowledgedNotes || []);
+  const out: UnifiedPlanNote[] = [];
+
+  // 1. Structured notes[] from canho3d/2 JSON
+  (plan.notes || []).forEach((n, idx) => {
+    const id = n.id || `note_${idx}`;
+    let lvIdx = -1;
+    let lvLabel = 'Toàn nhà';
+    if (typeof n.level === 'number' && n.level >= 0 && n.level < ls.length) {
+      lvIdx = n.level;
+      lvLabel = ls[lvIdx].name || `Tầng ${lvIdx + 1}`;
+    } else if (typeof n.level === 'string' && n.level.trim()) {
+      const target = n.level.trim().toLowerCase();
+      const found = ls.findIndex(
+        (l, i) => (l.id || `t${i + 1}`).toLowerCase() === target || (l.name || '').toLowerCase() === target,
+      );
+      if (found >= 0) {
+        lvIdx = found;
+        lvLabel = ls[found].name || `Tầng ${found + 1}`;
+      }
+    }
+    const sev: 'error' | 'warning' | 'info' =
+      n.severity === 'error' ? 'error' : n.severity === 'warning' || n.severity === 'warn' ? 'warning' : 'info';
+    const rect: Rect | undefined =
+      n.rect ??
+      (n.x !== undefined && n.z !== undefined
+        ? { x0: n.x - 0.35, z0: n.z - 0.35, x1: n.x + 0.35, z1: n.z + 0.35 }
+        : undefined);
+    out.push({
+      id,
+      severity: sev,
+      levelIdx: lvIdx,
+      levelLabel: lvLabel,
+      source: 'note',
+      title: n.message,
+      rect,
+      acked: Boolean(n.ack) || ackSet.has(id),
+    });
+  });
+
+  // 2. Geometric/structural checkIssues from runPlanChecks(plan)
+  checkIssues.forEach((iss) => {
+    const id = `chk_${iss.id}`;
+    out.push({
+      id,
+      severity: iss.severity === 'error' ? 'error' : 'warning',
+      levelIdx: iss.levelIdx,
+      levelLabel: iss.levelName,
+      source: 'check',
+      title: iss.message,
+      rect: iss.rect,
+      acked: ackSet.has(id),
+    });
+  });
+
+  // 3. conflicts[] from JSON
+  (plan.conflicts || []).forEach((txt, idx) => {
+    const id = `conflict_${idx}`;
+    const g = guessNoteLevel(txt, plan);
+    out.push({
+      id,
+      severity: 'warning',
+      levelIdx: g.idx,
+      levelLabel: g.label,
+      source: 'conflict',
+      title: txt,
+      acked: ackSet.has(id),
+    });
+  });
+
+  // 4. assumptions[] from JSON
+  (plan.assumptions || []).forEach((txt, idx) => {
+    const id = `assumption_${idx}`;
+    const g = guessNoteLevel(txt, plan);
+    out.push({
+      id,
+      severity: 'info',
+      levelIdx: g.idx,
+      levelLabel: g.label,
+      source: 'assumption',
+      title: txt,
+      acked: ackSet.has(id),
+    });
+  });
+
+  return out;
+}
 
 function loadInitialState() {
   let plan = sampleC16();
@@ -159,6 +278,7 @@ export default function App() {
   const [bgsByLevel, setBgsByLevel] = useState<Record<number, BgImage>>({});
   const [bgAlpha, setBgAlpha] = useState(0.6);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [notesModalOpen, setNotesModalOpen] = useState(false);
   const [focusRect, setFocusRect] = useState<Rect | null>(null);
   const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(() => loadSavedPlans());
   const [editMessage, setEditMessage] = useState('Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.');
@@ -167,6 +287,18 @@ export default function App() {
   const actLv = activeIdx(plan);
   const bg = bgsByLevel[actLv] || null;
   const checkIssues = useMemo(() => runPlanChecks(plan), [plan]);
+  const unifiedNotes = useMemo(() => buildUnifiedNotes(plan, checkIssues), [plan, checkIssues]);
+  const unackedNotes = useMemo(() => unifiedNotes.filter((n) => !n.acked), [unifiedNotes]);
+  const highestNoteSeverity = useMemo<'error' | 'warning' | 'info' | 'none'>(() => {
+    if (unackedNotes.some((n) => n.severity === 'error')) return 'error';
+    if (unackedNotes.some((n) => n.severity === 'warning')) return 'warning';
+    if (unackedNotes.length > 0) return 'info';
+    return 'none';
+  }, [unackedNotes]);
+  const hasCar = useMemo(
+    () => levelsOf(plan).some((lv) => (lv.extras || []).some((e) => e.type === 'car')),
+    [plan],
+  );
 
   useEffect(() => {
     if (!focusRect) return;
@@ -442,7 +574,9 @@ export default function App() {
       setOptionNote('Chưa có phòng trên tầng này. Vào "Sửa mặt bằng" và vẽ từng phòng trước.');
       return;
     }
-    const opts = makeOptions(lv, goal, nextSeed, ui.density);
+    const ls = levelsOf(plan);
+    const hasOtherLevelWasher = ls.some((l, idx) => idx !== actLv && l.items.some((i) => i.type === 'washer'));
+    const opts = makeOptions(lv, goal, nextSeed, ui.density, { hasOtherLevelWasher });
     setNextSeed((s) => s + 60);
     setOptions(opts);
     if (!opts.length) {
@@ -627,15 +761,6 @@ export default function App() {
     img.src = c.toDataURL();
   };
 
-  const handleCopyJson = async () => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(plan));
-      setEditMessage('Đã sao chép mã mặt bằng vào khay nhớ tạm.');
-    } catch {
-      setEditMessage('Đã điền mã vào ô bên trên. Hãy bấm Ctrl+C để sao chép.');
-    }
-  };
-
   const applyLoadedPlan = (loaded: Plan, note: string, targetLevelIdx = 0) => {
     clearOptions();
     setFocusRect(null);
@@ -657,6 +782,7 @@ export default function App() {
       return false;
     }
     const normalized = normalizeToV2(parsed as Plan);
+    normalized.isImported = true;
     const noteParts = [
       `Đã nạp ${sourceLabel} (${check.schema === 'canho3d/2' ? 'canho3d/2' : 'chuyển từ bản cũ sang canho3d/2'}).`,
     ];
@@ -669,6 +795,10 @@ export default function App() {
     setBgsByLevel({});
     setMode('edit');
     applyLoadedPlan(normalized, noteParts.join(' '), 0);
+    const nextNotes = buildUnifiedNotes(normalized, runPlanChecks(normalized));
+    if (nextNotes.some((n) => !n.acked && n.severity === 'error')) {
+      setNotesModalOpen(true);
+    }
     return true;
   };
 
@@ -805,18 +935,43 @@ export default function App() {
     }
   };
 
-  const handleJumpIssue = (issue: PlanCheckIssue) => {
+  const handleJumpNote = (note: UnifiedPlanNote) => {
+    setNotesModalOpen(false);
     setMode('edit');
     setSelected(null);
-    if (isMulti(plan) && issue.levelIdx !== activeIdx(plan)) {
+    const targetLv = note.levelIdx >= 0 ? note.levelIdx : activeIdx(plan);
+    if (isMulti(plan) && targetLv !== activeIdx(plan)) {
       mutatePlan((draft) => {
-        draft.activeLevel = issue.levelIdx;
+        draft.activeLevel = targetLv;
       }, true);
     }
-    setWalkLevel(issue.levelIdx);
-    setFocusRect(issue.rect);
+    setWalkLevel(targetLv);
+    if (note.rect) {
+      setFocusRect(note.rect);
+    } else {
+      setFocusRect(null);
+    }
     setResetViewSignal((n) => n + 1);
-    setEditMessage(`[${issue.levelName}] ${issue.message}`);
+    setEditMessage(`[${note.levelLabel}] ${note.title}`);
+  };
+
+  const handleToggleNoteAck = (noteId: string) => {
+    mutatePlan((draft) => {
+      const list = new Set(draft.acknowledgedNotes || []);
+      if (list.has(noteId)) list.delete(noteId);
+      else list.add(noteId);
+      draft.acknowledgedNotes = [...list];
+      const match = (draft.notes || []).find((n) => n.id === noteId);
+      if (match) match.ack = list.has(noteId);
+    });
+  };
+
+  const handleAckAllNotes = () => {
+    mutatePlan((draft) => {
+      const allIds = unifiedNotes.map((n) => n.id);
+      draft.acknowledgedNotes = [...new Set([...(draft.acknowledgedNotes || []), ...allIds])];
+      for (const n of draft.notes || []) n.ack = true;
+    });
   };
 
   const handleLoadSampleHouseA = () => {
@@ -859,7 +1014,6 @@ export default function App() {
         bgAlpha={bgAlpha}
         canUndo={canUndo}
         message={editMessage}
-        checkIssues={checkIssues}
         onSelectLevel={handleSelectLevel}
         onAddLevel={() => {
           let addedNum = 2;
@@ -985,61 +1139,9 @@ export default function App() {
           setResetViewSignal((n) => n + 1);
           setEditMessage('Bản trống. Tải ảnh nền, đặt tỷ lệ rồi bắt đầu vẽ.');
         }}
-        onResetSample={() => {
-          clearOptions();
-          histRef.current.push(JSON.stringify(plan));
-          setCanUndo(true);
-          setBgsByLevel({});
-          setFocusRect(null);
-          setPlan(sampleC16());
-          setSelected(null);
-          setWalkLevel(0);
-          setResetViewSignal((n) => n + 1);
-          setEditMessage('Đã khôi phục mẫu căn hộ C-16.');
-        }}
-        onLoadSampleHouseA={handleLoadSampleHouseA}
-        onLoadTownhouse3F={() => {
-          setBgsByLevel({});
-          applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng cũ (Trệt – Lầu 1 – Sân thượng).');
-        }}
-        onOpenImportModal={() => setImportModalOpen(true)}
-        onJumpIssue={handleJumpIssue}
         onConfirmAndBuild3D={() => {
           setFocusRect(null);
           setMode('orbit');
-        }}
-        onCopyJson={handleCopyJson}
-        onImportJsonText={(txt) => {
-          handleImportJsonText(txt);
-        }}
-        onImportPlanFile={handleImportPlanFile}
-        onDownloadJson={handleDownloadJson}
-        savedPlans={savedPlans}
-        onSaveCurrentToLibrary={() => {
-          const saved = savePlanToLibrary(plan, plan.name || 'Mặt bằng mới');
-          setSavedPlans(saved.list);
-          setEditMessage(
-            saved.ok
-              ? `Đã lưu “${saved.entry?.name}” vào Thư viện.`
-              : 'Bộ nhớ trình duyệt đã đầy, hãy xuất JSON sao lưu hoặc xóa bớt bản cũ.',
-          );
-        }}
-        onOpenSavedPlan={(entry) => {
-          setBgsByLevel({});
-          applyLoadedPlan(entry.plan, `Đã mở “${entry.name}” từ Thư viện.`);
-        }}
-        onDeleteSavedPlan={(id) => {
-          setSavedPlans(deleteSavedPlan(id));
-          setEditMessage('Đã xóa mặt bằng khỏi Thư viện.');
-        }}
-        onExportSavedPlan={(entry) => {
-          const blob = new Blob([JSON.stringify(entry.plan, null, 2)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${entry.name.toLowerCase().replace(/\s+/g, '-')}.json`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
         }}
       />
     ) : (
@@ -1050,8 +1152,8 @@ export default function App() {
         ui={ui}
         colorOverride={customColors[activeStyle.id]}
         styleStatus={styleStatus}
-        night={night}
-        graphics={graphics}
+        hasCar={hasCar}
+        isImportedPlan={plan.isImported}
         foldOpen={foldOpen}
         slideOpen={slideOpen}
         currentLevel={curLevel(plan)}
@@ -1072,8 +1174,6 @@ export default function App() {
         }}
         onColorChange={handleColorChange}
         onResetColors={handleResetColors}
-        onToggleNight={() => setNight((v) => !v)}
-        onGraphicsChange={(g) => setUi((prev) => ({ ...prev, graphics: g }))}
         onToggleFold={() => setFoldOpen((v) => !v)}
         onToggleSlide={() => setSlideOpen((v) => !v)}
         onImportFiles={handleImportStyleFiles}
@@ -1088,26 +1188,27 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Compact responsive header: Dự án · Đi bộ · Lộ trình · Toàn cảnh · Sửa */}
-      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[var(--line)] bg-white px-3 py-2 sm:h-13 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0">
-        <span className="font-display order-1 shrink-0 whitespace-nowrap text-[15px] font-bold tracking-tight text-[var(--ink)] md:text-base">
-          Căn hộ &amp; Nhà 3D
-        </span>
-
-        {/* Workspace Main Navigation */}
-        <nav className="order-3 flex w-full items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 sm:order-2 sm:w-auto sm:p-1">
-          {/* Dự án dropdown trigger */}
-          <div ref={projectMenuRef} className="relative flex-1 sm:flex-none">
+      {/* Clean single-responsibility header:
+          Left: Title + Dự án ▾
+          Center: Đi bộ · Lộ trình · Toàn cảnh · Sửa
+          Right: Lưu ý (n) · Chụp ảnh · Cài đặt ▾ · Drawer toggle */}
+      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[var(--line)] bg-white px-2.5 py-2 sm:h-13 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0">
+        {/* Left: App title + Dự án dropdown */}
+        <div className="order-1 flex min-w-0 shrink-0 items-center gap-2">
+          <span className="font-display truncate whitespace-nowrap text-[14px] font-bold tracking-tight text-[var(--ink)] sm:text-[15px] md:text-base">
+            Căn hộ &amp; Nhà 3D
+          </span>
+          <div ref={projectMenuRef} className="relative">
             <button
               onClick={() => {
                 setMoreMenuOpen(false);
                 setProjectMenuOpen((v) => !v);
               }}
               aria-expanded={projectMenuOpen}
-              className={`flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-semibold transition-colors sm:w-auto sm:px-3 ${
+              className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors sm:px-2.5 ${
                 projectMenuOpen
-                  ? 'bg-white text-[var(--ink)] shadow-xs'
-                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
               }`}
             >
               <span>Dự án</span>
@@ -1115,7 +1216,7 @@ export default function App() {
             </button>
 
             {projectMenuOpen && (
-              <div className="absolute top-full left-0 z-50 mt-1.5 w-60 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
+              <div className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
                 <button
                   onClick={() => {
                     setProjectMenuOpen(false);
@@ -1127,6 +1228,9 @@ export default function App() {
                   <span>Nhập bản vẽ / JSON…</span>
                 </button>
                 <div className="my-1 border-t border-[var(--line)]" />
+                <div className="px-2.5 py-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                  Mẫu có sẵn
+                </div>
                 <button
                   onClick={() => {
                     setProjectMenuOpen(false);
@@ -1135,7 +1239,18 @@ export default function App() {
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                 >
                   <Home className="h-3.5 w-3.5 text-[var(--mute)]" />
-                  <span>Mẫu Nhà phố 5×10 (PA A)</span>
+                  <span>Nhà phố 5×10 (PA A)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    setBgsByLevel({});
+                    applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng cũ.');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <Home className="h-3.5 w-3.5 text-[var(--mute)]" />
+                  <span>Nhà phố 3 tầng cũ</span>
                 </button>
                 <button
                   onClick={() => {
@@ -1154,7 +1269,7 @@ export default function App() {
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                 >
                   <Home className="h-3.5 w-3.5 text-[var(--mute)]" />
-                  <span>Mẫu căn hộ C-16</span>
+                  <span>Căn hộ C-16</span>
                 </button>
                 <div className="my-1 border-t border-[var(--line)]" />
                 <button
@@ -1183,10 +1298,50 @@ export default function App() {
                   <Download className="h-3.5 w-3.5 text-[var(--mute)]" />
                   <span>Xuất JSON</span>
                 </button>
+                {savedPlans.length > 0 && (
+                  <>
+                    <div className="my-1 border-t border-[var(--line)]" />
+                    <div className="px-2.5 py-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                      Thư viện ({savedPlans.length})
+                    </div>
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto px-1">
+                      {savedPlans.map((entry) => (
+                        <div key={entry.id} className="flex items-center gap-1 rounded-lg px-1.5 py-1 hover:bg-[var(--surface-muted)]">
+                          <button
+                            onClick={() => {
+                              setProjectMenuOpen(false);
+                              setBgsByLevel({});
+                              applyLoadedPlan(entry.plan, `Đã mở “${entry.name}” từ Thư viện.`);
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="truncate text-[11px] font-medium text-[var(--ink)]">{entry.name}</div>
+                            <div className="tabular-nums text-[10px] text-[var(--mute)]">
+                              {entry.levelCount} tầng · {entry.widthM}×{entry.depthM} m
+                            </div>
+                          </button>
+                          <button
+                            onClick={() => {
+                              setSavedPlans(deleteSavedPlan(entry.id));
+                              setEditMessage('Đã xóa mặt bằng khỏi Thư viện.');
+                            }}
+                            title="Xóa bản lưu"
+                            className="rounded p-1 text-[#b42318]/75 hover:bg-red-50 hover:text-[#b42318]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
+        </div>
 
+        {/* Center: 4 Workspace Mode Tabs ONLY */}
+        <nav className="order-3 flex w-full items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 sm:order-2 sm:w-auto sm:p-1">
           {(
             [
               ['walk', 'Đi bộ'],
@@ -1198,7 +1353,7 @@ export default function App() {
             <button
               key={m}
               onClick={() => handleModeChange(m)}
-              className={`flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
+              className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
                 mode === m
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -1209,88 +1364,111 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Secondary Actions & Submenu */}
+        {/* Right: Lưu ý (n) · Chụp ảnh · Cài đặt ▾ · Drawer toggle */}
         <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
+          <button
+            type="button"
+            onClick={() => setNotesModalOpen(true)}
+            title="Xem lưu ý, xung đột và giả định của bản vẽ"
+            className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors ${
+              highestNoteSeverity === 'error'
+                ? 'border-red-300 bg-red-50 text-[#b42318] hover:bg-red-100'
+                : highestNoteSeverity === 'warning'
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : highestNoteSeverity === 'info'
+                    ? 'border-[var(--line)] bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
+                    : 'border-[var(--line)] bg-white text-[var(--mute)] hover:bg-[var(--surface-muted)]'
+            }`}
+          >
+            {highestNoteSeverity === 'error' ? (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            ) : highestNoteSeverity === 'warning' ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Info className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="tabular-nums">
+              <span className="hidden md:inline">Lưu ý </span>({unackedNotes.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={photoActive}
+            onClick={() => {
+              if (mode !== 'walk') handleModeChange('walk');
+              setTimeout(() => viewportRef.current?.startPhoto(), 60);
+            }}
+            title="Chụp ảnh chân thực góc đang xem"
+            aria-label="Chụp ảnh"
+            className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
+          >
+            <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span className="hidden lg:inline">Chụp ảnh</span>
+          </button>
+
           <div ref={moreMenuRef} className="relative">
             <button
               onClick={() => {
                 setProjectMenuOpen(false);
                 setMoreMenuOpen((v) => !v);
               }}
-              aria-label="Menu phụ"
+              aria-label="Cài đặt"
               aria-expanded={moreMenuOpen}
-              title="Menu phụ"
+              title="Cài đặt"
               className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition-colors ${
                 moreMenuOpen
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                   : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
               }`}
             >
-              <MoreHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">Khác</span>
+              <Settings className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Cài đặt</span>
             </button>
 
             {moreMenuOpen && (
-              <div className="absolute top-full right-0 z-50 mt-1.5 w-56 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
-                <button
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    if (mode !== 'walk') handleModeChange('walk');
-                    setTimeout(() => viewportRef.current?.startPhoto(), 60);
-                  }}
-                  disabled={photoActive}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-45"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Ảnh chân thực</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setNight((v) => !v);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                >
-                  {night ? (
-                    <Sun className="h-3.5 w-3.5 text-amber-500" />
-                  ) : (
-                    <Moon className="h-3.5 w-3.5 text-[var(--mute)]" />
-                  )}
-                  <span>{night ? 'Chuyển ánh sáng ngày' : 'Chuyển ánh sáng đêm'}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setUi((prev) => ({
-                      ...prev,
-                      graphics: graphics === 'high' ? 'lite' : 'high',
-                    }));
-                  }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                >
-                  <span>Đồ họa 3D</span>
-                  <span className="text-[11px] font-semibold text-[var(--mute)]">
-                    {graphics === 'high' ? 'Cao' : 'Nhẹ'}
-                  </span>
-                </button>
-                {mode !== 'route' && (
-                  <>
-                    <div className="my-1 border-t border-[var(--line)]" />
+              <div className="absolute top-full right-0 z-50 mt-1.5 w-52 space-y-2.5 rounded-xl border border-[var(--line)] bg-white p-2.5 shadow-lg">
+                <div>
+                  <div className="mb-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                    Ánh sáng
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
                     <button
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        setDrawerOpen((v) => !v);
-                        setMobileSheetOpen((v) => !v);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      onClick={() => setNight(false)}
+                      className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold ${
+                        !night ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
+                      }`}
                     >
-                      <Palette className="h-3.5 w-3.5 text-[var(--mute)]" />
-                      <span>
-                        {mode === 'edit' ? 'Ẩn/hiện bảng vẽ' : 'Ẩn/hiện phong cách'}
-                      </span>
+                      <Sun className="h-3.5 w-3.5" /> Ngày
                     </button>
-                  </>
-                )}
+                    <button
+                      onClick={() => setNight(true)}
+                      className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold ${
+                        night ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
+                      }`}
+                    >
+                      <Moon className="h-3.5 w-3.5" /> Đêm
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                    Đồ họa
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
+                    {(['lite', 'high'] as GraphicsQuality[]).map((g) => (
+                      <button
+                        key={g}
+                        onClick={() => setUi((prev) => ({ ...prev, graphics: g }))}
+                        className={`rounded-md py-1.5 text-xs font-semibold ${
+                          graphics === g ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
+                        }`}
+                      >
+                        {g === 'lite' ? 'Nhẹ' : 'Cao'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1298,7 +1476,7 @@ export default function App() {
           {mode !== 'route' && (
             <button
               onClick={() => setDrawerOpen((v) => !v)}
-              title="Ẩn/hiện bảng phong cách & điều khiển (H)"
+              title="Ẩn/hiện bảng điều khiển (H)"
               aria-label="Ẩn/hiện bảng điều khiển"
               className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)] md:flex"
             >
@@ -1335,7 +1513,6 @@ export default function App() {
             setMobileSheetOpen(false);
             viewportRef.current?.goToRoom(view, lvIdx);
           }}
-          onExitToOrbit={() => handleModeChange('orbit')}
           onPhotoStateChange={setPhotoActive}
         />
 
@@ -1443,6 +1620,15 @@ export default function App() {
         onImportJsonFile={handleImportPlanFile}
         onLoadSampleHouseA={handleLoadSampleHouseA}
         onStartManualFloor={handleStartManualFloor}
+      />
+
+      <NotesModal
+        open={notesModalOpen}
+        notes={unifiedNotes}
+        onClose={() => setNotesModalOpen(false)}
+        onJump={handleJumpNote}
+        onToggleAck={handleToggleNoteAck}
+        onAckAll={handleAckAllNotes}
       />
     </div>
   );

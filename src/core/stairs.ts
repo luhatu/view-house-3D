@@ -50,6 +50,10 @@ export interface StairNavState {
   progressS: number;
   /** Last direction traveled along the stair (`1` = toward `to`, `-1` = toward `from`). */
   lastDir: 1 | -1;
+  /** Tracks which endpoint the walker originally stepped onto (`start` or `end`). */
+  enteredEnd?: 'start' | 'end' | null;
+  /** True once walker has moved past the entry lip so diagonal entry never bounces off frame 1. */
+  enteredDeep?: boolean;
   /** Hysteresis latch preventing immediate re-entry right after exiting a stair endpoint. */
   justExitedStairId?: string | null;
   justExitedEnd?: 'start' | 'end' | null;
@@ -275,7 +279,15 @@ function projectPointOnStairWindow(
 }
 
 export function createStairNavState(): StairNavState {
-  return { activeStairId: null, progressS: 0, lastDir: 1, justExitedStairId: null, justExitedEnd: null };
+  return {
+    activeStairId: null,
+    progressS: 0,
+    lastDir: 1,
+    enteredEnd: null,
+    enteredDeep: false,
+    justExitedStairId: null,
+    justExitedEnd: null,
+  };
 }
 
 /**
@@ -293,14 +305,16 @@ export function updateStairNavigation(
   x: number,
   z: number,
 ): StairStepSample {
-  const entryRadius = 0.52;
-  const exitMargin = 0.12;
-  const corridorPad = 0.42;
+  const entryRadiusOf = (st: CompiledStair) => Math.min(0.6, Math.max(0.46, st.width * 0.72));
+  const exitMargin = 0.14;
+  const corridorPad = 0.44;
 
   if (state.activeStairId) {
     const st = stairs.find((s) => s.id === state.activeStairId);
     if (!st) {
       state.activeStairId = null;
+      state.enteredEnd = null;
+      state.enteredDeep = false;
       return {
         x,
         z,
@@ -312,17 +326,29 @@ export function updateStairNavigation(
       };
     }
 
-    const { s, dist } = projectPointOnStairWindow(st, x, z, state.progressS, 0.85);
-    if (s > state.progressS + 0.005) state.lastDir = 1;
-    else if (s < state.progressS - 0.005) state.lastDir = -1;
+    const rEntry = entryRadiusOf(st);
+    const { s, dist } = projectPointOnStairWindow(st, x, z, state.progressS, 0.9);
+    if (s > state.progressS + 0.004) state.lastDir = 1;
+    else if (s < state.progressS - 0.004) state.lastDir = -1;
     state.progressS = s;
 
+    const deepDist = Math.min(0.85, st.totalLen * 0.25);
+    if (state.enteredEnd === 'start' && s > deepDist) state.enteredDeep = true;
+    if (state.enteredEnd === 'end' && s < st.totalLen - deepDist) state.enteredDeep = true;
+
+    const cameFromStart = state.enteredEnd === 'start';
+    const cameFromEnd = state.enteredEnd === 'end';
+
     // Exit cleanly to `toIdx` when reaching top end
-    if (s >= st.totalLen - exitMargin && (state.lastDir === 1 || dist > st.width * 0.5)) {
+    if (s >= st.totalLen - exitMargin) {
       const endPt = st.path[st.path.length - 1];
       const outDist = Math.hypot(x - endPt[0], z - endPt[1]);
-      if (s >= st.totalLen - 0.04 || outDist > 0.25) {
+      const allowExit =
+        !cameFromEnd || state.enteredDeep || outDist > rEntry + 0.2 || dist > st.width * 0.56 + 0.16;
+      if (allowExit && (s >= st.totalLen - 0.05 || state.lastDir === 1 || outDist > 0.28 || dist > st.width * 0.54)) {
         state.activeStairId = null;
+        state.enteredEnd = null;
+        state.enteredDeep = false;
         state.justExitedStairId = st.id;
         state.justExitedEnd = 'end';
         return {
@@ -338,11 +364,15 @@ export function updateStairNavigation(
     }
 
     // Exit cleanly to `fromIdx` when reaching bottom end
-    if (s <= exitMargin && (state.lastDir === -1 || dist > st.width * 0.5)) {
+    if (s <= exitMargin) {
       const startPt = st.path[0];
       const outDist = Math.hypot(x - startPt[0], z - startPt[1]);
-      if (s <= 0.04 || outDist > 0.25) {
+      const allowExit =
+        !cameFromStart || state.enteredDeep || outDist > rEntry + 0.2 || dist > st.width * 0.56 + 0.16;
+      if (allowExit && (s <= 0.05 || state.lastDir === -1 || outDist > 0.28 || dist > st.width * 0.54)) {
         state.activeStairId = null;
+        state.enteredEnd = null;
+        state.enteredDeep = false;
         state.justExitedStairId = st.id;
         state.justExitedEnd = 'start';
         return {
@@ -358,9 +388,11 @@ export function updateStairNavigation(
     }
 
     // Safety detach if walker somehow stepped far off the stair corridor
-    if (dist > st.width * 0.5 + corridorPad + 0.35) {
+    if (dist > st.width * 0.52 + corridorPad + 0.35) {
       const snapToTop = s > st.totalLen * 0.5;
       state.activeStairId = null;
+      state.enteredEnd = null;
+      state.enteredDeep = false;
       state.justExitedStairId = st.id;
       state.justExitedEnd = snapToTop ? 'end' : 'start';
       return {
@@ -388,7 +420,7 @@ export function updateStairNavigation(
     };
   }
 
-  // Clear exit hysteresis latch once walker steps away from the endpoint
+  // Clear exit hysteresis latch once walker steps away from the exited endpoint
   if (state.justExitedStairId) {
     const exited = stairs.find((s) => s.id === state.justExitedStairId);
     if (!exited) {
@@ -396,51 +428,65 @@ export function updateStairNavigation(
       state.justExitedEnd = null;
     } else {
       const pt = state.justExitedEnd === 'end' ? exited.path[exited.path.length - 1] : exited.path[0];
-      if (Math.hypot(x - pt[0], z - pt[1]) > Math.min(entryRadius, exited.width * 0.68) + 0.14) {
+      if (Math.hypot(x - pt[0], z - pt[1]) > 0.32) {
         state.justExitedStairId = null;
         state.justExitedEnd = null;
       }
     }
   }
 
-  // Not currently on any stair: ONLY allow engaging at either exact endpoint on current floor
+  // Not currently on any stair: allow engaging at either endpoint on current floor.
+  // Pick the closest valid endpoint so adjacent stairs (e.g., s1 -> s2) chain seamlessly.
+  let bestHit: { st: CompiledStair; end: 'start' | 'end'; dist: number } | null = null;
   for (const st of stairs) {
+    const rEntry = entryRadiusOf(st);
     if (curLevelIdx === st.fromIdx) {
-      if (state.justExitedStairId === st.id && state.justExitedEnd === 'start') continue;
-      const [sx, sz] = st.path[0];
-      if (Math.hypot(x - sx, z - sz) <= Math.min(entryRadius, st.width * 0.68)) {
-        state.activeStairId = st.id;
-        state.progressS = 0.02;
-        state.lastDir = 1;
-        return {
-          x,
-          z,
-          floorY: st.fromY + (0.02 / st.totalLen) * (st.toY - st.fromY),
-          walkLevel: curLevelIdx,
-          onStairId: st.id,
-          progressS: 0.02,
-          slopePitch: 0,
-        };
+      const blockedByLatch = state.justExitedStairId === st.id && state.justExitedEnd === 'start';
+      if (!blockedByLatch) {
+        const [sx, sz] = st.path[0];
+        const d = Math.hypot(x - sx, z - sz);
+        if (d <= rEntry && (!bestHit || d < bestHit.dist)) {
+          bestHit = { st, end: 'start', dist: d };
+        }
       }
     }
     if (curLevelIdx === st.toIdx) {
-      if (state.justExitedStairId === st.id && state.justExitedEnd === 'end') continue;
-      const [ex, ez] = st.path[st.path.length - 1];
-      if (Math.hypot(x - ex, z - ez) <= Math.min(entryRadius, st.width * 0.68)) {
-        state.activeStairId = st.id;
-        state.progressS = st.totalLen - 0.02;
-        state.lastDir = -1;
-        return {
-          x,
-          z,
-          floorY: st.fromY + ((st.totalLen - 0.02) / st.totalLen) * (st.toY - st.fromY),
-          walkLevel: curLevelIdx,
-          onStairId: st.id,
-          progressS: st.totalLen - 0.02,
-          slopePitch: 0,
-        };
+      const blockedByLatch = state.justExitedStairId === st.id && state.justExitedEnd === 'end';
+      if (!blockedByLatch) {
+        const [ex, ez] = st.path[st.path.length - 1];
+        const d = Math.hypot(x - ex, z - ez);
+        if (d <= rEntry && (!bestHit || d < bestHit.dist)) {
+          bestHit = { st, end: 'end', dist: d };
+        }
       }
     }
+  }
+
+  if (bestHit) {
+    const { st, end } = bestHit;
+    const isStart = end === 'start';
+    const refS = isStart ? 0 : st.totalLen;
+    const proj = projectPointOnStairWindow(st, x, z, refS, 0.55);
+    const startS = isStart
+      ? Math.max(0.02, Math.min(0.45, proj.s))
+      : Math.min(st.totalLen - 0.02, Math.max(st.totalLen - 0.45, proj.s));
+    // Clear previous stair's exit latch immediately when engaging another stair (s1 -> s2)
+    state.justExitedStairId = null;
+    state.justExitedEnd = null;
+    state.activeStairId = st.id;
+    state.enteredEnd = end;
+    state.enteredDeep = false;
+    state.progressS = startS;
+    state.lastDir = isStart ? 1 : -1;
+    return {
+      x,
+      z,
+      floorY: st.fromY + (startS / st.totalLen) * (st.toY - st.fromY),
+      walkLevel: curLevelIdx,
+      onStairId: st.id,
+      progressS: startS,
+      slopePitch: 0,
+    };
   }
 
   return {
@@ -472,13 +518,14 @@ export function isWalkableOnStair(
     return dist <= st.width * 0.62 + 0.14;
   }
   for (const st of stairs) {
+    const rWalk = Math.min(0.62, Math.max(0.48, st.width * 0.76)) + 0.18;
     if (curLevelIdx === st.fromIdx) {
       const [sx, sz] = st.path[0];
-      if (Math.hypot(x - sx, z - sz) <= st.width * 0.72 + 0.18) return true;
+      if (Math.hypot(x - sx, z - sz) <= rWalk) return true;
     }
     if (curLevelIdx === st.toIdx) {
       const [ex, ez] = st.path[st.path.length - 1];
-      if (Math.hypot(x - ex, z - ez) <= st.width * 0.72 + 0.18) return true;
+      if (Math.hypot(x - ex, z - ez) <= rWalk) return true;
     }
   }
   return false;
@@ -557,15 +604,15 @@ export function buildCompiledStairMesh(
       box(tg, W - 0.08, 0.085, dT * 1.05, stringerMat, 0, stepBotY - 0.075, 0);
     }
 
-    // Collect handrail curve control points + vertical balusters every 2-3 steps
-    const railH = 0.92;
-    const offset = W / 2 - 0.03;
+    // Collect handrail curve control points + slim vertical balusters every 4 steps
+    const railH = 0.9;
+    const offset = W / 2 - 0.015;
     leftRailPts.push(new THREE.Vector3(p.x + p.nx * offset, stepTopY + railH, p.z + p.nz * offset));
     rightRailPts.push(new THREE.Vector3(p.x - p.nx * offset, stepTopY + railH, p.z - p.nz * offset));
 
-    if (i === 0 || i === N - 1 || i % 3 === 0) {
-      cyl(g, 0.013, 0.013, railH, frameMat, p.x + p.nx * offset, stepTopY, p.z + p.nz * offset, 8);
-      cyl(g, 0.013, 0.013, railH, frameMat, p.x - p.nx * offset, stepTopY, p.z - p.nz * offset, 8);
+    if (i === 0 || i === N - 1 || i % 4 === 0) {
+      cyl(g, 0.009, 0.009, railH, frameMat, p.x + p.nx * offset, stepTopY, p.z + p.nz * offset, 8);
+      cyl(g, 0.009, 0.009, railH, frameMat, p.x - p.nx * offset, stepTopY, p.z - p.nz * offset, 8);
     }
   }
 
@@ -592,16 +639,16 @@ export function buildCompiledStairMesh(
     g.add(beamGroup);
   }
 
-  // Continuous tubular handrails along both edges using CatmullRomCurve3
+  // Slimmer, crisper tubular handrails hugging the stair edges cleanly from above
   if (leftRailPts.length >= 2) {
-    const lCurve = new THREE.CatmullRomCurve3(leftRailPts, false, 'catmullrom', 0.2);
-    const lTube = new THREE.Mesh(new THREE.TubeGeometry(lCurve, Math.max(24, N * 2), 0.022, 8, false), frameMat);
+    const lCurve = new THREE.CatmullRomCurve3(leftRailPts, false, 'catmullrom', 0.08);
+    const lTube = new THREE.Mesh(new THREE.TubeGeometry(lCurve, Math.max(24, N * 2), 0.014, 8, false), frameMat);
     lTube.castShadow = true;
     g.add(lTube);
   }
   if (rightRailPts.length >= 2) {
-    const rCurve = new THREE.CatmullRomCurve3(rightRailPts, false, 'catmullrom', 0.2);
-    const rTube = new THREE.Mesh(new THREE.TubeGeometry(rCurve, Math.max(24, N * 2), 0.022, 8, false), frameMat);
+    const rCurve = new THREE.CatmullRomCurve3(rightRailPts, false, 'catmullrom', 0.08);
+    const rTube = new THREE.Mesh(new THREE.TubeGeometry(rCurve, Math.max(24, N * 2), 0.014, 8, false), frameMat);
     rTube.castShadow = true;
     g.add(rTube);
   }
