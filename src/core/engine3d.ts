@@ -81,11 +81,14 @@ export interface PhotoCallbacks {
   onError: (text: string) => void;
 }
 
+export type PlaybackSpeed = 0.2 | 0.5 | 1 | 1.5 | 2;
+export const PLAYBACK_SPEEDS: PlaybackSpeed[] = [0.2, 0.5, 1, 1.5, 2];
+
 export interface PlaybackHudState {
   active: boolean;
   name: string;
   paused: boolean;
-  speed: 0.5 | 1 | 2;
+  speed: PlaybackSpeed;
   progress: number;
 }
 
@@ -233,7 +236,7 @@ export class Engine3D {
     data: CompiledPlayback;
     dist: number;
     paused: boolean;
-    speed: 0.5 | 1 | 2;
+    speed: PlaybackSpeed;
     lookYawOffset: number;
     lookPitchOffset: number;
     smoothYaw: number;
@@ -653,7 +656,7 @@ export class Engine3D {
     this.emitPlayback(true);
   }
 
-  setPlaybackSpeed(speed: 0.5 | 1 | 2): void {
+  setPlaybackSpeed(speed: PlaybackSpeed): void {
     if (!this.playback) return;
     this.playback.speed = speed;
     this.emitPlayback(true);
@@ -691,18 +694,26 @@ export class Engine3D {
     this.emitPlayback(true);
   }
 
-  handleMinimapClick(clientX: number, clientY: number): void {
-    if (!this.miniCanvas) return;
+  handleMinimapClick(clientX: number, clientY: number): boolean {
+    if (!this.miniCanvas) return false;
     const r = this.miniCanvas.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
     const k = this.miniCanvas.width / 2 / r.width;
     const x = ((clientX - r.left) * k - 6) / this.mm.s + this.mm.b.x0;
     const z = ((clientY - r.top) * k - 6) / this.mm.s + this.mm.b.z0;
-    if (this.free(x, z, this.config.walkLevel)) {
+    const lvIdx = this.config.mode === 'walk' ? this.config.walkLevel : activeIdx(this.config.plan);
+    if (this.free(x, z, lvIdx)) {
       this.stairNav = createStairNavState();
       this.exitBeautyShot(false);
       this.eye.x = x;
       this.eye.z = z;
+      if (this.config.walkLevel !== lvIdx) {
+        this.config.walkLevel = lvIdx;
+        this.onWalkLevelChange(lvIdx);
+      }
+      return true;
     }
+    return false;
   }
 
   rebuild(): void {
@@ -1382,9 +1393,13 @@ export class Engine3D {
   private drawMini(): void {
     const mini = this.miniCanvas;
     if (!mini) return;
-    const lv = levelsOf(this.config.plan)[this.config.walkLevel] || curLevel(this.config.plan);
+    const lvIdx = this.config.mode === 'walk' ? this.config.walkLevel : activeIdx(this.config.plan);
+    const lv = levelsOf(this.config.plan)[lvIdx] || curLevel(this.config.plan);
     const b = bounds(this.config.plan, lv);
-    const s = Math.min(118 / Math.max(1, b.x1 - b.x0), 156 / Math.max(1, b.z1 - b.z0));
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    const innerMaxW = isDesktop ? 212 : 100;
+    const innerMaxH = isDesktop ? 268 : 128;
+    const s = Math.min(innerMaxW / Math.max(1, b.x1 - b.x0), innerMaxH / Math.max(1, b.z1 - b.z0));
     const W = (b.x1 - b.x0) * s + 12;
     const H = (b.z1 - b.z0) * s + 12;
     this.mm = { s, b };
@@ -1410,15 +1425,19 @@ export class Engine3D {
     for (const r of cut(lv.walls, lv.openings)) {
       g.fillRect(r.x0 * s, r.z0 * s, (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
     }
-    g.translate(this.eye.x * s, this.eye.z * s);
-    g.rotate(-this.eye.yaw);
-    g.fillStyle = '#d9480f';
-    g.beginPath();
-    g.moveTo(0, -8);
-    g.lineTo(5, 5);
-    g.lineTo(-5, 5);
-    g.closePath();
-    g.fill();
+    const showMarker = this.config.mode === 'walk' || lvIdx === this.config.walkLevel;
+    if (showMarker) {
+      const m = isDesktop ? 1.25 : 1;
+      g.translate(this.eye.x * s, this.eye.z * s);
+      g.rotate(-this.eye.yaw);
+      g.fillStyle = '#d9480f';
+      g.beginPath();
+      g.moveTo(0, -8 * m);
+      g.lineTo(5 * m, 5 * m);
+      g.lineTo(-5 * m, 5 * m);
+      g.closePath();
+      g.fill();
+    }
   }
 
   setPhotoQuality(quality: PhotoQuality): void {
@@ -2149,7 +2168,7 @@ export class Engine3D {
       if (this.playback) {
         const pb = this.playback;
         if (!pb.paused) {
-          pb.dist = Math.min(pb.data.totalLen, pb.dist + 1.35 * pb.speed * dt);
+          pb.dist = Math.min(pb.data.totalLen, pb.dist + 0.675 * pb.speed * dt);
           if (pb.dist >= pb.data.totalLen - 0.01) pb.paused = true;
         }
         const sp = samplePlaybackAt(pb.data, pb.dist);
@@ -2214,6 +2233,7 @@ export class Engine3D {
         this.ceilingGroups.forEach((cg, i) => (cg.visible = i < act));
         this.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), levelFloorY(act, this.config.plan) + 1.85)];
       }
+      this.drawMini();
     }
 
     if (this.config.graphics === 'high' && !this.isSoftwareGl && this.composer) {
