@@ -112,17 +112,40 @@ const DEFAULT_FOV = 70;
 const DEFAULT_PITCH = -0.14;
 
 const DAY_LIGHT = {
-  hemiSky: '#f4f7fc',
-  hemiGround: '#cfc6b8',
-  hemiIntensity: 1.6,
+  hemiSky: '#eff3f8',
+  hemiGround: '#bdb2a2',
+  hemiIntensity: 1.1,
   sunColor: '#fff1dd',
   sunIntensity: 0.85,
   fillColor: '#edf3fa',
-  fillIntensity: 0.3,
-  envIntensity: 0.34,
-  exposure: 1.0,
-  gtaoBlend: 0.3,
+  fillIntensity: 0.2,
+  pointBase: 0.58,
+  windowSpotHigh: 0.72,
+  windowSpotLite: 0.4,
+  envIntensity: 0.18,
+  gtaoBlend: 0.38,
 } as const;
+
+function linLum(hex: string): number {
+  const c = new THREE.Color(hex);
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}
+
+/**
+ * Luminance-adaptive daylight exposure (like camera auto-exposure):
+ * gently pulls down bright white/pastel interiors (~0.89–0.92) to stop glare
+ * while holding dark brick/walnut styles (~0.97–1.02) so texture stays crisp.
+ */
+function styleDayExposure(pal: EffectivePalette): number {
+  const avgLin =
+    linLum(pal.wall) * 0.44 +
+    linLum(pal.floor) * 0.24 +
+    linLum(pal.wood) * 0.14 +
+    linLum(pal.sofa) * 0.12 +
+    linLum(pal.counter) * 0.06;
+  const raw = 1.06 - avgLin * 0.24;
+  return Math.max(0.89, Math.min(1.06, Math.round(raw * 1000) / 1000));
+}
 
 function mixHexColor(hexA: string, hexB: string, t: number): string {
   const a = new THREE.Color(hexA);
@@ -285,7 +308,7 @@ export class Engine3D {
     this.renderer.toneMapping = initialConfig.night
       ? THREE.ACESFilmicToneMapping
       : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = initialConfig.night ? 0.96 : DAY_LIGHT.exposure;
+    this.renderer.toneMappingExposure = initialConfig.night ? 0.96 : styleDayExposure(initialConfig.pal);
     this.pool.setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     // Procedural studio environment reflections (intensity tuned in rebuild)
@@ -1067,7 +1090,7 @@ export class Engine3D {
       const cg = new THREE.Group();
       lg.add(cg);
       this.ceilingGroups.push(cg);
-      const cm = this.pool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0.02, roughness: 0.96 });
+      const cm = this.pool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0, roughness: 0.96 });
       cm.userData.ceiling = true;
       const ceilRects = levelCeilingRects(li, plan);
       for (const cr of ceilRects) {
@@ -1085,7 +1108,7 @@ export class Engine3D {
         const area = (r.x1 - r.x0) * (r.z1 - r.z0);
         const l = new THREE.PointLight(
           night ? '#ffc888' : '#fff7eb',
-          (night ? 2.45 : 1.3) * Math.min(1.65, 0.42 + area / 8.5),
+          (night ? 2.45 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.42 + area / 8.5),
           night ? 8.5 : 9.5,
           night ? 1.6 : 1.4,
         );
@@ -1133,7 +1156,7 @@ export class Engine3D {
           addMesh(
             cg,
             new THREE.SphereGeometry(0.068, 14, 10),
-            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.42 }),
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.25 }),
             x,
             H - 0.34,
             z,
@@ -1152,7 +1175,7 @@ export class Engine3D {
               0.018,
               0.018,
               0.01,
-              this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2.0 : 0.72 }),
+              this.pool.mat('#fff5dd', { emissive: '#ffcf86', emissiveIntensity: night ? 2.0 : 0.35 }),
               x + sx,
               H - 0.095,
               z - rd / 2,
@@ -1161,7 +1184,7 @@ export class Engine3D {
           }
           if (hasFeature(st, 'led_hat')) {
             // Subtle warm accent wash under the north magnetic track rail
-            const wash = new THREE.PointLight('#ffdca8', night ? 1.45 : 0.36, 4.6, 1.85);
+            const wash = new THREE.PointLight('#ffdca8', night ? 1.45 : 0.16, 4.6, 1.85);
             wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
             lg.add(wash);
           }
@@ -1171,7 +1194,7 @@ export class Engine3D {
             0.09,
             0.09,
             0.015,
-            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.48 }),
+            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.25 }),
             x,
             H - 0.015,
             z,
@@ -1211,7 +1234,7 @@ export class Engine3D {
         const oz = (o.z0 + o.z1) / 2;
         const nx = hor ? 0 : Math.sign(amx - ox) || 1;
         const nz = hor ? Math.sign(amz - oz) || 1 : 0;
-        const spot = new THREE.SpotLight('#fff1db', isHighGfx ? 1.25 : 0.72, 10.5, 1.05, 0.92, 1.35);
+        const spot = new THREE.SpotLight('#fff1db', isHighGfx ? DAY_LIGHT.windowSpotHigh : DAY_LIGHT.windowSpotLite, 10.5, 1.05, 0.92, 1.35);
         spot.position.set(ox - nx * 0.55, activeY + 2.05, oz - nz * 0.55);
         spot.target.position.set(ox + nx * 2.8, activeY + 0.15, oz + nz * 2.8);
         spot.castShadow = isHighGfx;
@@ -1261,7 +1284,7 @@ export class Engine3D {
     this.scene.fog = new THREE.Fog(bgHex, 26, 70);
     this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
     this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = night ? 0.96 : DAY_LIGHT.exposure;
+    this.renderer.toneMappingExposure = night ? 0.96 : styleDayExposure(pal);
     if (this.gtaoPass) {
       this.gtaoPass.blendIntensity = night ? 0.52 : DAY_LIGHT.gtaoBlend;
     }
@@ -1641,7 +1664,7 @@ export class Engine3D {
     this.renderer.toneMapping = this.config.night
       ? THREE.ACESFilmicToneMapping
       : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = this.config.night ? 0.96 : DAY_LIGHT.exposure;
+    this.renderer.toneMappingExposure = this.config.night ? 0.96 : styleDayExposure(this.config.pal);
     if (!skipRebuild && !this.disposed) this.rebuild();
   }
 
@@ -1901,7 +1924,7 @@ export class Engine3D {
       }
 
       // Ceiling + style ceiling signatures (ong_lo, quat_tran, den_ray_den)
-      const cm = snapPool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0.02, roughness: 0.96 });
+      const cm = snapPool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0, roughness: 0.96 });
       const trackMat = snapPool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
       slab(lg, b, H, 0.08, cm);
       for (const r of lv.rooms.slice(0, 8)) {
@@ -1911,7 +1934,7 @@ export class Engine3D {
         const rUse = useOf(r);
         const pl = new THREE.PointLight(
           night ? '#ffc888' : '#fff7eb',
-          (night ? 2.45 : 1.3) * Math.min(1.65, 0.42 + rArea / 8.5),
+          (night ? 2.45 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.42 + rArea / 8.5),
           night ? 8.5 : 9.5,
           night ? 1.6 : 1.4,
         );
@@ -1969,7 +1992,7 @@ export class Engine3D {
       this.scene.fog = null;
       this.renderer.clippingPlanes = [];
       this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-      this.renderer.toneMappingExposure = night ? 0.96 : DAY_LIGHT.exposure;
+      this.renderer.toneMappingExposure = night ? 0.96 : styleDayExposure(pal);
       this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
 
       const snapCam = new THREE.PerspectiveCamera(64, width / Math.max(1, height), 0.1, 80);
