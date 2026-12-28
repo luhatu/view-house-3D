@@ -510,23 +510,67 @@ function chair(ctx: BuildContext, g: THREE.Object3D, x: number, z: number, face:
     roughness: 1.0,
   });
   const seat = fabricMat(ctx, kind === 'may' ? '#c79b5c' : ctx.pal.sofa);
-  legs(fallback, 0.4, 0.4, 0.44, kind === 'nhua_cong' ? ctx.pool.mat(ctx.pal.metal, { metalness: 0.5, roughness: 0.35 }) : wood, 0.017);
+  if (kind === 'nhua_cong') {
+    // Scandinavian/Mid-century molded curved plastic shell chair with splayed tapered wood legs in style accent color
+    const shellCol = ctx.pal.acc;
+    const shellMat = ctx.pool.mat(shellCol, { roughness: 0.36, metalness: 0.02, side: THREE.DoubleSide });
+    const braceMat = ctx.pool.mat('#2a2a2d', { metalness: 0.55, roughness: 0.38 });
+
+    // 4 splayed tapered wooden dowel legs + subtle dark under-seat mounting spider
+    const legGeo = new THREE.CylinderGeometry(0.017, 0.01, 0.455, 10);
+    const legDefs: [number, number, number, number][] = [
+      [-0.14, -0.14, 0.14, -0.14],
+      [0.14, -0.14, 0.14, 0.14],
+      [-0.14, 0.14, -0.14, -0.14],
+      [0.14, 0.14, -0.14, 0.14],
+    ];
+    for (const [lx, lz, rx, rz] of legDefs) {
+      const lMesh = addMesh(fallback, legGeo, wood, lx, 0.218, lz);
+      lMesh.rotation.x = rx;
+      lMesh.rotation.z = rz;
+    }
+    box(fallback, 0.18, 0.016, 0.18, braceMat, 0, 0.412, 0).castShadow = false;
+    // Delicate cross-brace wires between legs
+    const wireGeo = new THREE.CylinderGeometry(0.004, 0.004, 0.34, 6);
+    const w1 = addMesh(fallback, wireGeo, braceMat, 0, 0.25, 0, false);
+    w1.rotation.z = Math.PI / 2;
+    w1.rotation.y = Math.PI / 4;
+    const w2 = addMesh(fallback, wireGeo, braceMat, 0, 0.25, 0, false);
+    w2.rotation.z = Math.PI / 2;
+    w2.rotation.y = -Math.PI / 4;
+
+    // Molded curved seat pan (rounded organic silhouette)
+    const seatGeo = new THREE.CylinderGeometry(0.225, 0.205, 0.028, 24);
+    const seatMesh = addMesh(fallback, seatGeo, shellMat, 0, 0.432, 0.015);
+    seatMesh.scale.set(1.04, 1, 0.96);
+    // Soft upturned front lip edge (aligned to +Z front)
+    const lipGeo = new THREE.TorusGeometry(0.212, 0.013, 8, 24, Math.PI * 0.85);
+    const lip = addMesh(fallback, lipGeo, shellMat, 0, 0.442, 0.018, false);
+    lip.rotation.set(Math.PI / 2, 0, Math.PI * 0.075);
+    lip.scale.set(1.04, 0.96, 1);
+
+    // Curved enveloping molded backrest shell (sweeps around rear -Z with gentle recline)
+    const backGeo = new THREE.CylinderGeometry(0.23, 0.205, 0.37, 28, 1, true, Math.PI * 0.56, Math.PI * 0.88);
+    const back = addMesh(fallback, backGeo, shellMat, 0, 0.608, -0.01);
+    back.rotation.x = -0.14;
+    back.scale.set(1.04, 1, 0.96);
+
+    // Smooth rolled rim along top edge of backrest (aligned to -Z rear)
+    const rimGeo = new THREE.TorusGeometry(0.23, 0.013, 8, 28, Math.PI * 0.88);
+    const rim = addMesh(fallback, rimGeo, shellMat, 0, 0.79, -0.036, false);
+    rim.rotation.set(-Math.PI / 2 - 0.14, 0, Math.PI * 0.06);
+    rim.scale.set(1.04, 0.96, 1);
+
+    addContactShadow(c, ctx.pool, 0.48, 0.48, 0.26);
+    return;
+  }
+
+  legs(fallback, 0.4, 0.4, 0.44, wood, 0.017);
   if (kind === 'go') {
     box(fallback, 0.42, 0.04, 0.42, wood, 0, 0.43);
     for (const i of [-0.18, 0.18]) box(fallback, 0.03, 0.42, 0.03, wood, i, 0.47, -0.19);
     for (let k = -2; k <= 2; k++) box(fallback, 0.025, 0.28, 0.02, wood, k * 0.065, 0.5, -0.19);
     box(fallback, 0.43, 0.08, 0.03, wood, 0, 0.81, -0.19);
-  } else if (kind === 'nhua_cong') {
-    const sh = ctx.pool.mat(ctx.pal.sofa, { roughness: 0.35 });
-    cyl(fallback, 0.21, 0.19, 0.04, sh, 0, 0.43, 0, 24);
-    addMesh(
-      fallback,
-      new THREE.CylinderGeometry(0.21, 0.2, 0.34, 20, 1, true, Math.PI * 0.6, Math.PI * 0.8),
-      ctx.pool.mat(ctx.pal.sofa, { roughness: 0.35, side: THREE.DoubleSide }),
-      0,
-      0.62,
-      0,
-    );
   } else if (kind === 'may') {
     soft(fallback, 0.43, 0.05, 0.43, seat, 0, 0.43, 0, 0.02);
     for (const i of [-0.19, 0.19]) box(fallback, 0.028, 0.4, 0.028, wood, i, 0.47, -0.19);
@@ -536,39 +580,21 @@ function chair(ctx: BuildContext, g: THREE.Object3D, x: number, z: number, face:
   addContactShadow(c, ctx.pool, 0.48, 0.48, 0.26);
 
   const guard = ctx.isCurrent ?? (() => true);
-  if (kind === 'nhua_cong') {
-    attachGlbModel(
-      c,
-      fallback,
-      {
-        id: 'chair-upholstered',
-        url: MODEL_URLS.chairUpholstered,
-        w: 0.46,
-        d: 0.54,
-        h: 0.85,
-        tintRole: 'fabric',
-        tintColor: ctx.pal.sofa,
-        tintStrength: 0.7,
-      },
-      guard,
-    );
-  } else {
-    attachGlbModel(
-      c,
-      fallback,
-      {
-        id: 'chair-wood',
-        url: MODEL_URLS.chairWood,
-        w: 0.45,
-        d: 0.52,
-        h: 0.86,
-        tintRole: 'wood',
-        tintColor: ctx.pal.wood,
-        tintStrength: 0.62,
-      },
-      guard,
-    );
-  }
+  attachGlbModel(
+    c,
+    fallback,
+    {
+      id: 'chair-wood',
+      url: MODEL_URLS.chairWood,
+      w: 0.45,
+      d: 0.52,
+      h: 0.86,
+      tintRole: 'wood',
+      tintColor: ctx.pal.wood,
+      tintStrength: 0.62,
+    },
+    guard,
+  );
 }
 
 /**
@@ -1820,7 +1846,8 @@ export function buildFurniture(
     case 'shower': {
       const gl = pool.mat('#bfe0e8', { transparent: true, opacity: 0.24, roughness: 0.05, depthWrite: false });
       const me = metal(0.75, 0.32);
-      box(g, w, 0.012, d, pool.mat(pal.tile, { map: pal.tiles, roughness: 0.4 }), 0, 0.012);
+      const wcTrayCol = `#${new THREE.Color(pal.tile).lerp(new THREE.Color('#f4f2ee'), 0.58).getHexString()}`;
+      box(g, w, 0.012, d, pool.mat(wcTrayCol, { map: pal.tiles, roughness: 0.4 }), 0, 0.012);
       box(g, 0.012, 1.95, d * 0.55, gl, -w / 2, 0.03, -d * 0.22).castShadow = false;
       box(g, 0.02, 1.98, 0.02, me, -w / 2, 0.02, d * 0.05);
       if (isWarmFluted) {

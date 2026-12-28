@@ -111,6 +111,47 @@ const DEFAULT_EYE_Y = 1.44;
 const DEFAULT_FOV = 70;
 const DEFAULT_PITCH = -0.14;
 
+const DAY_LIGHT = {
+  hemiSky: '#f4f7fc',
+  hemiGround: '#cfc6b8',
+  hemiIntensity: 1.6,
+  sunColor: '#fff1dd',
+  sunIntensity: 0.85,
+  fillColor: '#edf3fa',
+  fillIntensity: 0.3,
+  envIntensity: 0.34,
+  exposure: 1.0,
+  gtaoBlend: 0.3,
+} as const;
+
+function mixHexColor(hexA: string, hexB: string, t: number): string {
+  const a = new THREE.Color(hexA);
+  const b = new THREE.Color(hexB);
+  a.lerp(b, t);
+  return `#${a.getHexString()}`;
+}
+
+function resolveTileFloor(pal: EffectivePalette, rUse: string): { color: string; kind: string } {
+  const floorKind = pal.st.materials.floor;
+  if (rUse === 'wc') {
+    return {
+      color: mixHexColor(pal.tile, '#f4f2ee', 0.58),
+      kind: 'tile',
+    };
+  }
+  const isWoodFloor = floorKind === 'go_thang' || floorKind === 'go_xuong_ca';
+  if (isWoodFloor) {
+    return {
+      color: mixHexColor('#e8e4dc', pal.floor, 0.2),
+      kind: 'tile',
+    };
+  }
+  return {
+    color: pal.floor,
+    kind: floorKind,
+  };
+}
+
 interface CamAnim {
   start: number;
   dur: number;
@@ -244,7 +285,7 @@ export class Engine3D {
     this.renderer.toneMapping = initialConfig.night
       ? THREE.ACESFilmicToneMapping
       : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = initialConfig.night ? 0.96 : 1.08;
+    this.renderer.toneMappingExposure = initialConfig.night ? 0.96 : DAY_LIGHT.exposure;
     this.pool.setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     // Procedural studio environment reflections (intensity tuned in rebuild)
@@ -252,7 +293,7 @@ export class Engine3D {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTex;
-      this.scene.environmentIntensity = initialConfig.night ? 0.2 : 0.34;
+      this.scene.environmentIntensity = initialConfig.night ? 0.2 : DAY_LIGHT.envIntensity;
       pmrem.dispose();
     } catch {
       // ignore if unsupported
@@ -296,7 +337,7 @@ export class Engine3D {
 
       const gtaoPass = new GTAOPass(this.scene, this.camera, Math.floor(w * pr), Math.floor(h * pr));
       gtaoPass.output = GTAOPass.OUTPUT.Default;
-      gtaoPass.blendIntensity = this.config.night ? 0.52 : 0.3;
+      gtaoPass.blendIntensity = this.config.night ? 0.52 : DAY_LIGHT.gtaoBlend;
       gtaoPass.updateGtaoMaterial({
         radius: 0.42,
         distanceExponent: 1.5,
@@ -783,13 +824,14 @@ export class Engine3D {
 
       for (const r of lv.rooms) {
         if (r.floor !== 'wood') {
+          const rf = r.floor === 'out' ? { color: '#a8a49c', kind: 'tile' } : resolveTileFloor(pal, useOf(r));
           for (const sr of subtractRects([r], holes)) {
             slab(
               lg,
               sr,
               0,
               r.floor === 'out' ? 0.008 : 0.01,
-              this.pool.floorMat(r.floor === 'out' ? '#a8a49c' : pal.tile, st.materials.floor === 'gach_lon' ? 'gach_lon' : 'tile', sr.x1 - sr.x0, sr.z1 - sr.z0),
+              this.pool.floorMat(rf.color, rf.kind, sr.x1 - sr.x0, sr.z1 - sr.z0),
             );
           }
         }
@@ -1193,12 +1235,12 @@ export class Engine3D {
     const halfSpan = Math.max(7.5, Math.max(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0) * 0.72);
     this.root.add(
       new THREE.HemisphereLight(
-        night ? '#7a86ab' : '#f4f7fc',
-        night ? '#261d17' : '#eeebe5',
-        night ? 0.16 : 2.45,
+        night ? '#7a86ab' : DAY_LIGHT.hemiSky,
+        night ? '#261d17' : DAY_LIGHT.hemiGround,
+        night ? 0.16 : DAY_LIGHT.hemiIntensity,
       ),
     );
-    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : '#fff1dd', night ? 0.14 : 0.85);
+    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : DAY_LIGHT.sunColor, night ? 0.14 : DAY_LIGHT.sunIntensity);
     sun.position.set(cx - 5.2, 13.5, cz + 6.8);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
@@ -1209,7 +1251,7 @@ export class Engine3D {
     sun.shadow.radius = 4;
     this.root.add(sun, sun.target);
 
-    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : '#edf3fa', night ? 0.07 : 0.3);
+    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : DAY_LIGHT.fillColor, night ? 0.07 : DAY_LIGHT.fillIntensity);
     fillBounce.position.set(cx + 6.5, 6.5, cz - 5.5);
     fillBounce.castShadow = false;
     this.root.add(fillBounce);
@@ -1217,11 +1259,11 @@ export class Engine3D {
     const bgHex = night ? '#151a27' : '#d2dde4';
     this.scene.background = new THREE.Color(bgHex);
     this.scene.fog = new THREE.Fog(bgHex, 26, 70);
-    this.scene.environmentIntensity = night ? 0.2 : 0.34;
+    this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
     this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = night ? 0.96 : 1.08;
+    this.renderer.toneMappingExposure = night ? 0.96 : DAY_LIGHT.exposure;
     if (this.gtaoPass) {
-      this.gtaoPass.blendIntensity = night ? 0.52 : 0.3;
+      this.gtaoPass.blendIntensity = night ? 0.52 : DAY_LIGHT.gtaoBlend;
     }
     if (this.activeBeautyShot && this.config.mode === 'walk') {
       this.applyHiddenBackWalls(this.activeBeautyShot);
@@ -1595,11 +1637,11 @@ export class Engine3D {
     this.photoJob = null;
     sky?.dispose?.();
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = this.config.night ? 0.2 : 0.34;
+    this.scene.environmentIntensity = this.config.night ? 0.2 : DAY_LIGHT.envIntensity;
     this.renderer.toneMapping = this.config.night
       ? THREE.ACESFilmicToneMapping
       : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = this.config.night ? 0.96 : 1.08;
+    this.renderer.toneMappingExposure = this.config.night ? 0.96 : DAY_LIGHT.exposure;
     if (!skipRebuild && !this.disposed) this.rebuild();
   }
 
@@ -1802,17 +1844,13 @@ export class Engine3D {
       slab(lg, b, -slabTh, slabTh, snapPool.floorMat(pal.floor, st.materials.floor, b.x1 - b.x0, b.z1 - b.z0));
       for (const r of lv.rooms) {
         if (r.floor !== 'wood') {
+          const rf = r.floor === 'out' ? { color: '#a8a49c', kind: 'tile' } : resolveTileFloor(pal, useOf(r));
           slab(
             lg,
             r,
             0,
             r.floor === 'out' ? 0.008 : 0.01,
-            snapPool.floorMat(
-              r.floor === 'out' ? '#a8a49c' : pal.tile,
-              st.materials.floor === 'gach_lon' ? 'gach_lon' : 'tile',
-              r.x1 - r.x0,
-              r.z1 - r.z0,
-            ),
+            snapPool.floorMat(rf.color, rf.kind, r.x1 - r.x0, r.z1 - r.z0),
           );
         }
       }
@@ -1911,13 +1949,17 @@ export class Engine3D {
         }
       }
 
-      // Match exact Step 1 lighting rig
-      const hemi = new THREE.HemisphereLight(night ? '#3d4c72' : '#f4f7fc', night ? '#2e2620' : '#eeebe5', night ? 0.52 : 2.45);
+      // Match exact shared daylight rig
+      const hemi = new THREE.HemisphereLight(
+        night ? '#3d4c72' : DAY_LIGHT.hemiSky,
+        night ? '#2e2620' : DAY_LIGHT.hemiGround,
+        night ? 0.52 : DAY_LIGHT.hemiIntensity,
+      );
       snapRoot.add(hemi);
-      const sun = new THREE.DirectionalLight(night ? '#7f9ad6' : '#fff1dd', night ? 0.55 : 0.85);
+      const sun = new THREE.DirectionalLight(night ? '#7f9ad6' : DAY_LIGHT.sunColor, night ? 0.55 : DAY_LIGHT.sunIntensity);
       sun.position.set(b.x1 + 8, y0 + 14, b.z1 + 6);
       snapRoot.add(sun);
-      const fill = new THREE.DirectionalLight(night ? '#3b4a6e' : '#edf3fa', night ? 0.12 : 0.3);
+      const fill = new THREE.DirectionalLight(night ? '#3b4a6e' : DAY_LIGHT.fillColor, night ? 0.12 : DAY_LIGHT.fillIntensity);
       fill.position.set(b.x0 - 6, y0 + 6, b.z0 - 5);
       snapRoot.add(fill);
 
@@ -1927,8 +1969,8 @@ export class Engine3D {
       this.scene.fog = null;
       this.renderer.clippingPlanes = [];
       this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-      this.renderer.toneMappingExposure = night ? 0.96 : 1.08;
-      this.scene.environmentIntensity = night ? 0.2 : 0.34;
+      this.renderer.toneMappingExposure = night ? 0.96 : DAY_LIGHT.exposure;
+      this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
 
       const snapCam = new THREE.PerspectiveCamera(64, width / Math.max(1, height), 0.1, 80);
       snapCam.position.copy(pos);
