@@ -5,9 +5,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  DoorOpen,
   Download,
+  Gamepad2,
   Layers,
+  Map as MapIcon,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   RotateCw,
@@ -16,7 +20,6 @@ import {
 } from 'lucide-react';
 import { Engine3D, PHOTO_SAMPLES, type PlaybackHudState } from '../core/engine3d';
 import { activeIdx, levelsOf } from '../core/plan';
-import { computeRoomDoorView } from '../core/roomView';
 import type {
   AppMode,
   EffectivePalette,
@@ -62,7 +65,10 @@ interface Viewport3DProps {
   onWalkLevelChange: (lv: number) => void;
   onSelectLevel: (lv: number) => void;
   onOrbitViewChange: (v: OrbitView) => void;
-  onJumpRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
+  onSwitchMode: (m: AppMode) => void;
+  onEnterEdit: () => void;
+  onToggleFold: () => void;
+  onToggleSlide: () => void;
   onPhotoStateChange: (active: boolean) => void;
 }
 
@@ -84,7 +90,10 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onWalkLevelChange,
       onSelectLevel,
       onOrbitViewChange,
-      onJumpRoom,
+      onSwitchMode,
+      onEnterEdit,
+      onToggleFold,
+      onToggleSlide,
       onPhotoStateChange,
     },
     ref,
@@ -93,6 +102,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const miniRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<Engine3D | null>(null);
     const prevBuildKeyRef = useRef<string>('');
+    const navRef = useRef<HTMLDivElement | null>(null);
+    const doorsRef = useRef<HTMLDivElement | null>(null);
 
     const [photoActive, setPhotoActive] = useState(false);
     const [photoQuality, setPhotoQuality] = useState<PhotoQuality>('good');
@@ -104,8 +115,14 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [shot, setShot] = useState<PhotoCaptureResult | null>(null);
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
-    const [activeRoomName, setActiveRoomName] = useState<string>('');
     const [navOpen, setNavOpen] = useState<boolean>(false);
+    const [doorsOpen, setDoorsOpen] = useState<boolean>(false);
+    const [miniOpen, setMiniOpen] = useState<boolean>(() =>
+      typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+    );
+    const [padOpen, setPadOpen] = useState<boolean>(() =>
+      typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+    );
     const [playbackHud, setPlaybackHud] = useState<PlaybackHudState>({
       active: false,
       name: '',
@@ -205,7 +222,33 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     // Keep minimap canvas reference synced
     useEffect(() => {
       engineRef.current?.setMinimapCanvas(miniRef.current);
-    }, [mode, photoActive]);
+    }, [mode, photoActive, miniOpen]);
+
+    // Close nav / doors popovers on outside click or Escape
+    useEffect(() => {
+      if (!navOpen && !doorsOpen) return;
+      const onDown = (e: PointerEvent) => {
+        const target = e.target as Node;
+        if (navOpen && navRef.current && !navRef.current.contains(target)) {
+          setNavOpen(false);
+        }
+        if (doorsOpen && doorsRef.current && !doorsRef.current.contains(target)) {
+          setDoorsOpen(false);
+        }
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setNavOpen(false);
+          setDoorsOpen(false);
+        }
+      };
+      window.addEventListener('pointerdown', onDown);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('pointerdown', onDown);
+        window.removeEventListener('keydown', onKey);
+      };
+    }, [navOpen, doorsOpen]);
 
     // Stop playback automatically when leaving walk mode
     useEffect(() => {
@@ -340,13 +383,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const ls = levelsOf(plan);
     const lvIdx = mode === 'walk' ? walkLevel : activeIdx(plan);
     const lv = ls[lvIdx] || ls[0];
-    const uniqueRooms = lv.rooms.filter(
-      (rm, idx, arr) => arr.findIndex((x) => x.name === rm.name) === idx,
-    );
-    const currentRoomName =
-      uniqueRooms.some((r) => r.name === activeRoomName)
-        ? activeRoomName
-        : '';
+    const isAllView = mode === 'orbit' && orbitView === 'all';
 
     const hidden = mode === 'edit' || mode === 'route';
     const rightOffset = drawerOpen ? 'md:right-[316px]' : 'md:right-4';
@@ -371,21 +408,24 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Single Collapsible Level & Room Selector */}
+        {/* Top-left View Selector: Toàn cảnh -> Levels (no room list) */}
         {!photoActive && (
-          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex max-w-[calc(100%-20px)] flex-col items-start gap-1.5 md:top-3 md:left-3 md:max-w-[240px]">
+          <div
+            ref={navRef}
+            className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex max-w-[calc(100%-170px)] flex-col items-start gap-1.5 md:top-3 md:left-3 md:max-w-[240px]"
+          >
             <button
               type="button"
-              onClick={() => setNavOpen((v) => !v)}
+              onClick={() => {
+                setDoorsOpen(false);
+                setNavOpen((v) => !v);
+              }}
               aria-expanded={navOpen}
-              className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-xs transition-colors hover:border-[var(--accent)]"
+              className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)]"
             >
               <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
               <span className="truncate">
-                {mode === 'orbit' && orbitView === 'all'
-                  ? 'Cả nhà'
-                  : lv.name || `Tầng ${lvIdx + 1}`}
-                {currentRoomName ? ` · ${currentRoomName}` : ''}
+                {isAllView ? 'Toàn cảnh' : lv.name || `Tầng ${lvIdx + 1}`}
               </span>
               <ChevronDown
                 className={`h-3.5 w-3.5 shrink-0 text-[var(--mute)] transition-transform ${navOpen ? 'rotate-180' : ''}`}
@@ -393,79 +433,126 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
             </button>
 
             {navOpen && (
-              <div className="clean-scroll pointer-events-auto flex max-h-[52vh] w-[min(230px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2 shadow-md">
-                {ls.length > 1 && (
-                  <div className="space-y-1">
-                    <div className="px-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
-                      Tầng
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {ls.map((l, i) => {
-                        const isActive =
-                          mode === 'orbit' ? orbitView === 'level' && activeIdx(plan) === i : walkLevel === i;
-                        return (
-                          <button
-                            key={i}
-                            onClick={() => {
-                              onOrbitViewChange('level');
-                              onSelectLevel(i);
-                            }}
-                            className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                              isActive
-                                ? 'bg-[var(--accent)] text-white'
-                                : 'bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
-                            }`}
-                          >
-                            {l.name || `Tầng ${i + 1}`}
-                          </button>
-                        );
-                      })}
-                      {mode === 'orbit' && (
-                        <button
-                          onClick={() => onOrbitViewChange('all')}
-                          className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                            orbitView === 'all'
-                              ? 'bg-[var(--accent)] text-white'
-                              : 'bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
-                          }`}
-                        >
-                          Cả nhà
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {uniqueRooms.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="px-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
-                      Phòng
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      {uniqueRooms.map((r) => {
-                        const isRoomSelected = r.name === currentRoomName;
-                        return (
-                          <button
-                            key={r.name}
-                            onClick={() => {
-                              setActiveRoomName(r.name);
-                              setNavOpen(false);
-                              onJumpRoom(computeRoomDoorView(lv, r), lvIdx);
-                            }}
-                            className={`w-full truncate rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
-                              isRoomSelected
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                            }`}
-                          >
-                            {r.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+              <div className="pointer-events-auto flex w-[min(210px,calc(100vw-24px))] flex-col gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-1.5 shadow-md">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavOpen(false);
+                    onOrbitViewChange('all');
+                    onSwitchMode('orbit');
+                  }}
+                  className={`w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors ${
+                    isAllView
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                  }`}
+                >
+                  Toàn cảnh
+                </button>
+                {ls.map((l, i) => {
+                  const isActive = isAllView
+                    ? false
+                    : mode === 'orbit'
+                      ? orbitView === 'level' && activeIdx(plan) === i
+                      : walkLevel === i;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        setNavOpen(false);
+                        onOrbitViewChange('level');
+                        onSelectLevel(i);
+                      }}
+                      className={`w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors ${
+                        isActive
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                      }`}
+                    >
+                      {l.name || `Tầng ${i + 1}`}
+                    </button>
+                  );
+                })}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Top-right Quick Toolbar: Chụp ảnh (walk), Cửa popover, Bản đồ toggle (walk) */}
+        {!photoActive && (
+          <div
+            className={`pointer-events-none absolute top-2.5 right-2.5 z-10 flex items-start gap-1.5 md:top-3 ${rightOffset}`}
+          >
+            {mode === 'walk' && (
+              <button
+                type="button"
+                onClick={startPhoto}
+                title="Chụp ảnh chân thực góc đang xem"
+                aria-label="Chụp ảnh"
+                className="pointer-events-auto flex h-8 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)]"
+              >
+                <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="hidden sm:inline">Chụp ảnh</span>
+              </button>
+            )}
+
+            <div ref={doorsRef} className="pointer-events-auto relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNavOpen(false);
+                  setDoorsOpen((v) => !v);
+                }}
+                aria-expanded={doorsOpen}
+                title="Đóng/mở cửa"
+                aria-label="Cửa"
+                className={`flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-xs backdrop-blur-sm transition-colors ${
+                  doorsOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <DoorOpen className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cửa</span>
+              </button>
+
+              {doorsOpen && (
+                <div className="absolute top-full right-0 z-20 mt-1.5 flex w-44 flex-col gap-1 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={onToggleFold}
+                    className="rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                  >
+                    {foldOpen ? 'Đóng cửa xếp' : 'Mở cửa xếp'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleSlide}
+                    className="rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                  >
+                    {slideOpen ? 'Đóng cửa bếp' : 'Mở cửa bếp'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {mode === 'walk' && (
+              <button
+                type="button"
+                onClick={() => setMiniOpen((v) => !v)}
+                aria-pressed={miniOpen}
+                title="Ẩn/hiện bản đồ nhỏ"
+                aria-label="Bản đồ nhỏ"
+                className={`pointer-events-auto flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-xs backdrop-blur-sm transition-colors ${
+                  miniOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Bản đồ</span>
+              </button>
             )}
           </div>
         )}
@@ -496,20 +583,34 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
         {/* Subtle desktop hint */}
         {!photoActive && mode === 'walk' && !playbackHud.active && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[11px] text-[var(--mute)] shadow-xs lg:block">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[11px] text-[var(--mute)] shadow-xs xl:block">
             Arrow ↑/↓ đi · Arrow ←/→ xoay · WASD đi ngang · Kéo nhìn quanh
           </div>
         )}
 
-        {/* Minimap */}
-        {!photoActive && mode === 'walk' && (
-          <canvas
-            ref={miniRef}
-            title="Bấm lên bản đồ nhỏ để nhảy tới vị trí đó"
-            onClick={(e) => engineRef.current?.handleMinimapClick(e.clientX, e.clientY)}
-            className={`absolute ${mobileBottom} left-2.5 z-10 cursor-crosshair rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-sm md:bottom-3 md:left-3`}
-            style={{ maxWidth: 112, maxHeight: 140 }}
-          />
+        {/* Minimap + Sửa mặt bằng button */}
+        {!photoActive && mode === 'walk' && !playbackHud.active && (
+          <div
+            className={`pointer-events-none absolute ${mobileBottom} left-2.5 z-10 flex flex-col items-start gap-1.5 md:bottom-3 md:left-3`}
+          >
+            <button
+              type="button"
+              onClick={onEnterEdit}
+              className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Pencil className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Sửa mặt bằng</span>
+            </button>
+            <canvas
+              ref={miniRef}
+              title="Bấm lên bản đồ nhỏ để nhảy tới vị trí đó"
+              onClick={(e) => engineRef.current?.handleMinimapClick(e.clientX, e.clientY)}
+              className={`pointer-events-auto cursor-crosshair rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-sm ${
+                miniOpen ? 'block' : 'hidden'
+              }`}
+              style={{ maxWidth: 112, maxHeight: 140 }}
+            />
+          </div>
         )}
 
         {/* Route Playback Control Bar */}
@@ -593,61 +694,73 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Interactive Walk Navigation Pad */}
+        {/* Interactive Walk Navigation Pad (compact & collapsible) */}
         {!photoActive && mode === 'walk' && !playbackHud.active && (
           <div
             className={`absolute ${mobileBottom} right-2.5 z-10 flex flex-col items-end gap-1.5 md:bottom-3 ${rightOffset}`}
           >
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                {...bindPad('ql')}
-                aria-label="Xoay trái"
-                title="Xoay trái (← / Q)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <RotateCcw className="h-4 w-4" />
-              </button>
-              <button
-                {...bindPad('f')}
-                aria-label="Đi tới"
-                title="Đi tới (W / ↑)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <ChevronUp className="h-5 w-5" />
-              </button>
-              <button
-                {...bindPad('qr')}
-                aria-label="Xoay phải"
-                title="Xoay phải (→ / E)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <RotateCw className="h-4 w-4" />
-              </button>
-              <button
-                {...bindPad('l')}
-                aria-label="Sang trái"
-                title="Đi ngang trái (A)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button
-                {...bindPad('b')}
-                aria-label="Đi lùi"
-                title="Đi lùi (S / ↓)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <ChevronDown className="h-5 w-5" />
-              </button>
-              <button
-                {...bindPad('r')}
-                aria-label="Sang phải"
-                title="Đi ngang phải (D)"
-                className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)] shadow-xs hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            </div>
+            {padOpen && (
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  {...bindPad('ql')}
+                  aria-label="Xoay trái"
+                  title="Xoay trái (← / Q)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  {...bindPad('f')}
+                  aria-label="Đi tới"
+                  title="Đi tới (W / ↑)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <ChevronUp className="h-4 w-4" />
+                </button>
+                <button
+                  {...bindPad('qr')}
+                  aria-label="Xoay phải"
+                  title="Xoay phải (→ / E)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  {...bindPad('l')}
+                  aria-label="Sang trái"
+                  title="Đi ngang trái (A)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  {...bindPad('b')}
+                  aria-label="Đi lùi"
+                  title="Đi lùi (S / ↓)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+                <button
+                  {...bindPad('r')}
+                  aria-label="Sang phải"
+                  title="Đi ngang phải (D)"
+                  className="flex h-9 w-9 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/80 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setPadOpen((v) => !v)}
+              aria-pressed={padOpen}
+              title={padOpen ? 'Ẩn nút di chuyển' : 'Hiện nút di chuyển'}
+              className="flex h-8 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2 text-[11px] font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)]"
+            >
+              <Gamepad2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>{padOpen ? 'Ẩn phím' : 'Di chuyển'}</span>
+            </button>
           </div>
         )}
 

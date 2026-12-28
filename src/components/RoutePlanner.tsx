@@ -9,7 +9,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { bounds, cut, foot, levelsOf, SOLID } from '../core/plan';
-import { analyzeRoute, applyDetoursToRoute } from '../core/routes';
+import { analyzeRoute, applyDetoursToRoute, buildAutoTourRoute } from '../core/routes';
 import { resolvePlanStairs } from '../core/stairs';
 import type { Plan, RoutePoint, SavedRoute } from '../types/app';
 
@@ -303,7 +303,20 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
   const handleAutoDetour = () => {
     const fixed = applyDetoursToRoute(points, plan);
     setPoints(fixed);
-    setNote('Đã tự động vòng qua tường và đồ đạc bằng thuật toán A* (lưới 0,1 m).');
+    setNote('Đã tự điều chỉnh đường đi để tránh tường và đồ đạc.');
+  };
+
+  const handleAutoGenerate = () => {
+    const pts = buildAutoTourRoute(plan);
+    if (pts.length < 2) {
+      setNote('Chưa đủ không gian đi bộ để tự tạo lộ trình trên bản vẽ này.');
+      return;
+    }
+    setSelectedRouteId(null);
+    setRouteName('Lộ trình tự động');
+    setPoints(pts);
+    setLvIdx(pts[0]?.lvIdx ?? 0);
+    setNote(`Đã tự tạo lộ trình mượt gồm ${pts.length} điểm qua các phòng. Bấm Phát để xem ngay.`);
   };
 
   return (
@@ -369,7 +382,7 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
 
         {/* Legend */}
         <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-3 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[var(--mute)] shadow-xs">
-          <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Hợp lệ / A* vòng</span>
+          <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Hợp lệ / Tự tránh vật cản</span>
           <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-3 rounded bg-[#c92a2a]" /> Xuyên tường/đồ</span>
           <span className="flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-[#c4721d]" /> Đầu thang chuyển tầng</span>
         </div>
@@ -387,6 +400,15 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
           </span>
         </div>
 
+        <button
+          type="button"
+          onClick={handleAutoGenerate}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Tự tạo lộ trình
+        </button>
+
         <p className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--accent)]">
           {note}
         </p>
@@ -397,7 +419,7 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#c92a2a]/40 bg-red-50 py-2 text-xs font-semibold text-[#b42318] hover:bg-red-100"
           >
             <Wand2 className="h-3.5 w-3.5" />
-            Tìm đường vòng A* ({blockedCount} đoạn bị chắn)
+            Tự tìm đường vòng ({blockedCount} đoạn bị chắn)
           </button>
         )}
 
@@ -464,7 +486,7 @@ export const RoutePlanner: React.FC<RoutePlannerProps> = ({
 
           {!savedRoutes.length ? (
             <p className="text-[11px] text-[var(--mute)]">
-              Chưa có lộ trình nào. Vẽ đường rồi bấm Lưu (tự kèm khi xuất/nhập JSON).
+              Chưa có lộ trình nào. Vẽ đường hoặc bấm Tự tạo lộ trình rồi lưu (Tự lưu cùng bản vẽ).
             </p>
           ) : (
             <div className="space-y-1.5">

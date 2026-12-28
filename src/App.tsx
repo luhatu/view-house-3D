@@ -2,18 +2,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  Camera,
   ChevronDown,
   ChevronUp,
   Download,
+  FilePlus,
   FolderOpen,
   Home,
   Info,
   Moon,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
+  RefreshCw,
+  RotateCcw,
   Save,
-  Settings,
   Sun,
   Trash2,
   Upload,
@@ -23,7 +25,6 @@ import { FloorPlanEditor } from './components/FloorPlanEditor';
 import { ImportModal } from './components/ImportModal';
 import { NotesModal, type UnifiedPlanNote } from './components/NotesModal';
 import { RoutePlanner } from './components/RoutePlanner';
-import { StyleCompareModal } from './components/StyleCompareModal';
 import { StylePanel } from './components/StylePanel';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
 import { makeOptions } from './core/layoutGen';
@@ -281,6 +282,7 @@ export default function App() {
   const [dropActive, setDropActive] = useState(false);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const styleFileRef = useRef<HTMLInputElement | null>(null);
 
   // Layout generator state
   const [goal, setGoal] = useState('std');
@@ -297,7 +299,6 @@ export default function App() {
   const [bgAlpha, setBgAlpha] = useState(0.6);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
-  const [compareOpen, setCompareOpen] = useState(false);
   const [focusRect, setFocusRect] = useState<Rect | null>(null);
   const handleCaptureStyleSnapshot = useCallback(
     (pal: ReturnType<typeof computeEffectivePalette>, area: 'living' | 'kitchen' = 'living', w = 360, h = 225) =>
@@ -1157,18 +1158,6 @@ export default function App() {
         onUploadBg={(file) => handleUploadBg(file)}
         onRotateBg={handleRotateBg}
         onBgAlphaChange={setBgAlpha}
-        onNewPlan={() => {
-          clearOptions();
-          histRef.current.push(JSON.stringify(plan));
-          setCanUndo(true);
-          setBgsByLevel({});
-          setFocusRect(null);
-          setPlan({ name: 'Mới', ceil: 3, walls: [], openings: [], rooms: [], items: [] });
-          setSelected(null);
-          setWalkLevel(0);
-          setResetViewSignal((n) => n + 1);
-          setEditMessage('Bản trống. Tải ảnh nền, đặt tỷ lệ rồi bắt đầu vẽ.');
-        }}
         onConfirmAndBuild3D={() => {
           setFocusRect(null);
           setMode('orbit');
@@ -1181,13 +1170,10 @@ export default function App() {
         palette={palette}
         ui={ui}
         colorOverride={customColors[activeStyle.id]}
-        styleStatus={styleStatus}
         hasCar={hasCar}
         isImportedPlan={plan.isImported}
         night={night}
         planKey={`${plan.name || 'plan'}|${levelsOf(plan).length}`}
-        foldOpen={foldOpen}
-        slideOpen={slideOpen}
         currentLevel={curLevel(plan)}
         options={options}
         chosenOption={chosenOption}
@@ -1206,17 +1192,11 @@ export default function App() {
         }}
         onColorChange={handleColorChange}
         onResetColors={handleResetColors}
-        onToggleFold={() => setFoldOpen((v) => !v)}
-        onToggleSlide={() => setSlideOpen((v) => !v)}
-        onImportFiles={handleImportStyleFiles}
-        onReloadBuiltIn={() => reloadBuiltIn(false)}
-        onResetLibrary={handleResetLibrary}
         onGoalChange={setGoal}
         onGenerateOptions={handleGenerateOptions}
         onApplyOption={(idx) => applyOption(options, idx)}
         onRestoreOriginal={handleRestoreOriginal}
         onCaptureSnapshot={handleCaptureStyleSnapshot}
-        onOpenCompare={() => setCompareOpen(true)}
       />
     );
 
@@ -1260,6 +1240,27 @@ export default function App() {
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                   <span>Nhập bản vẽ / JSON…</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    clearOptions();
+                    histRef.current.push(JSON.stringify(plan));
+                    setCanUndo(true);
+                    setBgsByLevel({});
+                    setFocusRect(null);
+                    setPlan({ name: 'Mới', ceil: 3, walls: [], openings: [], rooms: [], items: [] });
+                    setSelected(null);
+                    setWalkLevel(0);
+                    setMode('edit');
+                    setDrawerOpen(true);
+                    setResetViewSignal((n) => n + 1);
+                    setEditMessage('Bản trống. Tải ảnh nền, đặt tỷ lệ rồi bắt đầu vẽ.');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  <FilePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Tạo bản trống</span>
                 </button>
                 <div className="my-1 border-t border-[var(--line)]" />
                 <div className="px-2.5 py-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
@@ -1374,20 +1375,18 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center: 4 Workspace Mode Tabs ONLY */}
+        {/* Center: 2 primary mode tabs ONLY (Đi bộ · Lộ trình) */}
         <nav className="order-3 flex w-full items-center gap-0.5 rounded-lg bg-[var(--surface-muted)] p-0.5 sm:order-2 sm:w-auto sm:p-1">
           {(
             [
               ['walk', 'Đi bộ'],
               ['route', 'Lộ trình'],
-              ['orbit', 'Toàn cảnh'],
-              ['edit', 'Sửa'],
             ] as [AppMode, string][]
           ).map(([m, lbl]) => (
             <button
               key={m}
               onClick={() => handleModeChange(m)}
-              className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-3 ${
+              className={`flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 ${
                 mode === m
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -1398,93 +1397,76 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Right: Lưu ý (n) · Chụp ảnh · Cài đặt ▾ · Drawer toggle */}
+        {/* Right: Ngày/Đêm · Lưu ý (only when >0) · ⋯ Thêm · Drawer toggle */}
         <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
           <button
             type="button"
-            onClick={() => setNotesModalOpen(true)}
-            title="Xem lưu ý, xung đột và giả định của bản vẽ"
-            className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors ${
-              highestNoteSeverity === 'error'
-                ? 'border-red-300 bg-red-50 text-[#b42318] hover:bg-red-100'
-                : highestNoteSeverity === 'warning'
-                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                  : highestNoteSeverity === 'info'
-                    ? 'border-[var(--line)] bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
-                    : 'border-[var(--line)] bg-white text-[var(--mute)] hover:bg-[var(--surface-muted)]'
-            }`}
+            onClick={() => setNight((v) => !v)}
+            title={night ? 'Chuyển sang ban ngày' : 'Chuyển sang ban đêm'}
+            aria-label={night ? 'Ban đêm' : 'Ban ngày'}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)]"
           >
-            {highestNoteSeverity === 'error' ? (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            ) : highestNoteSeverity === 'warning' ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <Info className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span className="tabular-nums">
-              <span className="hidden md:inline">Lưu ý </span>({unackedNotes.length})
-            </span>
+            {night ? <Moon className="h-3.5 w-3.5 text-indigo-600" /> : <Sun className="h-3.5 w-3.5 text-amber-500" />}
           </button>
 
-          <button
-            type="button"
-            disabled={photoActive}
-            onClick={() => {
-              if (mode !== 'walk') handleModeChange('walk');
-              setTimeout(() => viewportRef.current?.startPhoto(), 60);
-            }}
-            title="Chụp ảnh chân thực góc đang xem"
-            aria-label="Chụp ảnh"
-            className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
-          >
-            <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span className="hidden lg:inline">Chụp ảnh</span>
-          </button>
+          {unackedNotes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setNotesModalOpen(true)}
+              title="Xem lưu ý, xung đột và giả định của bản vẽ"
+              className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                highestNoteSeverity === 'error'
+                  ? 'border-red-300 bg-red-50 text-[#b42318] hover:bg-red-100'
+                  : highestNoteSeverity === 'warning'
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-[var(--line)] bg-[var(--surface-muted)] text-[var(--ink)] hover:bg-stone-200'
+              }`}
+            >
+              {highestNoteSeverity === 'error' ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              ) : highestNoteSeverity === 'warning' ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Info className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="tabular-nums">
+                <span className="hidden md:inline">Lưu ý </span>({unackedNotes.length})
+              </span>
+            </button>
+          )}
 
           <div ref={moreMenuRef} className="relative">
+            <input
+              ref={styleFileRef}
+              type="file"
+              accept=".json,application/json"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) handleImportStyleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
             <button
+              type="button"
               onClick={() => {
                 setProjectMenuOpen(false);
                 setMoreMenuOpen((v) => !v);
               }}
-              aria-label="Cài đặt"
+              aria-label="Thêm"
               aria-expanded={moreMenuOpen}
-              title="Cài đặt"
-              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+              title="Thêm"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
                 moreMenuOpen
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                   : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
               }`}
             >
-              <Settings className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Cài đặt</span>
+              <MoreHorizontal className="h-4 w-4" />
             </button>
 
             {moreMenuOpen && (
-              <div className="absolute top-full right-0 z-50 mt-1.5 w-52 space-y-2.5 rounded-xl border border-[var(--line)] bg-white p-2.5 shadow-lg">
-                <div>
-                  <div className="mb-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
-                    Ánh sáng
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
-                    <button
-                      onClick={() => setNight(false)}
-                      className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold ${
-                        !night ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
-                      }`}
-                    >
-                      <Sun className="h-3.5 w-3.5" /> Ngày
-                    </button>
-                    <button
-                      onClick={() => setNight(true)}
-                      className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold ${
-                        night ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
-                      }`}
-                    >
-                      <Moon className="h-3.5 w-3.5" /> Đêm
-                    </button>
-                  </div>
-                </div>
+              <div className="absolute top-full right-0 z-50 mt-1.5 w-60 space-y-2.5 rounded-xl border border-[var(--line)] bg-white p-2.5 shadow-lg">
                 <div>
                   <div className="mb-1 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
                     Đồ họa
@@ -1502,6 +1484,47 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="border-t border-[var(--line)] pt-2">
+                  <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                    Thư viện JSON phong cách
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => styleFileRef.current?.click()}
+                      className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-2 text-[10px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span className="whitespace-nowrap">Nạp JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => reloadBuiltIn(false)}
+                      className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-2 text-[10px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-[var(--mute)]" />
+                      <span className="whitespace-nowrap">Đọc lại</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetLibrary}
+                      className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-2 text-[10px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-[var(--mute)]" />
+                      <span className="whitespace-nowrap">Gốc</span>
+                    </button>
+                  </div>
+                  {styleStatus.message && (
+                    <p
+                      className={`mt-1.5 whitespace-pre-line text-[10px] leading-relaxed ${
+                        styleStatus.isError ? 'text-[#b42318]' : 'text-[var(--accent)]'
+                      }`}
+                    >
+                      {styleStatus.message}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -1541,12 +1564,10 @@ export default function App() {
           }}
           onSelectLevel={handleSelectLevel}
           onOrbitViewChange={setOrbitView}
-          onJumpRoom={(view, lvIdx) => {
-            if (mode !== 'walk') setMode('walk');
-            setDrawerOpen(false);
-            setMobileSheetOpen(false);
-            viewportRef.current?.goToRoom(view, lvIdx);
-          }}
+          onSwitchMode={handleModeChange}
+          onEnterEdit={() => handleModeChange('edit')}
+          onToggleFold={() => setFoldOpen((v) => !v)}
+          onToggleSlide={() => setSlideOpen((v) => !v)}
           onPhotoStateChange={setPhotoActive}
         />
 
@@ -1663,17 +1684,6 @@ export default function App() {
         onJump={handleJumpNote}
         onToggleAck={handleToggleNoteAck}
         onAckAll={handleAckAllNotes}
-      />
-
-      <StyleCompareModal
-        open={compareOpen}
-        styles={stylesList}
-        activeStyleId={activeStyle.id}
-        ui={ui}
-        night={night}
-        captureSnapshot={handleCaptureStyleSnapshot}
-        onSelectStyle={handleSelectStyle}
-        onClose={() => setCompareOpen(false)}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Columns2, FolderOpen, RefreshCw, RotateCcw, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, Sparkles } from 'lucide-react';
 import { accentPresets, computeEffectivePalette } from '../core/styles';
 import { bounds, cut, foot, SOLID } from '../core/plan';
 import type {
@@ -9,7 +9,6 @@ import type {
   InteriorStyle,
   LayoutOption,
   LevelPlan,
-  StyleStatus,
   Tone,
   UiPrefs,
 } from '../types/app';
@@ -26,13 +25,10 @@ interface StylePanelProps {
   palette: EffectivePalette;
   ui: UiPrefs;
   colorOverride?: ColorOverride;
-  styleStatus: StyleStatus;
   hasCar: boolean;
   isImportedPlan?: boolean;
   night?: boolean;
   planKey?: string;
-  foldOpen: boolean;
-  slideOpen: boolean;
   currentLevel: LevelPlan;
   options: LayoutOption[];
   chosenOption: number;
@@ -42,11 +38,6 @@ interface StylePanelProps {
   onUiChange: (patch: Partial<UiPrefs>) => void;
   onColorChange: (key: keyof ColorOverride, hex: string) => void;
   onResetColors: () => void;
-  onToggleFold: () => void;
-  onToggleSlide: () => void;
-  onImportFiles: (files: FileList) => void;
-  onReloadBuiltIn: () => void;
-  onResetLibrary: () => void;
   onGoalChange: (goal: string) => void;
   onGenerateOptions: () => void;
   onApplyOption: (idx: number) => void;
@@ -57,7 +48,6 @@ interface StylePanelProps {
     width?: number,
     height?: number,
   ) => string | null;
-  onOpenCompare?: () => void;
 }
 
 const OptionThumb: React.FC<{ lv: LevelPlan; items: LayoutOption['items'] }> = ({ lv, items }) => {
@@ -106,13 +96,10 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   palette,
   ui,
   colorOverride,
-  styleStatus,
   hasCar,
   isImportedPlan,
   night = false,
   planKey = '',
-  foldOpen,
-  slideOpen,
   currentLevel,
   options,
   chosenOption,
@@ -122,22 +109,15 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   onUiChange,
   onColorChange,
   onResetColors,
-  onToggleFold,
-  onToggleSlide,
-  onImportFiles,
-  onReloadBuiltIn,
-  onResetLibrary,
   onGoalChange,
   onGenerateOptions,
   onApplyOption,
   onRestoreOriginal,
   onCaptureSnapshot,
-  onOpenCompare,
 }) => {
   const [tab, setTab] = useState<'style' | 'layout'>('style');
-  const [advOpen, setAdvOpen] = useState(false);
+  const [tuneOpen, setTuneOpen] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const cachePrefix = `${planKey}|${ui.tone}|${ui.spaceSaving ? 1 : 0}|${night ? 1 : 0}`;
 
   // Lazily generate one same-angle thumbnail per frame so UI stays responsive
@@ -153,7 +133,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       const st = queue[idx];
       const key = `${cachePrefix}|${st.id}`;
       const pal = computeEffectivePalette(st, { ...ui, accentIdx: 0 });
-      const url = onCaptureSnapshot(pal, 'living', 280, 175);
+      const url = onCaptureSnapshot(pal, 'living', 280, 140);
       if (url && !cancelled) {
         setThumbs((prev) => (prev[key] === url ? prev : { ...prev, [key]: url }));
       }
@@ -168,28 +148,19 @@ export const StylePanel: React.FC<StylePanelProps> = ({
     };
   }, [styles, cachePrefix, tab, onCaptureSnapshot, ui.tone, ui.spaceSaving, night]);
 
-  const q = (ui.search || '').trim().toLowerCase();
-  const filteredStyles = useMemo(
-    () =>
-      q
-        ? styles.filter((s) => s.name.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q))
-        : styles,
-    [styles, q],
-  );
-
   const groupedSections = useMemo(() => {
     const used = new Set<string>();
     const sections = STYLE_GROUPS.map((grp) => {
       const items = grp.ids
-        .map((id) => filteredStyles.find((s) => s.id === id))
+        .map((id) => styles.find((s) => s.id === id))
         .filter((x): x is InteriorStyle => Boolean(x));
       items.forEach((it) => used.add(it.id));
       return { id: grp.id, title: grp.title, items };
     }).filter((sec) => sec.items.length > 0);
-    const others = filteredStyles.filter((s) => !used.has(s.id));
+    const others = styles.filter((s) => !used.has(s.id));
     if (others.length) sections.push({ id: 'other', title: 'Phong cách khác', items: others });
     return sections;
-  }, [filteredStyles]);
+  }, [styles]);
 
   const presets = accentPresets(activeStyle.colors.accent);
   const notes = [...(activeStyle.layout?.notes || []), ...(activeStyle.can_bo_sung || [])];
@@ -221,38 +192,13 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       </div>
 
       {tab === 'style' ? (
-        <div className="mt-3 space-y-4">
+        <div className="mt-3 space-y-3">
           {/* Style List */}
           <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-baseline gap-1.5">
-                <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
-                <span className="tabular-nums text-[10px] text-[var(--mute)]">{styles.length}</span>
-              </div>
-              {onOpenCompare && styles.length >= 2 && (
-                <button
-                  type="button"
-                  onClick={onOpenCompare}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-[11px] font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                >
-                  <Columns2 className="h-3 w-3" />
-                  So sánh
-                </button>
-              )}
+            <div className="mb-2 flex items-baseline gap-1.5">
+              <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
+              <span className="tabular-nums text-[10px] text-[var(--mute)]">{styles.length}</span>
             </div>
-
-            {styles.length > 8 && (
-              <div className="relative mb-2.5">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mute)]" />
-                <input
-                  type="search"
-                  value={ui.search}
-                  onChange={(e) => onUiChange({ search: e.target.value })}
-                  placeholder="Tìm phong cách…"
-                  className="w-full rounded-lg border border-[var(--line)] bg-white py-1.5 pr-3 pl-8 text-xs outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-            )}
 
             <div className="space-y-3">
               {groupedSections.map((sec) => (
@@ -260,7 +206,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                   <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
                     {sec.title}
                   </div>
-                  <div className="grid grid-cols-1 gap-2">
+                  <div className="grid grid-cols-1 gap-1.5">
                     {sec.items.map((s) => {
                       const active = s.id === activeStyle.id;
                       const thumbUrl = thumbs[`${cachePrefix}|${s.id}`];
@@ -269,13 +215,13 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                           key={s.id}
                           type="button"
                           onClick={() => onSelectStyle(s.id)}
-                          className={`group flex w-full flex-col overflow-hidden rounded-xl border text-left transition-colors ${
+                          className={`group flex w-full flex-col overflow-hidden rounded-lg border text-left transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/30'
                               : 'border-[var(--line)] bg-white hover:border-[var(--accent)]/50 hover:bg-[var(--surface-muted)]/40'
                           }`}
                         >
-                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--surface-muted)]">
+                          <div className="relative aspect-[21/9] max-h-[108px] w-full overflow-hidden bg-[var(--surface-muted)]">
                             {thumbUrl ? (
                               <img
                                 src={thumbUrl}
@@ -284,7 +230,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                               />
                             ) : (
                               <div className="flex h-full w-full flex-col items-center justify-center gap-1">
-                                <div className="flex h-3 w-20 overflow-hidden rounded-full border border-black/10">
+                                <div className="flex h-2.5 w-16 overflow-hidden rounded-full border border-black/10">
                                   <span className="flex-1" style={{ background: s.colors.wall }} />
                                   <span className="flex-1" style={{ background: s.colors.floor }} />
                                   <span className="flex-1" style={{ background: s.colors.sofa }} />
@@ -293,22 +239,22 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                               </div>
                             )}
                           </div>
-                          <div className="space-y-0.5 px-2.5 py-2">
+                          <div className="space-y-0.5 px-2 py-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                              <span className="truncate text-xs font-semibold text-[var(--ink)]">
                                 {s.name}
                               </span>
                               <span className="flex shrink-0 items-center gap-0.5">
                                 {[s.colors.wall, s.colors.wood, s.colors.sofa, s.colors.accent].map((hex, i) => (
                                   <i
                                     key={i}
-                                    className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+                                    className="inline-block h-2 w-2 rounded-full border border-black/15"
                                     style={{ background: hex }}
                                   />
                                 ))}
                               </span>
                             </div>
-                            <p className="line-clamp-2 text-[11px] leading-snug text-[var(--mute)]">
+                            <p className="line-clamp-1 text-[10px] leading-snug text-[var(--mute)]">
                               {s.desc}
                             </p>
                           </div>
@@ -329,217 +275,161 @@ export const StylePanel: React.FC<StylePanelProps> = ({
             )}
           </div>
 
-          <hr className="border-[var(--line)]" />
-
-          {/* Quick Controls: Tone / Accent / Density */}
-          <div className="space-y-3">
-            <div>
-              <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">Tông màu</h3>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
-                {(
-                  [
-                    ['light', 'Sáng'],
-                    ['mid', 'Vừa'],
-                    ['dark', 'Trầm'],
-                  ] as [Tone, string][]
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    onClick={() => onUiChange({ tone: k })}
-                    className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
-                      ui.tone === k
-                        ? 'bg-white text-[var(--ink)] shadow-xs'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-xs font-semibold text-[var(--mute)]">Màu nhấn</h3>
-              <div className="flex items-center gap-2">
-                {presets.map((hex, i) => {
-                  const isActive = ui.accentIdx === i && !colorOverride?.accent;
-                  return (
-                    <button
-                      key={i}
-                      onClick={() => onUiChange({ accentIdx: i })}
-                      title={`Màu nhấn ${i + 1}`}
-                      aria-label={`Màu nhấn ${i + 1}`}
-                      className={`h-7 w-7 rounded-full border transition-transform ${
-                        isActive
-                          ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
-                          : 'border-black/20 hover:scale-105'
-                      }`}
-                      style={{ background: hex }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">Mật độ đồ</h3>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
-                {(
-                  [
-                    ['it', 'Ít'],
-                    ['vua', 'Vừa'],
-                    ['nhieu', 'Đủ'],
-                  ] as [Density, string][]
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    onClick={() => onUiChange({ density: k })}
-                    className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
-                      ui.density === k
-                        ? 'bg-white text-[var(--ink)] shadow-xs'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Auto-decor toggle */}
-            <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
-              <div>
-                <div className="text-xs font-medium text-[var(--ink)]">Trang trí tự động</div>
-                <div className="text-[11px] text-[var(--mute)]">
-                  {isImportedPlan
-                    ? 'Tắt tự động cho bản vẽ JSON nhập vào'
-                    : 'Thêm cây xanh/vách lá tránh cửa ≥ 0,9 m'}
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(ui.autoDecor && !isImportedPlan)}
-                disabled={Boolean(isImportedPlan)}
-                onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
-                className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
-              />
-            </label>
-
-            {/* Space-saving toggle (giường gấp âm tủ, kệ đèn LED, sofa giường) */}
-            <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
-              <div>
-                <div className="text-xs font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
-                <div className="text-[11px] text-[var(--mute)]">
-                  Giường gấp âm tủ, kệ đèn LED, sofa giường (dùng với mọi phong cách)
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(ui.spaceSaving)}
-                onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
-                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
-              />
-            </label>
-
-            {/* Car paint swatches when plan includes a car */}
-            {hasCar && (
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-semibold text-[var(--mute)]">Màu ô tô</h3>
-                <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    ['#d6dde5', 'Bạc'],
-                    ['#f4f5f7', 'Trắng'],
-                    ['#4a5c72', 'Xanh xám'],
-                    ['#8c2d2d', 'Đỏ đô'],
-                    ['#5e6e58', 'Xanh rêu'],
-                    ['#2c3035', 'Đen'],
-                  ].map(([hex, label]) => {
-                    const active = (ui.carColor || '#d6dde5').toLowerCase() === hex.toLowerCase();
-                    return (
-                      <button
-                        key={hex}
-                        type="button"
-                        onClick={() => onUiChange({ carColor: hex })}
-                        title={label}
-                        aria-label={`Màu xe ${label}`}
-                        className={`h-6 w-6 rounded-full border transition-transform ${
-                          active
-                            ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
-                            : 'border-black/20 hover:scale-105'
-                        }`}
-                        style={{ background: hex }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <hr className="border-[var(--line)]" />
-
-          {/* JSON Library */}
-          <div>
-            <h3 className="mb-2 text-xs font-semibold text-[var(--mute)]">Thư viện JSON</h3>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".json,application/json"
-              multiple
-              hidden
-              onChange={(e) => {
-                if (e.target.files?.length) onImportFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                onClick={() => fileRef.current?.click()}
-                className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-2 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span className="whitespace-nowrap">Nạp phong cách</span>
-              </button>
-              <button
-                onClick={onReloadBuiltIn}
-                className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-2 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-              >
-                <RefreshCw className="h-3.5 w-3.5 text-[var(--mute)]" />
-                <span className="whitespace-nowrap">Đọc lại</span>
-              </button>
-              <button
-                onClick={onResetLibrary}
-                className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-2 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-[var(--mute)]" />
-                <span className="whitespace-nowrap">Gốc</span>
-              </button>
-            </div>
-            {styleStatus.message && (
-              <p
-                className={`mt-2 whitespace-pre-line text-[11px] leading-relaxed ${
-                  styleStatus.isError ? 'text-[#b42318]' : 'text-[var(--accent)]'
-                }`}
-              >
-                {styleStatus.message}
-              </p>
-            )}
-          </div>
-
-          {/* Collapsible Advanced */}
+          {/* Collapsible Tuning Controls */}
           <div className="border-t border-[var(--line)] pt-2">
             <button
               type="button"
-              onClick={() => setAdvOpen((v) => !v)}
-              className="flex w-full items-center justify-between py-1 text-xs font-semibold text-[var(--mute)] hover:text-[var(--ink)]"
+              onClick={() => setTuneOpen((v) => !v)}
+              aria-expanded={tuneOpen}
+              className="flex w-full items-center justify-between py-1 text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
             >
-              <span>Nâng cao (màu chi tiết &amp; cửa)</span>
+              <span>Tinh chỉnh màu &amp; đồ</span>
               <ChevronDown
-                className={`h-4 w-4 transition-transform ${advOpen ? 'rotate-180' : ''}`}
+                className={`h-4 w-4 text-[var(--mute)] transition-transform ${tuneOpen ? 'rotate-180' : ''}`}
               />
             </button>
-            {advOpen && (
+
+            {tuneOpen && (
               <div className="mt-2.5 space-y-3">
+                <div>
+                  <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">Tông màu</h3>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+                    {(
+                      [
+                        ['light', 'Sáng'],
+                        ['mid', 'Vừa'],
+                        ['dark', 'Trầm'],
+                      ] as [Tone, string][]
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        onClick={() => onUiChange({ tone: k })}
+                        className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                          ui.tone === k
+                            ? 'bg-white text-[var(--ink)] shadow-xs'
+                            : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs font-semibold text-[var(--mute)]">Màu nhấn</h3>
+                  <div className="flex items-center gap-2">
+                    {presets.map((hex, i) => {
+                      const isActive = ui.accentIdx === i && !colorOverride?.accent;
+                      return (
+                        <button
+                          key={i}
+                          onClick={() => onUiChange({ accentIdx: i })}
+                          title={`Màu nhấn ${i + 1}`}
+                          aria-label={`Màu nhấn ${i + 1}`}
+                          className={`h-7 w-7 rounded-full border transition-transform ${
+                            isActive
+                              ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
+                              : 'border-black/20 hover:scale-105'
+                          }`}
+                          style={{ background: hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">Mật độ đồ</h3>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+                    {(
+                      [
+                        ['it', 'Ít'],
+                        ['vua', 'Vừa'],
+                        ['nhieu', 'Đủ'],
+                      ] as [Density, string][]
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        onClick={() => onUiChange({ density: k })}
+                        className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                          ui.density === k
+                            ? 'bg-white text-[var(--ink)] shadow-xs'
+                            : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--ink)]">Trang trí tự động</div>
+                    <div className="text-[11px] text-[var(--mute)]">
+                      {isImportedPlan
+                        ? 'Tắt tự động cho bản vẽ JSON nhập vào'
+                        : 'Thêm cây xanh/vách lá tránh cửa ≥ 0,9 m'}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ui.autoDecor && !isImportedPlan)}
+                    disabled={Boolean(isImportedPlan)}
+                    onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
+                    <div className="text-[11px] text-[var(--mute)]">
+                      Giường gấp âm tủ, kệ đèn LED, sofa giường
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ui.spaceSaving)}
+                    onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                  />
+                </label>
+
+                {hasCar && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-xs font-semibold text-[var(--mute)]">Màu ô tô</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[
+                        ['#d6dde5', 'Bạc'],
+                        ['#f4f5f7', 'Trắng'],
+                        ['#4a5c72', 'Xanh xám'],
+                        ['#8c2d2d', 'Đỏ đô'],
+                        ['#5e6e58', 'Xanh rêu'],
+                        ['#2c3035', 'Đen'],
+                      ].map(([hex, label]) => {
+                        const active = (ui.carColor || '#d6dde5').toLowerCase() === hex.toLowerCase();
+                        return (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => onUiChange({ carColor: hex })}
+                            title={label}
+                            aria-label={`Màu xe ${label}`}
+                            className={`h-6 w-6 rounded-full border transition-transform ${
+                              active
+                                ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
+                                : 'border-black/20 hover:scale-105'
+                            }`}
+                            style={{ background: hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
@@ -562,26 +452,13 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                     </label>
                   ))}
                 </div>
+
                 <button
                   onClick={onResetColors}
                   className="w-full rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                 >
                   Về màu gốc của phong cách
                 </button>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={onToggleFold}
-                    className="rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                  >
-                    {foldOpen ? 'Đóng cửa xếp' : 'Mở cửa xếp'}
-                  </button>
-                  <button
-                    onClick={onToggleSlide}
-                    className="rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                  >
-                    {slideOpen ? 'Đóng cửa bếp' : 'Mở cửa bếp'}
-                  </button>
-                </div>
               </div>
             )}
           </div>

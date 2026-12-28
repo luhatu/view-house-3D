@@ -1,5 +1,5 @@
 import type { Plan, Rect, RoutePoint, SavedRoute } from '../types/app';
-import { bounds, cut, foot, levelFloorY, levelsOf, SOLID } from './plan';
+import { bounds, cut, foot, levelFloorY, levelsOf, SOLID, useOf } from './plan';
 import { resolvePlanStairs, sampleStairAt } from './stairs';
 
 export const PLAYBACK_EYE_Y = 1.55;
@@ -504,4 +504,374 @@ export function samplePlaybackAt(
     lvIdx: t < 0.5 ? a.lvIdx : b.lvIdx,
     progress: pb.totalLen > 1e-4 ? s / pb.totalLen : 0,
   };
+}
+
+function shouldSkipRoomForTour(name: string, rect: Rect): boolean {
+  const area = (rect.x1 - rect.x0) * (rect.z1 - rect.z0);
+  if (area < 0.75) return true;
+  const low = name.toLowerCase();
+  return /giếng trời|khoảng trống|chưa rõ|hố thang|thông tầng|cầu thang|tum thang|skylight|void/.test(low);
+}
+
+function pickBestWalkableInRect(
+  grid: WalkGrid,
+  rect: Rect,
+  targetX: number,
+  targetZ: number,
+): [number, number] | null {
+  const pad = 0.22;
+  const xMin = rect.x0 + pad < rect.x1 - pad ? rect.x0 + pad : rect.x0;
+  const xMax = rect.x0 + pad < rect.x1 - pad ? rect.x1 - pad : rect.x1;
+  const zMin = rect.z0 + pad < rect.z1 - pad ? rect.z0 + pad : rect.z0;
+  const zMax = rect.z0 + pad < rect.z1 - pad ? rect.z1 - pad : rect.z1;
+
+  const c0 = Math.max(0, Math.floor((xMin - grid.x0) / grid.res));
+  const c1 = Math.min(grid.cols - 1, Math.ceil((xMax - grid.x0) / grid.res));
+  const r0 = Math.max(0, Math.floor((zMin - grid.z0) / grid.res));
+  const r1 = Math.min(grid.rows - 1, Math.ceil((zMax - grid.z0) / grid.res));
+
+  const clearanceScore = (c: number, r: number): number => {
+    let score = 0;
+    for (let rad = 1; rad <= 3; rad++) {
+      let ok = true;
+      for (let dr = -rad; dr <= rad && ok; dr++) {
+        for (let dc = -rad; dc <= rad && ok; dc++) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nc < 0 || nr >= grid.rows || nc >= grid.cols || grid.blocked[nr * grid.cols + nc]) {
+            ok = false;
+          }
+        }
+      }
+      if (ok) score += 1;
+      else break;
+    }
+    return score;
+  };
+
+  let best: [number, number] | null = null;
+  let bestCost = Infinity;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (grid.blocked[r * grid.cols + c]) continue;
+      const wx = grid.x0 + (c + 0.5) * grid.res;
+      const wz = grid.z0 + (r + 0.5) * grid.res;
+      const dist = Math.hypot(wx - targetX, wz - targetZ);
+      const clr = clearanceScore(c, r);
+      // Prefer points near room center that also have comfortable clearance from walls/furniture
+      const cost = dist - clr * 0.28;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = [+wx.toFixed(2), +wz.toFixed(2)];
+      }
+    }
+  }
+  return best;
+}
+
+function pathLength(pts: [number, number][]): number {
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) {
+    len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  }
+  return len;
+}
+
+function smoothAndResampleFlat(
+  lvIdx: number,
+  plan: Plan,
+  raw: [number, number][],
+  step = 0.72,
+): [number, number][] {
+  if (raw.length < 2) return raw;
+  // Remove near-duplicate vertices first
+  const dedup: [number, number][] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = dedup[dedup.length - 1];
+    if (Math.hypot(raw[i][0] - prev[0], raw[i][1] - prev[1]) >= 0.08) {
+      dedup.push(raw[i]);
+    }
+  }
+  if (dedup.length < 2) return dedup;
+
+  // One gentle safe Chaikin corner-rounding pass (only accept if collision-free)
+  let work = dedup;
+  if (work.length >= 3) {
+    const smoothed: [number, number][] = [work[0]];
+    for (let i = 0; i < work.length - 1; i++) {
+      const a = work[i];
+      const b = work[i + 1];
+      const q: [number, number] = [+(a[0] * 0.75 + b[0] * 0.25).toFixed(3), +(a[1] * 0.75 + b[1] * 0.25).toFixed(3)];
+      const r: [number, number] = [+(a[0] * 0.25 + b[0] * 0.75).toFixed(3), +(a[1] * 0.25 + b[1] * 0.75).toFixed(3)];
+      if (i > 0 && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], q[0], q[1])) {
+        smoothed.push(q);
+      }
+      if (i < work.length - 2 && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], r[0], r[1])) {
+        smoothed.push(r);
+      }
+    }
+    const last = work[work.length - 1];
+    if (!segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], last[0], last[1])) {
+      smoothed.push(last);
+      work = smoothed;
+    }
+  }
+
+  // Uniform arc-length resampling along each valid segment, preserving corners so we never cut walls/furniture
+  const out: [number, number][] = [work[0]];
+  for (let i = 1; i < work.length; i++) {
+    const a = work[i - 1];
+    const b = work[i];
+    const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (segLen < 0.08) continue;
+    const prev = out[out.length - 1];
+    if (segLen <= step * 1.15) {
+      if (Math.hypot(b[0] - prev[0], b[1] - prev[1]) >= 0.2 || i === work.length - 1) {
+        out.push([+b[0].toFixed(2), +b[1].toFixed(2)]);
+      }
+      continue;
+    }
+    const n = Math.ceil(segLen / step);
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      const px = +(a[0] + (b[0] - a[0]) * t).toFixed(2);
+      const pz = +(a[1] + (b[1] - a[1]) * t).toFixed(2);
+      const curPrev = out[out.length - 1];
+      if (!segmentBlocked(lvIdx, plan, curPrev[0], curPrev[1], px, pz)) {
+        out.push([px, pz]);
+      } else {
+        // Fall back to unrounded coordinate if 2-decimal rounding grazes an obstacle
+        out.push([+(a[0] + (b[0] - a[0]) * t).toFixed(3), +(a[1] + (b[1] - a[1]) * t).toFixed(3)]);
+      }
+    }
+  }
+
+  // Ensure the exact start/end vertices match raw[0]/raw[last] cleanly
+  const finalOut: [number, number][] = [out[0]];
+  for (let i = 1; i < out.length; i++) {
+    const a = finalOut[finalOut.length - 1];
+    const b = out[i];
+    if (segmentBlocked(lvIdx, plan, a[0], a[1], b[0], b[1])) {
+      const fix = findDetourAStar(lvIdx, plan, a[0], a[1], b[0], b[1]);
+      if (fix && fix.length >= 2) {
+        for (let k = 1; k < fix.length; k++) finalOut.push(fix[k]);
+        continue;
+      }
+    }
+    finalOut.push(b);
+  }
+  return finalOut;
+}
+
+/**
+ * Generates a universal, deterministic, smooth multi-level tour route for ANY floorplan:
+ * - Collects the cleanest walkable center point of each reachable room (skipping voids/skylights/shafts).
+ * - Orders waypoints on each floor by real A* walking distance (nearest-neighbor + 2-opt refinement).
+ * - Connects multiple floors seamlessly along the nearest compiled staircase endpoints.
+ * - Smooths turns safely without clipping walls and resamples evenly for steady playback speed.
+ */
+export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
+  const ls = levelsOf(plan);
+  if (!ls.length) return [];
+  const stairs = resolvePlanStairs(plan);
+  const grids = ls.map((_, i) => buildWalkGrid(i, plan, GRID_RES));
+
+  const collectRoomWaypoints = (lvIdx: number): { x: number; z: number; isEntry: boolean; area: number }[] => {
+    const lv = ls[lvIdx];
+    const grid = grids[lvIdx];
+    const byName = new Map<string, { x: number; z: number; isEntry: boolean; area: number }>();
+
+    const doorOpenings = lv.openings.filter(
+      (o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold',
+    );
+    const b = bounds(plan, lv);
+
+    for (const r of lv.rooms) {
+      if (shouldSkipRoomForTour(r.name, r)) continue;
+      const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+      const prev = byName.get(r.name);
+      if (prev && prev.area >= area) continue;
+
+      const cx = (r.x0 + r.x1) / 2;
+      const cz = (r.z0 + r.z1) / 2;
+      const pt = pickBestWalkableInRect(grid, r, cx, cz);
+      if (!pt) continue;
+
+      const rUse = useOf(r);
+      const nearExteriorDoor = doorOpenings.some((o) => {
+        const ox = (o.x0 + o.x1) / 2;
+        const oz = (o.z0 + o.z1) / 2;
+        const onOuter = Math.abs(ox - b.x0) < 0.45 || Math.abs(ox - b.x1) < 0.45 || Math.abs(oz - b.z0) < 0.45 || Math.abs(oz - b.z1) < 0.45;
+        return onOuter && ox >= r.x0 - 0.35 && ox <= r.x1 + 0.35 && oz >= r.z0 - 0.35 && oz <= r.z1 + 0.35;
+      });
+      byName.set(r.name, {
+        x: pt[0],
+        z: pt[1],
+        isEntry: rUse === 'entry' || nearExteriorDoor,
+        area,
+      });
+    }
+    return [...byName.values()];
+  };
+
+  const pairDist = (
+    lvIdx: number,
+    a: [number, number],
+    b: [number, number],
+    cache: Map<string, [number, number][] | null>,
+  ): { dist: number; path: [number, number][] | null } => {
+    const k = `${a[0]},${a[1]}->${b[0]},${b[1]}`;
+    const kr = `${b[0]},${b[1]}->${a[0]},${a[1]}`;
+    let p: [number, number][] | null | undefined = cache.get(k);
+    if (p === undefined) {
+      const rev = cache.get(kr);
+      if (rev !== undefined) {
+        p = rev ? [...rev].reverse() : null;
+      } else {
+        if (!segmentBlocked(lvIdx, plan, a[0], a[1], b[0], b[1])) {
+          p = [a, b];
+        } else {
+          p = findDetourAStar(lvIdx, plan, a[0], a[1], b[0], b[1], grids[lvIdx]);
+        }
+      }
+      cache.set(k, p);
+    }
+    return { dist: p ? pathLength(p) : Infinity, path: p };
+  };
+
+  const orderFloorPoints = (
+    lvIdx: number,
+    startPt: [number, number],
+    targets: [number, number][],
+    cache: Map<string, [number, number][] | null>,
+  ): [number, number][] => {
+    // Keep only targets reachable from startPt
+    const reachable = targets.filter((t) => {
+      if (Math.hypot(t[0] - startPt[0], t[1] - startPt[1]) < 0.35) return false;
+      return Number.isFinite(pairDist(lvIdx, startPt, t, cache).dist);
+    });
+    if (!reachable.length) return [startPt];
+
+    // Nearest-neighbor greedy open path
+    const route: [number, number][] = [startPt];
+    const used = new Array(reachable.length).fill(false);
+    let cur = startPt;
+    for (let step = 0; step < reachable.length; step++) {
+      let bestIdx = -1;
+      let bestD = Infinity;
+      for (let i = 0; i < reachable.length; i++) {
+        if (used[i]) continue;
+        const d = pairDist(lvIdx, cur, reachable[i], cache).dist;
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) break;
+      used[bestIdx] = true;
+      cur = reachable[bestIdx];
+      route.push(cur);
+    }
+
+    // 2-opt local optimization for shortest open tour (never crosses back unnecessarily)
+    if (route.length >= 4) {
+      let improved = true;
+      let guard = 0;
+      while (improved && guard++ < 16) {
+        improved = false;
+        for (let i = 1; i < route.length - 1; i++) {
+          for (let j = i + 1; j < route.length; j++) {
+            const dBefore =
+              pairDist(lvIdx, route[i - 1], route[i], cache).dist +
+              (j + 1 < route.length ? pairDist(lvIdx, route[j], route[j + 1], cache).dist : 0);
+            const dAfter =
+              pairDist(lvIdx, route[i - 1], route[j], cache).dist +
+              (j + 1 < route.length ? pairDist(lvIdx, route[i], route[j + 1], cache).dist : 0);
+            if (dAfter + 0.05 < dBefore) {
+              const rev = route.slice(i, j + 1).reverse();
+              route.splice(i, rev.length, ...rev);
+              improved = true;
+            }
+          }
+        }
+      }
+    }
+    return route;
+  };
+
+  const result: RoutePoint[] = [];
+  const visitedLevels = new Set<number>();
+  let curLv = 0;
+  let arrivalPt: [number, number] | null = null;
+  let arrivalStairId: string | undefined;
+
+  while (curLv >= 0 && curLv < ls.length && !visitedLevels.has(curLv)) {
+    visitedLevels.add(curLv);
+    const cache = new Map<string, [number, number][] | null>();
+    const wps = collectRoomWaypoints(curLv);
+
+    let startPt: [number, number] | null = arrivalPt;
+    if (!startPt) {
+      const entry = wps.find((w) => w.isEntry) || wps[0];
+      if (entry) startPt = [entry.x, entry.z];
+    }
+
+    if (startPt) {
+      const targets: [number, number][] = wps.map((w) => [w.x, w.z]);
+      const ordered = orderFloorPoints(curLv, startPt, targets, cache);
+
+      // Build flat path across all ordered waypoints on this floor
+      let flatRaw: [number, number][] = [ordered[0]];
+      for (let i = 0; i < ordered.length - 1; i++) {
+        const seg = pairDist(curLv, ordered[i], ordered[i + 1], cache).path;
+        if (seg && seg.length >= 2) {
+          flatRaw.push(...seg.slice(1));
+        }
+      }
+
+      // Check for a stair leading to an unvisited floor
+      const nextStair = stairs.find(
+        (st) =>
+          (st.fromIdx === curLv && !visitedLevels.has(st.toIdx)) ||
+          (st.toIdx === curLv && !visitedLevels.has(st.fromIdx)),
+      );
+
+      let stairExitPt: [number, number] | null = null;
+      let nextLv = -1;
+      let nextArrival: [number, number] | null = null;
+      if (nextStair) {
+        const goingUp = nextStair.fromIdx === curLv;
+        stairExitPt = goingUp ? nextStair.path[0] : nextStair.path[nextStair.path.length - 1];
+        nextArrival = goingUp ? nextStair.path[nextStair.path.length - 1] : nextStair.path[0];
+        nextLv = goingUp ? nextStair.toIdx : nextStair.fromIdx;
+
+        // Walk cleanly from last room waypoint to stair entry
+        const lastFlat = flatRaw[flatRaw.length - 1];
+        const toStair = pairDist(curLv, lastFlat, stairExitPt, cache).path;
+        if (toStair && toStair.length >= 2) {
+          flatRaw.push(...toStair.slice(1));
+        } else if (Math.hypot(lastFlat[0] - stairExitPt[0], lastFlat[1] - stairExitPt[1]) > 0.15) {
+          flatRaw.push(stairExitPt);
+        }
+      }
+
+      const smoothPts = smoothAndResampleFlat(curLv, plan, flatRaw, 0.72);
+      smoothPts.forEach((p, idx) => {
+        const rp: RoutePoint = { lvIdx: curLv, x: p[0], z: p[1] };
+        if (idx === 0 && arrivalStairId) rp.stairId = arrivalStairId;
+        if (idx === smoothPts.length - 1 && nextStair) rp.stairId = nextStair.id;
+        result.push(rp);
+      });
+
+      if (nextStair && nextArrival && nextLv >= 0) {
+        curLv = nextLv;
+        arrivalPt = nextArrival;
+        arrivalStairId = nextStair.id;
+        continue;
+      }
+    }
+    break;
+  }
+
+  return result;
 }
