@@ -694,9 +694,8 @@ export function buildExtraProp(
 }
 
 /**
- * Builds the outdoor ground context around the house (pavers, sidewalk, curb, street,
- * subtle neighboring lot massing blocks fading into fog) so the building is grounded
- * rather than floating in an empty void.
+ * Builds a clean flat ground plane beneath the house so shadows stay grounded
+ * with zero neighboring blocks or obstacles obstructing doors or sightlines.
  */
 export function buildSurroundings(
   root: THREE.Group,
@@ -705,44 +704,10 @@ export function buildSurroundings(
   night: boolean,
 ): void {
   const cx = (bAll.x0 + bAll.x1) / 2;
-  const lotW = Math.max(8, bAll.x1 - bAll.x0);
-  const frontZ = bAll.z1;
-
-  // Vast subtle terrain plane extending far toward horizon fog
-  const terrainMat = pool.mat(night ? '#1f232c' : '#c6c9c2', { roughness: 0.96 });
-  const terrain = box(root, 120, 0.04, 120, terrainMat, cx, -0.09, (bAll.z0 + bAll.z1) / 2);
+  const cz = (bAll.z0 + bAll.z1) / 2;
+  const terrainMat = pool.mat(night ? '#1f232c' : '#d8dbd7', { roughness: 0.96 });
+  const terrain = box(root, 120, 0.04, 120, terrainMat, cx, -0.09, cz);
   terrain.castShadow = false;
-
-  // Front paved sidewalk along +Z facade
-  const walkMat = pool.mat(night ? '#3d4149' : '#c9c4ba', { roughness: 0.88 });
-  const sidewalk = box(root, 44, 0.06, 2.8, walkMat, cx, -0.08, frontZ + 1.4);
-  sidewalk.castShadow = false;
-
-  // Curb edge
-  const curbMat = pool.mat(night ? '#4d525b' : '#b2ada3', { roughness: 0.82 });
-  box(root, 44, 0.11, 0.16, curbMat, cx, -0.09, frontZ + 2.82);
-
-  // Asphalt street in front
-  const roadMat = pool.mat(night ? '#262930' : '#4a4e54', { roughness: 0.9 });
-  const road = box(root, 48, 0.04, 7.5, roadMat, cx, -0.1, frontZ + 6.65);
-  road.castShadow = false;
-
-  // Dashed lane markings on road
-  const stripeMat = pool.mat('#d6d4cc', { roughness: 0.72 });
-  for (let x = cx - 18; x <= cx + 18; x += 3.2) {
-    const s = box(root, 1.4, 0.008, 0.12, stripeMat, x, -0.058, frontZ + 6.65);
-    s.castShadow = false;
-  }
-
-  // Subtle low-contrast neighboring house volumes far behind/beside (kept outside house window sightlines)
-  const nbMat = pool.mat(night ? '#232833' : '#cfd4d8', { roughness: 0.94 });
-  const nbH = 7.2;
-  const sideGap = 0.25;
-  box(root, 4.6, nbH, bAll.z1 - bAll.z0, nbMat, bAll.x0 - sideGap - 2.3, -0.05, (bAll.z0 + bAll.z1) / 2);
-  box(root, 4.6, nbH * 0.85, bAll.z1 - bAll.z0, nbMat, bAll.x1 + sideGap + 2.3, -0.05, (bAll.z0 + bAll.z1) / 2);
-  // Subtle front boundary low lot planter behind house
-  const backGreen = box(root, lotW + 9.8, 0.05, 3.2, pool.mat(night ? '#1c2b24' : '#7f9676', { roughness: 0.96 }), cx, -0.06, bAll.z0 - 1.65);
-  backGreen.castShadow = false;
 }
 
 /**

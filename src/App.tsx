@@ -291,7 +291,8 @@ export default function App() {
   const [foldOpen, setFoldOpen] = useState(true);
   const [slideOpen, setSlideOpen] = useState(true);
   const [walkLevel, setWalkLevel] = useState(0);
-  const [orbitView, setOrbitView] = useState<OrbitView>('level');
+  const [orbitView, setOrbitView] = useState<OrbitView>('all');
+  const [resetOverviewSignal, setResetOverviewSignal] = useState(0);
   const [photoActive, setPhotoActive] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -921,7 +922,8 @@ export default function App() {
       setDrawerOpen(false);
       setMobileSheetOpen(false);
       setMode('orbit');
-      setOrbitView('level');
+      setOrbitView('all');
+      setResetOverviewSignal((n) => n + 1);
     }
   };
 
@@ -1887,6 +1889,7 @@ export default function App() {
             slideOpen={slideOpen}
             walkLevel={walkLevel}
             orbitView={orbitView}
+            resetOverviewSignal={resetOverviewSignal}
             drawerOpen={drawerOpen}
             mobileSheetOpen={mobileSheetOpen}
             onWalkLevelChange={setWalkLevel}

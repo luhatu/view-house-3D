@@ -209,6 +209,109 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+export interface FrontDoorInfo {
+  found: boolean;
+  frontTh: number;
+  outwardX: number;
+  outwardZ: number;
+  doorCenterX: number;
+  doorCenterZ: number;
+}
+
+/**
+ * Finds the ground-floor exterior main door so default Toàn cảnh / Góc chéo and
+ * walk-in views always reveal the front entrance regardless of plan orientation.
+ */
+export function findFrontDoorInfo(plan: Plan): FrontDoorInfo {
+  const ls = levelsOf(plan);
+  const lv0 = ls[0] || curLevel(plan);
+  const b = bounds(plan, lv0);
+  const cx = (b.x0 + b.x1) / 2;
+  const cz = (b.z0 + b.z1) / 2;
+
+  const isDoorType = (t: string) => t === 'door' || t === 'fold' || t === 'slidedoor';
+  let bestScore = -Infinity;
+  let best: FrontDoorInfo | null = null;
+
+  for (const o of lv0.openings) {
+    if (!isDoorType(o.type)) continue;
+    const dZ0 = Math.abs(o.z0 - b.z0);
+    const dZ1 = Math.abs(o.z1 - b.z1);
+    const dX0 = Math.abs(o.x0 - b.x0);
+    const dX1 = Math.abs(o.x1 - b.x1);
+    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
+    if (minDist > 0.35) continue;
+
+    let nx = 0;
+    let nz = 0;
+    if (minDist === dZ1) nz = 1;
+    else if (minDist === dZ0) nz = -1;
+    else if (minDist === dX0) nx = -1;
+    else nx = 1;
+
+    const len = Math.max(o.x1 - o.x0, o.z1 - o.z0);
+    const ocx = (o.x0 + o.x1) / 2;
+    const ocz = (o.z0 + o.z1) / 2;
+    const touchesEntry = lv0.rooms.some((r) => {
+      if (useOf(r) !== 'entry') return false;
+      const dx = ocx - Math.max(r.x0, Math.min(ocx, r.x1));
+      const dz = ocz - Math.max(r.z0, Math.min(ocz, r.z1));
+      return Math.hypot(dx, dz) < 0.45;
+    });
+    const score =
+      len * 2 +
+      (o.kind === 'rolling' ? 3 : 0) +
+      (touchesEntry ? 2.5 : 0) +
+      (o.type === 'door' ? 1 : 0) -
+      minDist * 4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        found: true,
+        frontTh: Math.atan2(nx, nz),
+        outwardX: nx,
+        outwardZ: nz,
+        doorCenterX: ocx,
+        doorCenterZ: ocz,
+      };
+    }
+  }
+
+  if (best) return best;
+
+  const entryRoom = lv0.rooms.find((r) => useOf(r) === 'entry');
+  if (entryRoom) {
+    const dZ0 = Math.abs(entryRoom.z0 - b.z0);
+    const dZ1 = Math.abs(entryRoom.z1 - b.z1);
+    const dX0 = Math.abs(entryRoom.x0 - b.x0);
+    const dX1 = Math.abs(entryRoom.x1 - b.x1);
+    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
+    let nx = 0;
+    let nz = 1;
+    if (minDist === dZ1) { nx = 0; nz = 1; }
+    else if (minDist === dZ0) { nx = 0; nz = -1; }
+    else if (minDist === dX0) { nx = -1; nz = 0; }
+    else { nx = 1; nz = 0; }
+    return {
+      found: false,
+      frontTh: Math.atan2(nx, nz),
+      outwardX: nx,
+      outwardZ: nz,
+      doorCenterX: (entryRoom.x0 + entryRoom.x1) / 2,
+      doorCenterZ: (entryRoom.z0 + entryRoom.z1) / 2,
+    };
+  }
+
+  return {
+    found: false,
+    frontTh: 0,
+    outwardX: 0,
+    outwardZ: 1,
+    doorCenterX: cx,
+    doorCenterZ: cz,
+  };
+}
+
 export class Engine3D {
   readonly isSoftwareGl: boolean;
   private canvas: HTMLCanvasElement;
@@ -261,7 +364,7 @@ export class Engine3D {
   private disposed = false;
 
   // Minimap metrics
-  private mm = { s: 1, b: { x0: 0, z0: 0, x1: 6, z1: 8 } as Rect };
+  private mm = { s: 1, pad: 12, b: { x0: 0, z0: 0, x1: 6, z1: 8 } as Rect };
 
   // Photo path-tracer state
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -331,10 +434,7 @@ export class Engine3D {
     }
     this.bindEvents();
     this.rebuild();
-
-    const lv = levelsOf(initialConfig.plan)[initialConfig.walkLevel] || curLevel(initialConfig.plan);
-    const startRm = lv.rooms[1] || lv.rooms[0];
-    this.goTo(startRm ? computeRoomDoorView(lv, startRm) : undefined, initialConfig.walkLevel);
+    this.resetOverviewToFrontDoor();
     if (!this.isSoftwareGl) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -572,24 +672,82 @@ export class Engine3D {
     this.eye.pitch = DEFAULT_PITCH;
   }
 
-  setOrbitPreset(preset: OrbitPreset): void {
+  private getOrbitPresetState(preset: OrbitPreset): { th: number; ph: number; r: number } {
     const ls = levelsOf(this.config.plan);
-    const rBase = this.config.orbitView === 'all' && ls.length > 1 ? 11.5 + ls.length * 1.4 : 9.2;
-    this.orbAnimating = true;
+    const bAll = bounds(this.config.plan);
+    const spanXZ = Math.hypot(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0);
+    const isMultiAll = this.config.orbitView === 'all' && ls.length > 1;
+    const totalH = isMultiAll
+      ? levelFloorY(ls.length - 1, this.config.plan) + (ls[ls.length - 1].ceil || 3)
+      : ls[0]?.ceil || 3;
+    const span3D = Math.hypot(spanXZ, totalH);
+    const rBase = isMultiAll ? Math.max(10.5, span3D * 0.84) : Math.max(8.8, spanXZ * 0.88);
+    const { frontTh } = findFrontDoorInfo(this.config.plan);
+
     switch (preset) {
       case 'iso':
-        this.orbTarget = { th: 0.62, ph: 0.7, r: rBase };
-        break;
+        return {
+          th: frontTh + 0.48,
+          ph: isMultiAll ? 0.92 : 0.72,
+          r: rBase,
+        };
       case 'top':
-        this.orbTarget = { th: 0.0, ph: 0.08, r: rBase + 2.2 };
-        break;
+        return {
+          th: 0.0,
+          ph: 0.08,
+          r: rBase + 1.8,
+        };
       case 'front':
-        this.orbTarget = { th: 0.0, ph: 1.08, r: rBase + 0.8 };
-        break;
+        return {
+          th: frontTh,
+          ph: isMultiAll ? 1.12 : 0.95,
+          r: rBase + 0.4,
+        };
       case 'side':
-        this.orbTarget = { th: Math.PI / 2, ph: 0.96, r: rBase + 1.0 };
-        break;
+        return {
+          th: frontTh + Math.PI / 2,
+          ph: 0.98,
+          r: rBase + 0.6,
+        };
     }
+  }
+
+  private positionEyeAtFrontDoor(): void {
+    const ls = levelsOf(this.config.plan);
+    const lv0 = ls[0] || curLevel(this.config.plan);
+    const info = findFrontDoorInfo(this.config.plan);
+    if (info.found) {
+      const ix = info.doorCenterX - info.outwardX * 0.95;
+      const iz = info.doorCenterZ - info.outwardZ * 0.95;
+      const spot = this.findNearestWalkableFloor(ix, iz, 0);
+      if (spot) {
+        this.stairNav = createStairNavState();
+        this.camAnim = null;
+        this.curEyeY = DEFAULT_EYE_Y;
+        this.camera.fov = DEFAULT_FOV;
+        this.camera.updateProjectionMatrix();
+        this.eye.x = spot[0];
+        this.eye.z = spot[1];
+        this.eye.yaw = info.frontTh;
+        this.eye.pitch = DEFAULT_PITCH;
+        return;
+      }
+    }
+    const startRm = lv0.rooms.find((r) => useOf(r) === 'entry') || lv0.rooms[1] || lv0.rooms[0];
+    this.goTo(startRm ? computeRoomDoorView(lv0, startRm) : undefined, 0);
+  }
+
+  resetOverviewToFrontDoor(): void {
+    const next = this.getOrbitPresetState('iso');
+    this.orb = { ...next };
+    this.orbTarget = { ...next };
+    this.orbAnimating = false;
+    this.positionEyeAtFrontDoor();
+  }
+
+  setOrbitPreset(preset: OrbitPreset): void {
+    this.orbAnimating = true;
+    this.orbTarget = this.getOrbitPresetState(preset);
   }
 
   zoom(factor: number): void {
@@ -742,8 +900,8 @@ export class Engine3D {
     const r = this.miniCanvas.getBoundingClientRect();
     if (!r.width || !r.height) return false;
     const k = this.miniCanvas.width / 2 / r.width;
-    const x = ((clientX - r.left) * k - 6) / this.mm.s + this.mm.b.x0;
-    const z = ((clientY - r.top) * k - 6) / this.mm.s + this.mm.b.z0;
+    const x = ((clientX - r.left) * k - this.mm.pad) / this.mm.s + this.mm.b.x0;
+    const z = ((clientY - r.top) * k - this.mm.pad) / this.mm.s + this.mm.b.z0;
     const lvIdx = this.config.mode === 'walk' ? this.config.walkLevel : activeIdx(this.config.plan);
     const target = this.findNearestWalkableFloor(x, z, lvIdx);
     if (!target) return false;
@@ -1439,12 +1597,13 @@ export class Engine3D {
     const lv = levelsOf(this.config.plan)[lvIdx] || curLevel(this.config.plan);
     const b = bounds(this.config.plan, lv);
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
-    const innerMaxW = isDesktop ? 212 : 128;
-    const innerMaxH = isDesktop ? 268 : 163;
+    const pad = isDesktop ? 14 : 11;
+    const innerMaxW = (isDesktop ? 224 : 140) - pad * 2;
+    const innerMaxH = (isDesktop ? 280 : 175) - pad * 2;
     const s = Math.min(innerMaxW / Math.max(1, b.x1 - b.x0), innerMaxH / Math.max(1, b.z1 - b.z0));
-    const W = (b.x1 - b.x0) * s + 12;
-    const H = (b.z1 - b.z0) * s + 12;
-    this.mm = { s, b };
+    const W = (b.x1 - b.x0) * s + pad * 2;
+    const H = (b.z1 - b.z0) * s + pad * 2;
+    this.mm = { s, pad, b };
     if (mini.width !== Math.round(W * 2) || mini.height !== Math.round(H * 2)) {
       mini.width = Math.round(W * 2);
       mini.height = Math.round(H * 2);
@@ -1455,7 +1614,7 @@ export class Engine3D {
     if (!g) return;
     g.setTransform(2, 0, 0, 2, 0, 0);
     g.clearRect(0, 0, W, H);
-    g.translate(6 - b.x0 * s, 6 - b.z0 * s);
+    g.translate(pad - b.x0 * s, pad - b.z0 * s);
 
     for (const it of lv.items) {
       if (!SOLID.has(it.type) && it.type !== 'stair') continue;
@@ -1467,18 +1626,44 @@ export class Engine3D {
     for (const r of cut(lv.walls, lv.openings)) {
       g.fillRect(r.x0 * s, r.z0 * s, (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
     }
-    const showMarker = this.config.mode === 'walk' || lvIdx === this.config.walkLevel;
-    if (showMarker) {
-      const m = isDesktop ? 1.25 : 1;
-      g.translate(this.eye.x * s, this.eye.z * s);
-      g.rotate(-this.eye.yaw);
+
+    const m = isDesktop ? 1.2 : 1;
+    const drawArrow = (px: number, pz: number, rot: number) => {
+      g.save();
+      g.translate(px, pz);
+      g.rotate(rot);
       g.fillStyle = '#d9480f';
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 1.4;
+      g.lineJoin = 'round';
       g.beginPath();
-      g.moveTo(0, -8 * m);
-      g.lineTo(5 * m, 5 * m);
-      g.lineTo(-5 * m, 5 * m);
+      g.moveTo(0, -7 * m);
+      g.lineTo(4.8 * m, 4.5 * m);
+      g.lineTo(-4.8 * m, 4.5 * m);
       g.closePath();
       g.fill();
+      g.stroke();
+      g.restore();
+    };
+
+    if (this.config.mode === 'walk') {
+      drawArrow(this.eye.x * s, this.eye.z * s, -this.eye.yaw);
+    } else {
+      // Unrotated minimap: place red arrow on the exact perimeter side matching the
+      // current orbit camera azimuth and point it inward toward the house center.
+      const cx = (b.x0 + b.x1) / 2;
+      const cz = (b.z0 + b.z1) / 2;
+      const hx = Math.max(0.5, (b.x1 - b.x0) / 2);
+      const hz = Math.max(0.5, (b.z1 - b.z0) / 2);
+      const dx = Math.sin(this.orb.th);
+      const dz = Math.cos(this.orb.th);
+      const tx = Math.abs(dx) > 1e-4 ? hx / Math.abs(dx) : Infinity;
+      const tz = Math.abs(dz) > 1e-4 ? hz / Math.abs(dz) : Infinity;
+      const tEdge = Math.min(tx, tz);
+      const edgeX = cx + dx * tEdge;
+      const edgeZ = cz + dz * tEdge;
+      const offsetPx = isDesktop ? 6 : 4.5;
+      drawArrow(edgeX * s + dx * offsetPx, edgeZ * s + dz * offsetPx, -this.orb.th);
     }
   }
 

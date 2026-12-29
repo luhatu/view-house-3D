@@ -59,6 +59,7 @@ interface Viewport3DProps {
   slideOpen: boolean;
   walkLevel: number;
   orbitView: OrbitView;
+  resetOverviewSignal?: number;
   drawerOpen: boolean;
   mobileSheetOpen: boolean;
   onWalkLevelChange: (lv: number) => void;
@@ -84,6 +85,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       slideOpen,
       walkLevel,
       orbitView,
+      resetOverviewSignal = 0,
       drawerOpen,
       mobileSheetOpen,
       onWalkLevelChange,
@@ -101,6 +103,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const miniRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<Engine3D | null>(null);
     const prevBuildKeyRef = useRef<string>('');
+    const prevResetOverviewRef = useRef<number>(resetOverviewSignal);
     const doorsRef = useRef<HTMLDivElement | null>(null);
 
     const [photoActive, setPhotoActive] = useState(false);
@@ -241,11 +244,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       };
     }, [doorsOpen]);
 
-    // Reset highlighted orbit preset to iso when switching projects
-    useEffect(() => {
-      setActiveOrbitPreset('iso');
-    }, [plan.name]);
-
     // Stop playback automatically when leaving walk mode
     useEffect(() => {
       if (mode !== 'walk') {
@@ -285,7 +283,12 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         { plan, pal: palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView },
         needsRebuild,
       );
-    }, [plan, palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView]);
+      if (resetOverviewSignal !== prevResetOverviewRef.current) {
+        prevResetOverviewRef.current = resetOverviewSignal;
+        setActiveOrbitPreset('iso');
+        engine.resetOverviewToFrontDoor();
+      }
+    }, [plan, palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView, resetOverviewSignal]);
 
     const startPhoto = () => {
       const engine = engineRef.current;
