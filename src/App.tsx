@@ -1,14 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
+  Camera,
   ChevronLeft,
   ChevronRight,
+  DoorOpen,
   Download,
-  Eye,
   FolderOpen,
+  Footprints,
+  Info,
+  Moon,
   Palette,
   Pencil,
+  Route,
   Save,
   Settings,
+  Sun,
   Undo2,
   Upload,
 } from 'lucide-react';
@@ -18,9 +26,9 @@ import { FloorPlanEditor } from './components/FloorPlanEditor';
 import { ImportModal } from './components/ImportModal';
 import { NotesModal, type UnifiedPlanNote } from './components/NotesModal';
 import { ProjectPanel } from './components/ProjectPanel';
+import { RoutePanel } from './components/RoutePanel';
 import { RoutePlannerCanvas } from './components/RoutePlanner';
 import { StylePanel } from './components/StylePanel';
-import { ViewPanel } from './components/ViewPanel';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
 import { makeOptions } from './core/layoutGen';
 import {
@@ -83,14 +91,12 @@ import type {
   UiPrefs,
 } from './types/app';
 
-type InspectorStep = 'project' | 'view' | 'style' | 'edit' | 'export';
-
-const DRAWER_KEY = 'canho3d.drawerOpen.v1';
+type InspectorStep = 'project' | 'style' | 'route' | 'edit' | 'export';
 
 const STEP_TABS: { id: InspectorStep; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'project', label: 'Dự án', icon: FolderOpen },
-  { id: 'view', label: 'Xem', icon: Eye },
   { id: 'style', label: 'Phong cách', icon: Palette },
+  { id: 'route', label: 'Lộ trình', icon: Route },
   { id: 'edit', label: 'Sửa', icon: Pencil },
   { id: 'export', label: 'Xuất', icon: Download },
 ];
@@ -255,23 +261,14 @@ function loadInitialState() {
   return { plan, styleId, custom, ui };
 }
 
-function loadInitialDrawerOpen(): boolean {
-  try {
-    const raw = localStorage.getItem(DRAWER_KEY);
-    if (raw === '0' || raw === 'false') return false;
-    if (raw === '1' || raw === 'true') return true;
-  } catch {
-    // ignore
-  }
-  return true;
-}
-
 export default function App() {
   const initial = useMemo(() => loadInitialState(), []);
   const viewportRef = useRef<Viewport3DHandle | null>(null);
   const dragDepthRef = useRef(0);
   const histRef = useRef<string[]>([]);
   const gearMenuRef = useRef<HTMLDivElement | null>(null);
+  const doorsMenuRef = useRef<HTMLDivElement | null>(null);
+  const notesMenuRef = useRef<HTMLDivElement | null>(null);
   const sheetTouchStartY = useRef<number | null>(null);
   const toastTimerRef = useRef<number>(0);
 
@@ -287,9 +284,9 @@ export default function App() {
   const [ui, setUi] = useState<UiPrefs>(initial.ui);
   const [styleStatus, setStyleStatus] = useState<StyleStatus>({ message: '', isError: false });
 
-  const [activeStep, setActiveStep] = useState<InspectorStep>('view');
+  const [activeStep, setActiveStep] = useState<InspectorStep | null>(null);
   const [editSubMode, setEditSubMode] = useState<'plan' | 'layout'>('plan');
-  const [mode, setMode] = useState<AppMode>('walk');
+  const [mode, setMode] = useState<AppMode>('orbit');
   const [night, setNight] = useState(false);
   const [foldOpen, setFoldOpen] = useState(true);
   const [slideOpen, setSlideOpen] = useState(true);
@@ -297,9 +294,11 @@ export default function App() {
   const [orbitView, setOrbitView] = useState<OrbitView>('level');
   const [photoActive, setPhotoActive] = useState(false);
 
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(loadInitialDrawerOpen);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [gearOpen, setGearOpen] = useState(false);
+  const [doorsMenuOpen, setDoorsMenuOpen] = useState(false);
+  const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [toast, setToast] = useState<string>('');
 
@@ -345,14 +344,6 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(DRAWER_KEY, drawerOpen ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  }, [drawerOpen]);
-
   const handleCaptureStyleSnapshot = useCallback(
     (pal: ReturnType<typeof computeEffectivePalette>, area: 'living' | 'kitchen' = 'living', w = 360, h = 180) =>
       viewportRef.current?.captureStyleSnapshot(pal, area, w, h) ?? null,
@@ -390,16 +381,27 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [focusRect]);
 
-  // Close gear popover on outside click or Escape
+  // Close top-bar popovers on outside click or Escape
   useEffect(() => {
-    if (!gearOpen) return;
+    if (!gearOpen && !doorsMenuOpen && !notesPopoverOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (gearMenuRef.current && !gearMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (gearOpen && gearMenuRef.current && !gearMenuRef.current.contains(target)) {
         setGearOpen(false);
+      }
+      if (doorsMenuOpen && doorsMenuRef.current && !doorsMenuRef.current.contains(target)) {
+        setDoorsMenuOpen(false);
+      }
+      if (notesPopoverOpen && notesMenuRef.current && !notesMenuRef.current.contains(target)) {
+        setNotesPopoverOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setGearOpen(false);
+      if (e.key === 'Escape') {
+        setGearOpen(false);
+        setDoorsMenuOpen(false);
+        setNotesPopoverOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onDown);
     window.addEventListener('keydown', onKey);
@@ -407,7 +409,7 @@ export default function App() {
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [gearOpen]);
+  }, [gearOpen, doorsMenuOpen, notesPopoverOpen]);
 
   const setLevelBg = useCallback((lvIdx: number, nextBg: BgImage | null) => {
     setBgsByLevel((prev) => {
@@ -712,11 +714,13 @@ export default function App() {
 
   const handleModeChange = (m: AppMode) => {
     setGearOpen(false);
+    setDoorsMenuOpen(false);
+    setNotesPopoverOpen(false);
     if (photoActive) viewportRef.current?.stopPhoto();
     if (m !== 'walk') viewportRef.current?.stopPlayback();
     setMode(m);
     if (m === 'route') {
-      setActiveStep('view');
+      setActiveStep('route');
       setRouteLvIdx(walkLevel);
       setDrawerOpen(true);
     } else if (m === 'edit') {
@@ -729,19 +733,21 @@ export default function App() {
 
   const handleStepClick = (step: InspectorStep) => {
     setGearOpen(false);
-    const alreadyOpenSame =
-      step === activeStep &&
-      ((typeof window !== 'undefined' && window.innerWidth >= 768) ? drawerOpen : mobileSheetOpen);
+    setDoorsMenuOpen(false);
+    setNotesPopoverOpen(false);
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    const alreadyOpenSame = step === activeStep && (isDesktop ? drawerOpen : mobileSheetOpen);
+
+    if (alreadyOpenSame && step !== 'edit' && step !== 'route') {
+      if (isDesktop) setDrawerOpen(false);
+      else setMobileSheetOpen(false);
+      setActiveStep(null);
+      return;
+    }
 
     setActiveStep(step);
-    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-      setDrawerOpen(true);
-    } else if (alreadyOpenSame) {
-      setMobileSheetOpen(false);
-      return;
-    } else {
-      setMobileSheetOpen(true);
-    }
+    if (isDesktop) setDrawerOpen(true);
+    else setMobileSheetOpen(true);
 
     if (step === 'edit') {
       if (photoActive) viewportRef.current?.stopPhoto();
@@ -749,10 +755,28 @@ export default function App() {
       setEditSubMode('plan');
       setMode('edit');
       setResetViewSignal((n) => n + 1);
-    } else if (step !== 'view' && (mode === 'edit' || mode === 'route')) {
+    } else if (step === 'route') {
+      if (photoActive) viewportRef.current?.stopPhoto();
+      viewportRef.current?.stopPlayback();
+      setRouteLvIdx(walkLevel);
+      setMode('route');
+    } else if (mode === 'edit' || mode === 'route') {
+      setMode('orbit');
+    }
+  };
+
+  const handleTopPhotoClick = () => {
+    setGearOpen(false);
+    setDoorsMenuOpen(false);
+    setNotesPopoverOpen(false);
+    if (mode === 'walk') {
+      viewportRef.current?.startPhoto();
+    } else {
       setMode('walk');
-    } else if (step === 'view' && mode === 'edit') {
-      setMode('walk');
+      setDrawerOpen(false);
+      setMobileSheetOpen(false);
+      setActiveStep(null);
+      showToast('Đã chuyển sang Đi bộ — chọn góc rồi bấm Chụp ảnh');
     }
   };
 
@@ -893,10 +917,11 @@ export default function App() {
     setResetViewSignal((n) => n + 1);
     setEditMessage(note);
     if (switchToView3D) {
-      setActiveStep('view');
-      setMode('walk');
-      setOrbitView('level');
+      setActiveStep(null);
+      setDrawerOpen(false);
       setMobileSheetOpen(false);
+      setMode('orbit');
+      setOrbitView('level');
     }
   };
 
@@ -1208,7 +1233,8 @@ export default function App() {
 
   const handlePlayRoute = (route: SavedRoute) => {
     setMode('walk');
-    setActiveStep('view');
+    setActiveStep(null);
+    setDrawerOpen(false);
     setMobileSheetOpen(false);
     window.setTimeout(() => {
       viewportRef.current?.startPlayback(route);
@@ -1289,9 +1315,17 @@ export default function App() {
       handleSaveRoutes(next);
       if (selectedRouteId === id) setSelectedRouteId(null);
     },
+    onDoneTo3D: () => {
+      setFocusRect(null);
+      setActiveStep(null);
+      setDrawerOpen(false);
+      setMobileSheetOpen(false);
+      setMode('orbit');
+    },
   };
 
-  const activeStepTitle = STEP_TABS.find((t) => t.id === activeStep)?.label || 'Xem';
+  const activeStepTitle =
+    (activeStep && STEP_TABS.find((t) => t.id === activeStep)?.label) || 'Công cụ';
 
   const panelContent =
     activeStep === 'project' ? (
@@ -1504,9 +1538,10 @@ export default function App() {
         onRestoreOriginal={handleRestoreOriginal}
         onDoneTo3D={() => {
           setFocusRect(null);
-          setActiveStep('view');
-          setMode('orbit');
+          setActiveStep(null);
+          setDrawerOpen(false);
           setMobileSheetOpen(false);
+          setMode('orbit');
         }}
       />
     ) : activeStep === 'export' ? (
@@ -1514,79 +1549,255 @@ export default function App() {
         planName={plan.name || 'Căn hộ & Nhà 3D'}
         onGoToPhotoAngle={() => {
           setMode('walk');
-          setActiveStep('view');
+          setActiveStep(null);
+          setDrawerOpen(false);
           setMobileSheetOpen(false);
           showToast('Đã chuyển sang Đi bộ — chọn góc rồi bấm Chụp ảnh');
         }}
         onDownloadJson={handleDownloadJson}
       />
     ) : (
-      <ViewPanel
-        mode={mode}
-        unackedCount={unackedNotes.length}
-        totalNotesCount={unifiedNotes.length}
-        highestSeverity={highestNoteSeverity}
-        onOpenNotes={() => setNotesModalOpen(true)}
-        onEnterRouteMode={() => handleModeChange('route')}
-        routeControls={routeControls}
-      />
+      <RoutePanel {...routeControls} />
     );
 
   const showTopUndo = activeStep === 'edit' && editSubMode === 'plan' && canUndo;
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Top Bar: Left = Project name | Center = 5 unnumbered step tabs (desktop) | Right = Hoàn tác (edit) · Lưu · Gear */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-white px-2.5 sm:h-13 sm:gap-3 sm:px-4">
-        <div className="min-w-0 max-w-[48%] md:max-w-[220px] flex-1">
+      {/* Top Bar: Left = Project name + 5 tabs | Right = Đi bộ · Chụp ảnh · Cửa · Ngày/Đêm · Lưu ý (! popover) · Hoàn tác · Lưu · Gear */}
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-white px-2.5 sm:h-13 sm:gap-2.5 sm:px-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 md:flex-none lg:gap-3.5">
           <span
             title={plan.name || 'Căn hộ & Nhà 3D'}
-            className="font-display block truncate text-sm font-bold tracking-tight text-[var(--ink)] sm:text-[15px]"
+            className="font-display block max-w-[160px] truncate text-sm font-bold tracking-tight text-[var(--ink)] sm:max-w-[200px] sm:text-[15px] xl:max-w-[220px]"
           >
             {plan.name || 'Căn hộ & Nhà 3D'}
           </span>
+
+          {/* Desktop 5-step tabs shifted left beside project name */}
+          <nav
+            aria-label="Các bước làm việc"
+            className="hidden items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5 md:flex"
+          >
+            {STEP_TABS.map(({ id, label }) => {
+              const active = drawerOpen && activeStep === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleStepClick(id)}
+                  className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs transition-colors lg:px-3 ${
+                    active
+                      ? 'bg-white font-bold text-[var(--accent)] shadow-xs'
+                      : 'font-medium text-[var(--mute)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Desktop 5-step unnumbered navigation */}
-        <nav
-          aria-label="Các bước làm việc"
-          className="hidden items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-1 md:flex"
-        >
-          {STEP_TABS.map(({ id, label }) => {
-            const active = activeStep === id;
-            const showNoteBadge = id === 'view' && unackedNotes.length > 0;
-            return (
+        {/* Right Actions */}
+        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5">
+          {/* Desktop quick tools (moved from 3D viewport to prevent arrow clipping) */}
+          {!photoActive && (
+            <div className="hidden items-center gap-1 pr-1 md:flex md:border-r md:border-[var(--line)] md:pr-2">
               <button
-                key={id}
                 type="button"
-                onClick={() => handleStepClick(id)}
-                className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs transition-colors ${
-                  active
-                    ? 'bg-white font-bold text-[var(--accent)] shadow-xs'
-                    : 'font-medium text-[var(--mute)] hover:text-[var(--ink)]'
+                onClick={() => {
+                  const next: AppMode = mode === 'walk' ? 'orbit' : 'walk';
+                  if (photoActive) viewportRef.current?.stopPhoto();
+                  setMode(next);
+                  if (next === 'walk' && (activeStep === 'edit' || activeStep === 'route')) {
+                    setActiveStep(null);
+                    setDrawerOpen(false);
+                  }
+                }}
+                aria-pressed={mode === 'walk'}
+                title={mode === 'walk' ? 'Đang đi bộ — bấm để về xoay 3D' : 'Chuyển sang chế độ đi bộ trong nhà'}
+                className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                  mode === 'walk'
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)]'
                 }`}
               >
-                <span>{label}</span>
-                {showNoteBadge && (
-                  <span
-                    className={`tabular-nums rounded-full px-1.5 py-0 text-[10px] font-bold leading-4 ${
-                      highestNoteSeverity === 'error'
-                        ? 'bg-red-100 text-[#b42318]'
-                        : highestNoteSeverity === 'warning'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    }`}
-                  >
-                    {unackedNotes.length}
-                  </span>
+                <Footprints className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Đi bộ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTopPhotoClick}
+                title="Chụp ảnh chân thực góc đang xem"
+                aria-label="Chụp ảnh"
+                className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="hidden xl:inline">Chụp ảnh</span>
+              </button>
+
+              <div ref={doorsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGearOpen(false);
+                    setNotesPopoverOpen(false);
+                    setDoorsMenuOpen((v) => !v);
+                  }}
+                  aria-expanded={doorsMenuOpen}
+                  title="Đóng/mở cửa"
+                  aria-label="Cửa"
+                  className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                    doorsMenuOpen
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)]'
+                  }`}
+                >
+                  <DoorOpen className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">Cửa</span>
+                </button>
+
+                {doorsMenuOpen && (
+                  <div className="absolute top-full right-0 z-50 mt-1.5 flex w-44 flex-col gap-1 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => setFoldOpen((v) => !v)}
+                      className="min-h-[36px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      {foldOpen ? 'Đóng cửa xếp' : 'Mở cửa xếp'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSlideOpen((v) => !v)}
+                      className="min-h-[36px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      {slideOpen ? 'Đóng cửa bếp' : 'Mở cửa bếp'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setNight((v) => !v)}
+                title={night ? 'Chuyển sang ban ngày' : 'Chuyển sang ban đêm'}
+                aria-label={night ? 'Ban đêm' : 'Ban ngày'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+              >
+                {night ? (
+                  <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
                 )}
               </button>
-            );
-          })}
-        </nav>
+            </div>
+          )}
 
-        {/* Right Actions: Hoàn tác (edit only) · Lưu · Gear (graphics quality only) */}
-        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          {/* Inline Notes Popover Button (replaces Notes card inside Xem) */}
+          {unifiedNotes.length > 0 && (
+            <div ref={notesMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setGearOpen(false);
+                  setDoorsMenuOpen(false);
+                  setNotesPopoverOpen((v) => !v);
+                }}
+                aria-expanded={notesPopoverOpen}
+                title="Lưu ý của bản vẽ"
+                aria-label="Lưu ý của bản vẽ"
+                className={`flex h-9 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-colors sm:h-8 ${
+                  notesPopoverOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : highestNoteSeverity === 'error'
+                      ? 'border-red-200 bg-red-50 text-[#b42318] hover:border-red-300'
+                      : highestNoteSeverity === 'warning'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:border-amber-300'
+                        : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {highestNoteSeverity === 'error' ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                ) : highestNoteSeverity === 'warning' ? (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Info className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="tabular-nums text-[11px]">
+                  {unackedNotes.length > 0 ? unackedNotes.length : unifiedNotes.length}
+                </span>
+              </button>
+
+              {notesPopoverOpen && (
+                <div className="absolute top-full right-0 z-50 mt-1.5 flex w-[min(320px,calc(100vw-20px))] flex-col rounded-xl border border-[var(--line)] bg-white p-2.5 shadow-xl">
+                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--line)] pb-1.5">
+                    <span className="text-xs font-bold text-[var(--ink)]">
+                      Lưu ý của bản vẽ ({unackedNotes.length}/{unifiedNotes.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotesPopoverOpen(false);
+                        setNotesModalOpen(true);
+                      }}
+                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                    >
+                      Mở đầy đủ
+                    </button>
+                  </div>
+                  <div className="clean-scroll max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                    {unifiedNotes.slice(0, 8).map((n) => (
+                      <div
+                        key={n.id}
+                        className={`rounded-lg border p-2 text-[11px] ${
+                          n.acked
+                            ? 'border-[var(--line)] bg-[var(--surface-muted)]/40 opacity-70'
+                            : n.severity === 'error'
+                              ? 'border-red-200 bg-red-50/70'
+                              : n.severity === 'warning'
+                                ? 'border-amber-200 bg-amber-50/70'
+                                : 'border-[var(--line)] bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotesPopoverOpen(false);
+                              handleJumpNote(n);
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="font-semibold text-[var(--ink)]">{n.levelLabel}</div>
+                            <div className="mt-0.5 leading-snug text-[var(--mute)]">{n.title}</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleNoteAck(n.id)}
+                            className="shrink-0 rounded-md border border-[var(--line)] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                          >
+                            {n.acked ? 'Mở lại' : 'Đã xem'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {unackedNotes.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleAckAllNotes}
+                      className="mt-2 min-h-[34px] rounded-lg border border-[var(--line)] bg-white text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      Đánh dấu đã xem tất cả
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {showTopUndo && (
             <button
               type="button"
@@ -1596,7 +1807,7 @@ export default function App() {
               className="flex h-9 items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] sm:h-8 sm:px-2.5"
             >
               <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Hoàn tác</span>
+              <span className="hidden lg:inline">Hoàn tác</span>
             </button>
           )}
 
@@ -1614,7 +1825,11 @@ export default function App() {
           <div ref={gearMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => setGearOpen((v) => !v)}
+              onClick={() => {
+                setDoorsMenuOpen(false);
+                setNotesPopoverOpen(false);
+                setGearOpen((v) => !v);
+              }}
               title="Cài đặt đồ họa"
               aria-label="Cài đặt đồ họa"
               aria-expanded={gearOpen}
@@ -1723,7 +1938,7 @@ export default function App() {
           )}
         </div>
 
-        {/* Single Desktop Right Inspector Drawer + edge arrow toggle */}
+        {/* Single Desktop Right Inspector Drawer + edge arrow toggle neatly below top bar */}
         {!photoActive && (
           <div
             className={`absolute top-0 right-0 bottom-0 z-20 hidden transition-transform duration-150 md:flex ${
@@ -1732,10 +1947,16 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => setDrawerOpen((v) => !v)}
+              onClick={() => {
+                setDrawerOpen((v) => {
+                  const next = !v;
+                  if (next && !activeStep) setActiveStep('style');
+                  return next;
+                });
+              }}
               title={drawerOpen ? 'Thu gọn bảng phải (H)' : 'Mở bảng phải (H)'}
               aria-label={drawerOpen ? 'Thu gọn bảng điều khiển' : 'Mở bảng điều khiển'}
-              className="mt-4 -ml-7 flex h-12 w-7 items-center justify-center rounded-l-xl border border-r-0 border-[var(--line)] bg-white/95 text-[var(--ink)] shadow-sm backdrop-blur-sm hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              className="mt-3 -ml-7 flex h-11 w-7 items-center justify-center rounded-l-xl border border-r-0 border-[var(--line)] bg-white/95 text-[var(--ink)] shadow-sm backdrop-blur-sm hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
               {drawerOpen ? (
                 <ChevronRight className="h-4 w-4" />
@@ -1749,7 +1970,7 @@ export default function App() {
                 <h2 className="font-display text-xs font-bold text-[var(--ink)]">
                   {activeStepTitle}
                 </h2>
-                {mode === 'route' && activeStep === 'view' && (
+                {mode === 'route' && activeStep === 'route' && (
                   <span className="text-[10px] font-semibold text-[var(--accent)]">Bản vẽ 2D</span>
                 )}
               </div>
@@ -1825,8 +2046,7 @@ export default function App() {
           className="z-30 grid h-14 shrink-0 grid-cols-5 border-t border-[var(--line)] bg-white md:hidden"
         >
           {STEP_TABS.map(({ id, label, icon: Icon }) => {
-            const active = activeStep === id;
-            const showNoteBadge = id === 'view' && unackedNotes.length > 0;
+            const active = mobileSheetOpen && activeStep === id;
             return (
               <button
                 key={id}
@@ -1836,20 +2056,7 @@ export default function App() {
                   active ? 'font-bold text-[var(--accent)]' : 'font-medium text-[var(--mute)]'
                 }`}
               >
-                <div className="relative">
-                  <Icon className="h-4 w-4" />
-                  {showNoteBadge && (
-                    <span
-                      className={`tabular-nums absolute -top-1.5 -right-2.5 rounded-full px-1 text-[9px] font-bold leading-3.5 ${
-                        highestNoteSeverity === 'error'
-                          ? 'bg-[#b42318] text-white'
-                          : 'bg-amber-500 text-white'
-                      }`}
-                    >
-                      {unackedNotes.length}
-                    </span>
-                  )}
-                </div>
+                <Icon className="h-4 w-4" />
                 <span className="max-w-full truncate whitespace-nowrap">{label}</span>
               </button>
             );

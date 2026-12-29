@@ -22,7 +22,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           <div className="min-w-0 flex-1">
             <h3 className="text-xs font-semibold text-[var(--ink)]">Ảnh chụp chân thực</h3>
             <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--mute)]">
-              Chuyển về chế độ Đi bộ để bạn chọn đúng góc nhìn trước, sau đó bấm nút Chụp ảnh ở góc trên phải khung 3D.
+              Chuyển về chế độ Đi bộ để bạn chọn đúng góc nhìn trước, sau đó bấm nút Chụp ảnh trên thanh công cụ (hoặc góc trên phải trên điện thoại).
             </p>
           </div>
         </div>

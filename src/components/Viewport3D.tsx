@@ -114,6 +114,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
     const [doorsOpen, setDoorsOpen] = useState<boolean>(false);
+    const [activeOrbitPreset, setActiveOrbitPreset] = useState<OrbitPreset>('iso');
     const [padOpen, setPadOpen] = useState<boolean>(() =>
       typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
     );
@@ -240,6 +241,11 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       };
     }, [doorsOpen]);
 
+    // Reset highlighted orbit preset to iso when switching projects
+    useEffect(() => {
+      setActiveOrbitPreset('iso');
+    }, [plan.name]);
+
     // Stop playback automatically when leaving walk mode
     useEffect(() => {
       if (mode !== 'walk') {
@@ -347,6 +353,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         engineRef.current?.goTo(view, lvIdx);
       },
       setOrbitPreset: (preset) => {
+        setActiveOrbitPreset(preset);
         engineRef.current?.setOrbitPreset(preset);
       },
       startPlayback: (route) => engineRef.current?.startPlayback(route) ?? false,
@@ -457,8 +464,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   <button
                     key={k}
                     type="button"
-                    onClick={() => engineRef.current?.setOrbitPreset(k)}
-                    className="whitespace-nowrap rounded-lg px-1.5 py-1.5 text-left text-[11px] font-medium leading-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] sm:px-2 md:py-1"
+                    onClick={() => {
+                      setActiveOrbitPreset(k);
+                      engineRef.current?.setOrbitPreset(k);
+                    }}
+                    className={`whitespace-nowrap rounded-lg px-1.5 py-1.5 text-left text-[11px] font-semibold leading-tight transition-colors sm:px-2 md:py-1 ${
+                      activeOrbitPreset === k
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                    }`}
                   >
                     {lbl}
                   </button>
@@ -468,33 +482,21 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Top-right: Đi bộ | Lộ trình + 3 one-tap icons (wraps to 2nd row on mobile <640px for 360px phones) */}
+        {/* Top-right (mobile only — desktop keeps these in the top bar so nothing clips against the drawer arrow) */}
         {!photoActive && (
-          <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-col items-end gap-1.5 sm:flex-row sm:items-center md:top-3 md:right-3">
-            <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 p-0.5 shadow-xs backdrop-blur-sm">
-              <button
-                type="button"
-                onClick={() => onSwitchMode('walk')}
-                className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition-colors md:min-h-[28px] md:text-xs ${
-                  mode === 'walk'
-                    ? 'bg-[var(--accent)] text-white shadow-xs'
-                    : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                }`}
-              >
-                Đi bộ
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchMode('route')}
-                className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition-colors md:min-h-[28px] md:text-xs ${
-                  mode === 'route'
-                    ? 'bg-[var(--accent)] text-white shadow-xs'
-                    : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
-                }`}
-              >
-                Lộ trình
-              </button>
-            </div>
+          <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-col items-end gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => onSwitchMode(mode === 'walk' ? 'orbit' : 'walk')}
+              aria-pressed={mode === 'walk'}
+              className={`pointer-events-auto flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 text-[11px] font-semibold shadow-xs backdrop-blur-sm transition-colors ${
+                mode === 'walk'
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)]'
+              }`}
+            >
+              <span>Đi bộ</span>
+            </button>
 
             <div className="pointer-events-auto flex items-center gap-1">
               <button
@@ -502,12 +504,12 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 onClick={onToggleNight}
                 title={night ? 'Chuyển sang ban ngày' : 'Chuyển sang ban đêm'}
                 aria-label={night ? 'Ban đêm' : 'Ban ngày'}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)] sm:h-8 sm:w-8"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)]"
               >
                 {night ? (
-                  <Moon className="h-4 w-4 text-indigo-600 sm:h-3.5 sm:w-3.5" />
+                  <Moon className="h-4 w-4 text-indigo-600" />
                 ) : (
-                  <Sun className="h-4 w-4 text-amber-500 sm:h-3.5 sm:w-3.5" />
+                  <Sun className="h-4 w-4 text-amber-500" />
                 )}
               </button>
 
@@ -517,10 +519,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   onClick={startPhoto}
                   title="Chụp ảnh chân thực góc đang xem"
                   aria-label="Chụp ảnh"
-                  className="flex h-10 w-10 items-center justify-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)] sm:h-8 sm:w-auto sm:px-2.5"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)]"
                 >
-                  <Camera className="h-4 w-4 text-[var(--accent)] sm:h-3.5 sm:w-3.5" />
-                  <span className="hidden lg:inline">Chụp ảnh</span>
+                  <Camera className="h-4 w-4 text-[var(--accent)]" />
                 </button>
               )}
 
@@ -531,14 +532,13 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   aria-expanded={doorsOpen}
                   title="Đóng/mở cửa"
                   aria-label="Cửa"
-                  className={`flex h-10 w-10 items-center justify-center gap-1 rounded-xl border text-xs font-semibold shadow-xs backdrop-blur-sm transition-colors sm:h-8 sm:w-auto sm:px-2.5 ${
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl border shadow-xs backdrop-blur-sm transition-colors ${
                     doorsOpen
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] hover:border-[var(--accent)]'
                   }`}
                 >
-                  <DoorOpen className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-                  <span className="hidden lg:inline">Cửa</span>
+                  <DoorOpen className="h-4 w-4" />
                 </button>
 
                 {doorsOpen && (
