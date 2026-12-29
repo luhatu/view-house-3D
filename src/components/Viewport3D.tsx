@@ -8,6 +8,7 @@ import {
   DoorOpen,
   Download,
   Gamepad2,
+  Map as MapIcon,
   Moon,
   Pause,
   Play,
@@ -70,6 +71,7 @@ interface Viewport3DProps {
   onToggleFold: () => void;
   onToggleSlide: () => void;
   onPhotoStateChange: (active: boolean) => void;
+  onOpenEdit?: () => void;
 }
 
 export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
@@ -96,6 +98,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onToggleFold,
       onToggleSlide,
       onPhotoStateChange,
+      onOpenEdit,
     },
     ref,
   ) => {
@@ -105,6 +108,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const prevBuildKeyRef = useRef<string>('');
     const prevResetOverviewRef = useRef<number>(resetOverviewSignal);
     const doorsRef = useRef<HTMLDivElement | null>(null);
+    const mobileTopLeftRef = useRef<HTMLDivElement | null>(null);
+    const mobileMapRef = useRef<HTMLDivElement | null>(null);
 
     const [photoActive, setPhotoActive] = useState(false);
     const [photoQuality, setPhotoQuality] = useState<PhotoQuality>('good');
@@ -117,6 +122,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
     const [doorsOpen, setDoorsOpen] = useState<boolean>(false);
+    const [mobileViewMenuOpen, setMobileViewMenuOpen] = useState(false);
+    const [mobilePresetMenuOpen, setMobilePresetMenuOpen] = useState(false);
+    const [mobileMapOpen, setMobileMapOpen] = useState(false);
     const [activeOrbitPreset, setActiveOrbitPreset] = useState<OrbitPreset>('iso');
     const [padOpen, setPadOpen] = useState<boolean>(() =>
       typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
@@ -220,20 +228,34 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     // Keep minimap canvas reference synced
     useEffect(() => {
       engineRef.current?.setMinimapCanvas(miniRef.current);
-    }, [mode, photoActive, playbackHud.active]);
+    }, [mode, photoActive, playbackHud.active, mobileMapOpen]);
 
-    // Close doors popover on outside click or Escape
+    // Close popovers (doors, mobile dropdowns, mobile minimap) on outside click or Escape
     useEffect(() => {
-      if (!doorsOpen) return;
+      if (!doorsOpen && !mobileViewMenuOpen && !mobilePresetMenuOpen && !mobileMapOpen) return;
       const onDown = (e: PointerEvent) => {
         const target = e.target as Node;
-        if (doorsRef.current && !doorsRef.current.contains(target)) {
+        if (doorsOpen && doorsRef.current && !doorsRef.current.contains(target)) {
           setDoorsOpen(false);
+        }
+        if (
+          (mobileViewMenuOpen || mobilePresetMenuOpen) &&
+          mobileTopLeftRef.current &&
+          !mobileTopLeftRef.current.contains(target)
+        ) {
+          setMobileViewMenuOpen(false);
+          setMobilePresetMenuOpen(false);
+        }
+        if (mobileMapOpen && mobileMapRef.current && !mobileMapRef.current.contains(target)) {
+          setMobileMapOpen(false);
         }
       };
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
           setDoorsOpen(false);
+          setMobileViewMenuOpen(false);
+          setMobilePresetMenuOpen(false);
+          setMobileMapOpen(false);
         }
       };
       window.addEventListener('pointerdown', onDown);
@@ -242,7 +264,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         window.removeEventListener('pointerdown', onDown);
         window.removeEventListener('keydown', onKey);
       };
-    }, [doorsOpen]);
+    }, [doorsOpen, mobileViewMenuOpen, mobilePresetMenuOpen, mobileMapOpen]);
 
     // Stop playback automatically when leaving walk mode
     useEffect(() => {
@@ -384,6 +406,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const lvIdx = mode === 'walk' ? walkLevel : activeIdx(plan);
     const lv = ls[lvIdx] || ls[0];
     const isAllView = mode === 'orbit' && orbitView === 'all';
+    const hasAnyWalls = ls.some((l) => (l.walls?.length || 0) > 0);
+    const PRESET_LIST: [OrbitPreset, string][] = [
+      ['iso', 'Góc chéo'],
+      ['top', 'Từ trên'],
+      ['front', 'Mặt trước'],
+      ['side', 'Mặt bên'],
+    ];
+    const activeViewLabel = isAllView ? 'Toàn cảnh' : lv?.name || `Tầng ${lvIdx + 1}`;
+    const activePresetLabel = PRESET_LIST.find(([k]) => k === activeOrbitPreset)?.[1] || 'Góc chéo';
 
     const hidden = mode === 'edit' || mode === 'route';
     // Viewport container already shrinks via md:pr-[304px] when drawer is open
@@ -393,6 +424,26 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       <div className={`relative h-full w-full ${hidden ? 'hidden' : 'block'}`}>
         {/* Isolated WebGL canvas */}
         <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+
+        {/* Empty plan hint when user opens a blank project with no walls */}
+        {!photoActive && !hasAnyWalls && !contextLost && !webglError && (
+          <div className="pointer-events-none absolute inset-x-4 top-1/2 z-10 flex -translate-y-1/2 justify-center">
+            <div className="pointer-events-auto flex max-w-xs flex-col items-center gap-2 rounded-2xl border border-[var(--line)] bg-white/95 px-4 py-3 text-center shadow-sm backdrop-blur-sm">
+              <p className="text-xs font-medium text-[var(--ink)]">
+                Chưa có tường — mở mục <strong>Sửa</strong> để bắt đầu vẽ mặt bằng.
+              </p>
+              {onOpenEdit && (
+                <button
+                  type="button"
+                  onClick={onOpenEdit}
+                  className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Mở tab Sửa
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {(contextLost || webglError) && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#f3f1ed] p-6 text-center">
@@ -408,9 +459,116 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Top-left Always-Open View Stack + Vertical Orbit Camera Column beside it */}
+        {/* Mobile Top-Left: 2 compact dropdown buttons on 1 horizontal row so 3D house stays clear */}
         {!photoActive && (
-          <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-start gap-1 md:top-3 md:left-3 md:gap-1.5">
+          <div
+            ref={mobileTopLeftRef}
+            className="pointer-events-none absolute top-2 left-2 z-20 flex items-start gap-1.5 md:hidden"
+          >
+            <div className="pointer-events-auto relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileViewMenuOpen((v) => !v);
+                  setMobilePresetMenuOpen(false);
+                }}
+                aria-expanded={mobileViewMenuOpen}
+                className="flex min-h-[34px] max-w-[120px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm"
+              >
+                <span className="truncate">{activeViewLabel}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
+              </button>
+              {mobileViewMenuOpen && (
+                <div className="absolute top-full left-0 mt-1 flex min-w-[132px] flex-col gap-0.5 rounded-xl border border-[var(--line)] bg-white p-1 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOrbitViewChange('all');
+                      onSwitchMode('orbit');
+                      setMobileViewMenuOpen(false);
+                    }}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                      isAllView
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                    }`}
+                  >
+                    Toàn cảnh
+                  </button>
+                  {ls.map((l, i) => {
+                    const isActive = isAllView
+                      ? false
+                      : mode === 'orbit'
+                        ? orbitView === 'level' && activeIdx(plan) === i
+                        : walkLevel === i;
+                    const label = l.name || `Tầng ${i + 1}`;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          onOrbitViewChange('level');
+                          onSelectLevel(i);
+                          setMobileViewMenuOpen(false);
+                        }}
+                        className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {mode === 'orbit' && (
+              <div className="pointer-events-auto relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePresetMenuOpen((v) => !v);
+                    setMobileViewMenuOpen(false);
+                  }}
+                  aria-expanded={mobilePresetMenuOpen}
+                  className="flex min-h-[34px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm"
+                >
+                  <span className="whitespace-nowrap">{activePresetLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
+                </button>
+                {mobilePresetMenuOpen && (
+                  <div className="absolute top-full left-0 mt-1 flex min-w-[116px] flex-col gap-0.5 rounded-xl border border-[var(--line)] bg-white p-1 shadow-lg">
+                    {PRESET_LIST.map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          setActiveOrbitPreset(k);
+                          engineRef.current?.setOrbitPreset(k);
+                          setMobilePresetMenuOpen(false);
+                        }}
+                        className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                          activeOrbitPreset === k
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Desktop Top-left Always-Open View Stack + Vertical Orbit Camera Column beside it */}
+        {!photoActive && (
+          <div className="pointer-events-none absolute top-3 left-3 z-10 hidden items-start gap-1.5 md:flex">
             <div className="pointer-events-auto flex w-fit flex-col gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/92 p-1 shadow-sm backdrop-blur-sm">
               <button
                 type="button"
@@ -418,7 +576,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   onOrbitViewChange('all');
                   onSwitchMode('orbit');
                 }}
-                className={`max-w-[100px] truncate whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold leading-tight transition-colors sm:max-w-none md:py-1 ${
+                className={`whitespace-nowrap rounded-lg px-2 py-1 text-left text-[11px] font-semibold leading-tight transition-colors ${
                   isAllView
                     ? 'bg-[var(--accent)] text-white'
                     : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
@@ -442,7 +600,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                       onOrbitViewChange('level');
                       onSelectLevel(i);
                     }}
-                    className={`max-w-[100px] truncate whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold leading-tight transition-colors sm:max-w-none md:py-1 ${
+                    className={`whitespace-nowrap rounded-lg px-2 py-1 text-left text-[11px] font-semibold leading-tight transition-colors ${
                       isActive
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
@@ -456,14 +614,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
             {mode === 'orbit' && (
               <div className="pointer-events-auto flex w-fit flex-col gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/92 p-1 shadow-sm backdrop-blur-sm">
-                {(
-                  [
-                    ['iso', 'Góc chéo'],
-                    ['top', 'Từ trên'],
-                    ['front', 'Mặt trước'],
-                    ['side', 'Mặt bên'],
-                  ] as [OrbitPreset, string][]
-                ).map(([k, lbl]) => (
+                {PRESET_LIST.map(([k, lbl]) => (
                   <button
                     key={k}
                     type="button"
@@ -471,7 +622,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                       setActiveOrbitPreset(k);
                       engineRef.current?.setOrbitPreset(k);
                     }}
-                    className={`whitespace-nowrap rounded-lg px-1.5 py-1.5 text-left text-[11px] font-semibold leading-tight transition-colors sm:px-2 md:py-1 ${
+                    className={`whitespace-nowrap rounded-lg px-2 py-1 text-left text-[11px] font-semibold leading-tight transition-colors ${
                       activeOrbitPreset === k
                         ? 'bg-[var(--accent)] text-white'
                         : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
@@ -574,24 +725,48 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Always-Visible Minimap (hidden only while mobile bottom sheet is open or playback/photo active) */}
+        {/* Minimap: collapsed into a compact toggle button on mobile; always visible large on desktop */}
         {!photoActive && !playbackHud.active && (
           <div
-            className={`pointer-events-none absolute bottom-2 left-2 z-10 ${hideBottomMobile} flex-col items-start md:bottom-3 md:left-3`}
+            ref={mobileMapRef}
+            className={`pointer-events-none absolute bottom-2 left-2 z-20 ${hideBottomMobile} flex-col items-start gap-1.5 md:z-10 md:bottom-3 md:left-3`}
           >
-            <canvas
-              ref={miniRef}
-              title="Bấm lên bản đồ nhỏ để nhảy tới vị trí gần nhất có sàn"
-              onPointerDown={(e) => e.stopPropagation()}
-              onPointerMove={(e) => e.stopPropagation()}
-              onTouchStart={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                const ok = engineRef.current?.handleMinimapClick(e.clientX, e.clientY);
-                if (ok && mode === 'orbit') onSwitchMode('walk');
-              }}
-              className="pointer-events-auto block max-h-[175px] max-w-[140px] cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-sm md:max-h-[280px] md:max-w-[224px]"
-            />
+            <div className={mobileMapOpen ? 'relative block' : 'hidden md:block'}>
+              <button
+                type="button"
+                onClick={() => setMobileMapOpen(false)}
+                aria-label="Thu gọn bản đồ"
+                className="pointer-events-auto absolute top-1.5 right-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-[var(--ink)] shadow-sm md:hidden"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+              <canvas
+                ref={miniRef}
+                title="Bấm lên bản đồ nhỏ để nhảy tới vị trí gần nhất có sàn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerMove={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const ok = engineRef.current?.handleMinimapClick(e.clientX, e.clientY);
+                  if (ok && mode === 'orbit') onSwitchMode('walk');
+                  if (ok && typeof window !== 'undefined' && window.innerWidth < 768) {
+                    setMobileMapOpen(false);
+                  }
+                }}
+                className="pointer-events-auto block max-h-[210px] max-w-[168px] cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-md md:max-h-[280px] md:max-w-[224px] md:shadow-sm"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileMapOpen((v) => !v)}
+              aria-expanded={mobileMapOpen}
+              className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-2.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm md:hidden"
+            >
+              <MapIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>{mobileMapOpen ? 'Ẩn bản đồ' : 'Bản đồ'}</span>
+            </button>
           </div>
         )}
 

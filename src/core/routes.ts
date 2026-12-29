@@ -32,6 +32,8 @@ export interface PlaybackSample {
   s: number;
   tx: number;
   tz: number;
+  yaw: number;
+  fov: number;
   onStair: boolean;
   slopePitch: number;
 }
@@ -432,34 +434,129 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
 
   if (rawPts.length < 2) return null;
 
-  const samples: PlaybackSample[] = [];
-  let acc = 0;
-  for (let i = 0; i < rawPts.length; i++) {
+  // Build cumulative arc length first
+  const arcS: number[] = [0];
+  for (let i = 1; i < rawPts.length; i++) {
     const cur = rawPts[i];
-    if (i > 0) {
-      const prev = rawPts[i - 1];
-      acc += Math.hypot(cur.x - prev.x, cur.z - prev.z, cur.floorY - prev.floorY);
+    const prev = rawPts[i - 1];
+    arcS.push(arcS[i - 1] + Math.hypot(cur.x - prev.x, cur.z - prev.z, cur.floorY - prev.floorY));
+  }
+  const totalLen = arcS[arcS.length - 1];
+
+  // Wide arc-length look-ahead tangents (ignores tiny A* / tap zigzags)
+  const rawYaws: number[] = [];
+  const rawPitches: number[] = [];
+  for (let i = 0; i < rawPts.length; i++) {
+    const si = arcS[i];
+    let back = i;
+    while (back > 0 && si - arcS[back] < 0.75) back--;
+    let fwd = i;
+    while (fwd < rawPts.length - 1 && arcS[fwd] - si < 1.25) fwd++;
+    if (fwd === back) {
+      back = Math.max(0, i - 1);
+      fwd = Math.min(rawPts.length - 1, i + 1);
     }
-    // Look ahead slightly for smoother tangent turning
-    const next = rawPts[Math.min(rawPts.length - 1, i + 1)];
-    const prev = rawPts[Math.max(0, i - 1)];
-    const dx = next.x - prev.x;
-    const dz = next.z - prev.z;
-    const l = Math.hypot(dx, dz) || 1;
-    samples.push({
-      ...cur,
-      s: acc,
-      tx: dx / l,
-      tz: dz / l,
-    });
+    const dx = rawPts[fwd].x - rawPts[back].x;
+    const dz = rawPts[fwd].z - rawPts[back].z;
+    rawYaws.push(Math.atan2(-dx, -dz));
+    rawPitches.push(rawPts[i].slopePitch);
   }
 
-  return { name: route.name, samples, totalLen: acc };
+  // Unwrap angles continuously so ±π never causes a sudden spin jump
+  const unwrappedYaw: number[] = [rawYaws[0]];
+  for (let i = 1; i < rawYaws.length; i++) {
+    const diff = Math.atan2(
+      Math.sin(rawYaws[i] - unwrappedYaw[i - 1]),
+      Math.cos(rawYaws[i] - unwrappedYaw[i - 1]),
+    );
+    unwrappedYaw.push(unwrappedYaw[i - 1] + diff);
+  }
+
+  // Symmetric Gaussian smoothing over arc length (zero lag, super silky turns)
+  const smoothByArc = (vals: number[], sigma: number): number[] => {
+    const out: number[] = new Array(vals.length);
+    const inv2s2 = 1 / (2 * sigma * sigma);
+    const maxW = sigma * 3.0;
+    for (let i = 0; i < vals.length; i++) {
+      const si = arcS[i];
+      let wSum = 0;
+      let vSum = 0;
+      for (let j = i; j >= 0 && si - arcS[j] <= maxW; j--) {
+        const d = si - arcS[j];
+        const w = Math.exp(-d * d * inv2s2);
+        wSum += w;
+        vSum += vals[j] * w;
+      }
+      for (let j = i + 1; j < vals.length && arcS[j] - si <= maxW; j++) {
+        const d = arcS[j] - si;
+        const w = Math.exp(-d * d * inv2s2);
+        wSum += w;
+        vSum += vals[j] * w;
+      }
+      out[i] = wSum > 0 ? vSum / wSum : vals[i];
+    }
+    return out;
+  };
+
+  let yawProfile = smoothByArc(unwrappedYaw, 1.15);
+  // Forward-backward curvature limiter so no corner ever exceeds ~0.85 rad/m (~28°/s @ 0.58 m/s)
+  const maxRadPerM = 0.85;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < yawProfile.length; i++) {
+      const ds = Math.max(1e-3, arcS[i] - arcS[i - 1]);
+      const lim = maxRadPerM * ds;
+      const d = yawProfile[i] - yawProfile[i - 1];
+      if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i - 1] + Math.sign(d) * lim;
+    }
+    for (let i = yawProfile.length - 2; i >= 0; i--) {
+      const ds = Math.max(1e-3, arcS[i + 1] - arcS[i]);
+      const lim = maxRadPerM * ds;
+      const d = yawProfile[i] - yawProfile[i + 1];
+      if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i + 1] + Math.sign(d) * lim;
+    }
+  }
+  yawProfile = smoothByArc(yawProfile, 0.45);
+  const pitchProfile = smoothByArc(rawPitches, 0.95);
+
+  const samples: PlaybackSample[] = rawPts.map((cur, i) => {
+    const s = arcS[i];
+    const yaw = yawProfile[i];
+    const tx = -Math.sin(yaw);
+    const tz = -Math.cos(yaw);
+    // Gentle slow breathing zoom (64° → 71° → 64°) along straightaways, slightly wider on turns
+    const curRate =
+      i > 0
+        ? Math.abs(yawProfile[i] - yawProfile[i - 1]) / Math.max(0.05, s - arcS[i - 1])
+        : 0;
+    const turnWiden = Math.min(1, curRate / maxRadPerM) * 3.0;
+    const breath = 66.5 + Math.sin(s * 0.48) * 2.8 + turnWiden;
+    const fov = Math.max(62, Math.min(72, breath));
+    return {
+      ...cur,
+      s,
+      tx,
+      tz,
+      yaw,
+      fov,
+      slopePitch: pitchProfile[i],
+    };
+  });
+
+  // Final gentle pass on FOV so zoom transitions are always silky smooth
+  const fovSmooth = smoothByArc(
+    samples.map((sp) => sp.fov),
+    1.4,
+  );
+  samples.forEach((sp, i) => {
+    sp.fov = fovSmooth[i];
+  });
+
+  return { name: route.name, samples, totalLen };
 }
 
 /**
- * Samples position, eye elevation (`1.55 m`), heading yaw, and stair slope pitch
- * along a `CompiledPlayback` at arc distance `dist`.
+ * Samples position, eye elevation (`1.55 m`), smoothed unwrapped heading yaw,
+ * stair slope pitch, and gentle zoom FOV along a `CompiledPlayback` at arc distance `dist`.
  */
 export function samplePlaybackAt(
   pb: CompiledPlayback,
@@ -471,6 +568,7 @@ export function samplePlaybackAt(
   eyeY: number;
   yaw: number;
   slopePitch: number;
+  fov: number;
   lvIdx: number;
   progress: number;
 } {
@@ -490,10 +588,10 @@ export function samplePlaybackAt(
   const x = a.x + (b.x - a.x) * t;
   const z = a.z + (b.z - a.z) * t;
   const floorY = a.floorY + (b.floorY - a.floorY) * t;
-  const tx = a.tx + (b.tx - a.tx) * t;
-  const tz = a.tz + (b.tz - a.tz) * t;
-  const yaw = Math.atan2(-tx, -tz);
+  // yaw is already unwrapped continuously along arc length
+  const yaw = a.yaw + (b.yaw - a.yaw) * t;
   const slopePitch = a.slopePitch + (b.slopePitch - a.slopePitch) * t;
+  const fov = a.fov + (b.fov - a.fov) * t;
   return {
     x,
     z,
@@ -501,6 +599,7 @@ export function samplePlaybackAt(
     eyeY: floorY + PLAYBACK_EYE_Y,
     yaw,
     slopePitch,
+    fov,
     lvIdx: t < 0.5 ? a.lvIdx : b.lvIdx,
     progress: pb.totalLen > 1e-4 ? s / pb.totalLen : 0,
   };

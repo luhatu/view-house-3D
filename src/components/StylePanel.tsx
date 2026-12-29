@@ -115,17 +115,266 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   const presets = accentPresets(activeStyle.colors.accent);
   const notes = [...(activeStyle.layout?.notes || []), ...(activeStyle.can_bo_sung || [])];
 
+  const tuningBlock = (
+    <div className="space-y-3 pb-1.5">
+      <div>
+        <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
+          Tông màu
+        </h4>
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+          {(
+            [
+              ['light', 'Sáng'],
+              ['mid', 'Vừa'],
+              ['dark', 'Trầm'],
+            ] as [Tone, string][]
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onUiChange({ tone: k })}
+              className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+                ui.tone === k
+                  ? 'bg-white text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="text-[11px] font-semibold text-[var(--mute)]">
+          Màu nhấn
+        </h4>
+        <div className="flex items-center gap-2">
+          {presets.map((hex, i) => {
+            const isActive = ui.accentIdx === i && !colorOverride?.accent;
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => onUiChange({ accentIdx: i })}
+                title={`Màu nhấn ${i + 1}`}
+                aria-label={`Màu nhấn ${i + 1}`}
+                className={`h-7 w-7 rounded-full border transition-transform ${
+                  isActive
+                    ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
+                    : 'border-black/20 hover:scale-105'
+                }`}
+                style={{ background: hex }}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
+          Mật độ đồ
+        </h4>
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+          {(
+            [
+              ['it', 'Ít'],
+              ['vua', 'Vừa'],
+              ['nhieu', 'Đủ'],
+            ] as [Density, string][]
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onUiChange({ density: k })}
+              className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+                ui.density === k
+                  ? 'bg-white text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
+        <div>
+          <div className="text-xs font-medium text-[var(--ink)]">Trang trí tự động</div>
+          <div className="text-[11px] text-[var(--mute)]">
+            {isImportedPlan
+              ? 'Tắt tự động cho bản vẽ JSON nhập vào'
+              : 'Thêm cây xanh/vách lá tránh cửa ≥ 0,9 m'}
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={Boolean(ui.autoDecor && !isImportedPlan)}
+          disabled={Boolean(isImportedPlan)}
+          onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
+          className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
+        />
+      </label>
+
+      <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
+        <div>
+          <div className="text-xs font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
+          <div className="text-[11px] text-[var(--mute)]">
+            Giường gấp âm tủ, kệ đèn LED, sofa giường
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={Boolean(ui.spaceSaving)}
+          onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
+          className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+        />
+      </label>
+
+      {hasCar && (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-semibold text-[var(--mute)]">Màu ô tô</h4>
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              ['#d6dde5', 'Bạc'],
+              ['#f4f5f7', 'Trắng'],
+              ['#4a5c72', 'Xanh xám'],
+              ['#8c2d2d', 'Đỏ đô'],
+              ['#5e6e58', 'Xanh rêu'],
+              ['#2c3035', 'Đen'],
+            ].map(([hex, label]) => {
+              const activeCar = (ui.carColor || '#d6dde5').toLowerCase() === hex.toLowerCase();
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onUiChange({ carColor: hex })}
+                  title={label}
+                  aria-label={`Màu xe ${label}`}
+                  className={`h-6 w-6 rounded-full border transition-transform ${
+                    activeCar
+                      ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
+                      : 'border-black/20 hover:scale-105'
+                  }`}
+                  style={{ background: hex }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        {(
+          [
+            ['wall', 'Tường', palette.wall],
+            ['wood', 'Gỗ', palette.wood],
+            ['sofa', 'Vải', palette.sofa],
+            ['accent', 'Nhấn', palette.acc],
+          ] as [keyof ColorOverride, string, string][]
+        ).map(([k, lbl, val]) => (
+          <label
+            key={k}
+            className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)]"
+          >
+            <span>{lbl}</span>
+            <input
+              type="color"
+              value={val}
+              onChange={(e) => onColorChange(k, e.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        onClick={onResetColors}
+        className="min-h-[38px] w-full rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+      >
+        Về màu gốc của phong cách
+      </button>
+    </div>
+  );
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-baseline justify-between gap-2">
+    <div className="space-y-2.5 md:space-y-3">
+      <div className="hidden items-baseline justify-between gap-2 md:flex">
         <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
         <span className="tabular-nums text-[10px] font-semibold text-[var(--mute)]">
           {styles.length} mẫu
         </span>
       </div>
 
-      {/* 1-column list with large preview images; tuning block lives directly under the selected style */}
-      <div className="space-y-3">
+      {/* Mobile: Single horizontal swipeable row so 3D house stays clearly visible above */}
+      <div className="md:hidden">
+        <div className="-mx-3.5 flex snap-x snap-mandatory gap-2 overflow-x-auto px-3.5 pb-1.5">
+          {styles.map((s) => {
+            const active = s.id === activeStyle.id;
+            const thumbUrl = thumbs[`${cachePrefix}|${s.id}`];
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => onSelectStyle(s.id)}
+                className={`flex w-[138px] shrink-0 snap-start flex-col overflow-hidden rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]/40'
+                    : 'border-[var(--line)] bg-white'
+                }`}
+              >
+                <div className="relative h-[74px] w-full overflow-hidden bg-[var(--surface-muted)]">
+                  {thumbUrl ? (
+                    <img src={thumbUrl} alt={s.name} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">
+                      <div className="flex h-3 w-16 overflow-hidden rounded-full border border-black/10">
+                        <span className="flex-1" style={{ background: s.colors.wall }} />
+                        <span className="flex-1" style={{ background: s.colors.floor }} />
+                        <span className="flex-1" style={{ background: s.colors.sofa }} />
+                        <span className="flex-1" style={{ background: s.colors.accent }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1 px-2 py-1.5">
+                  <div className="truncate text-[11px] font-semibold text-[var(--ink)]">{s.name}</div>
+                  <div className="flex items-center gap-0.5">
+                    {[s.colors.wall, s.colors.wood, s.colors.sofa, s.colors.accent].map((hex, i) => (
+                      <i
+                        key={i}
+                        className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+                        style={{ background: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-1.5 rounded-xl border border-[var(--line)] bg-white px-2.5 py-1">
+          <button
+            type="button"
+            onClick={() => setTuneOpen((v) => !v)}
+            aria-expanded={tuneOpen}
+            className="flex min-h-[36px] w-full items-center justify-between text-xs font-semibold text-[var(--ink)]"
+          >
+            <span>Tinh chỉnh màu &amp; đồ ({activeStyle.name})</span>
+            <ChevronDown
+              className={`h-4 w-4 text-[var(--mute)] transition-transform ${
+                tuneOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {tuneOpen && <div className="mt-1.5">{tuningBlock}</div>}
+        </div>
+      </div>
+
+      {/* Desktop: 1-column list with large preview images; tuning block lives directly under selected style */}
+      <div className="hidden space-y-3 md:block">
         {groupedSections.map((sec) => (
           <div key={sec.id}>
             <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
@@ -215,196 +464,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                           />
                         </button>
 
-                        {tuneOpen && (
-                          <div className="mt-1.5 space-y-3 pb-1.5">
-                            <div>
-                              <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
-                                Tông màu
-                              </h4>
-                              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
-                                {(
-                                  [
-                                    ['light', 'Sáng'],
-                                    ['mid', 'Vừa'],
-                                    ['dark', 'Trầm'],
-                                  ] as [Tone, string][]
-                                ).map(([k, lbl]) => (
-                                  <button
-                                    key={k}
-                                    type="button"
-                                    onClick={() => onUiChange({ tone: k })}
-                                    className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
-                                      ui.tone === k
-                                        ? 'bg-white text-[var(--ink)] shadow-xs'
-                                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                                    }`}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-3">
-                              <h4 className="text-[11px] font-semibold text-[var(--mute)]">
-                                Màu nhấn
-                              </h4>
-                              <div className="flex items-center gap-2">
-                                {presets.map((hex, i) => {
-                                  const isActive = ui.accentIdx === i && !colorOverride?.accent;
-                                  return (
-                                    <button
-                                      key={i}
-                                      type="button"
-                                      onClick={() => onUiChange({ accentIdx: i })}
-                                      title={`Màu nhấn ${i + 1}`}
-                                      aria-label={`Màu nhấn ${i + 1}`}
-                                      className={`h-7 w-7 rounded-full border transition-transform ${
-                                        isActive
-                                          ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
-                                          : 'border-black/20 hover:scale-105'
-                                      }`}
-                                      style={{ background: hex }}
-                                    />
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div>
-                              <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
-                                Mật độ đồ
-                              </h4>
-                              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
-                                {(
-                                  [
-                                    ['it', 'Ít'],
-                                    ['vua', 'Vừa'],
-                                    ['nhieu', 'Đủ'],
-                                  ] as [Density, string][]
-                                ).map(([k, lbl]) => (
-                                  <button
-                                    key={k}
-                                    type="button"
-                                    onClick={() => onUiChange({ density: k })}
-                                    className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
-                                      ui.density === k
-                                        ? 'bg-white text-[var(--ink)] shadow-xs'
-                                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                                    }`}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
-                              <div>
-                                <div className="text-xs font-medium text-[var(--ink)]">
-                                  Trang trí tự động
-                                </div>
-                                <div className="text-[11px] text-[var(--mute)]">
-                                  {isImportedPlan
-                                    ? 'Tắt tự động cho bản vẽ JSON nhập vào'
-                                    : 'Thêm cây xanh/vách lá tránh cửa ≥ 0,9 m'}
-                                </div>
-                              </div>
-                              <input
-                                type="checkbox"
-                                checked={Boolean(ui.autoDecor && !isImportedPlan)}
-                                disabled={Boolean(isImportedPlan)}
-                                onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
-                                className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
-                              />
-                            </label>
-
-                            <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
-                              <div>
-                                <div className="text-xs font-medium text-[var(--ink)]">
-                                  Tiết kiệm diện tích
-                                </div>
-                                <div className="text-[11px] text-[var(--mute)]">
-                                  Giường gấp âm tủ, kệ đèn LED, sofa giường
-                                </div>
-                              </div>
-                              <input
-                                type="checkbox"
-                                checked={Boolean(ui.spaceSaving)}
-                                onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
-                                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
-                              />
-                            </label>
-
-                            {hasCar && (
-                              <div className="space-y-1.5">
-                                <h4 className="text-[11px] font-semibold text-[var(--mute)]">
-                                  Màu ô tô
-                                </h4>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {[
-                                    ['#d6dde5', 'Bạc'],
-                                    ['#f4f5f7', 'Trắng'],
-                                    ['#4a5c72', 'Xanh xám'],
-                                    ['#8c2d2d', 'Đỏ đô'],
-                                    ['#5e6e58', 'Xanh rêu'],
-                                    ['#2c3035', 'Đen'],
-                                  ].map(([hex, label]) => {
-                                    const activeCar =
-                                      (ui.carColor || '#d6dde5').toLowerCase() ===
-                                      hex.toLowerCase();
-                                    return (
-                                      <button
-                                        key={hex}
-                                        type="button"
-                                        onClick={() => onUiChange({ carColor: hex })}
-                                        title={label}
-                                        aria-label={`Màu xe ${label}`}
-                                        className={`h-6 w-6 rounded-full border transition-transform ${
-                                          activeCar
-                                            ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
-                                            : 'border-black/20 hover:scale-105'
-                                        }`}
-                                        style={{ background: hex }}
-                                      />
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-2">
-                              {(
-                                [
-                                  ['wall', 'Tường', palette.wall],
-                                  ['wood', 'Gỗ', palette.wood],
-                                  ['sofa', 'Vải', palette.sofa],
-                                  ['accent', 'Nhấn', palette.acc],
-                                ] as [keyof ColorOverride, string, string][]
-                              ).map(([k, lbl, val]) => (
-                                <label
-                                  key={k}
-                                  className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)]"
-                                >
-                                  <span>{lbl}</span>
-                                  <input
-                                    type="color"
-                                    value={val}
-                                    onChange={(e) => onColorChange(k, e.target.value)}
-                                  />
-                                </label>
-                              ))}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={onResetColors}
-                              className="min-h-[38px] w-full rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                            >
-                              Về màu gốc của phong cách
-                            </button>
-                          </div>
-                        )}
+                        {tuneOpen && <div className="mt-1.5">{tuningBlock}</div>}
                       </div>
                     )}
                   </div>

@@ -1,27 +1,24 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Play,
   Save,
   Sparkles,
   Trash2,
   Undo2,
-  Wand2,
 } from 'lucide-react';
 import type { RoutePoint, SavedRoute } from '../types/app';
 
 export interface RoutePanelProps {
-  drawMode: 'tap' | 'freehand';
   points: RoutePoint[];
   routeName: string;
   selectedRouteId: string | null;
   note: string;
   blockedCount: number;
   savedRoutes: SavedRoute[];
-  onDrawModeChange: (m: 'tap' | 'freehand') => void;
   onRouteNameChange: (name: string) => void;
-  onAutoGenerate: () => void;
-  onAutoDetour: () => void;
+  onAutoPlay: () => void;
   onUndoPoint: () => void;
   onClearPoints: () => void;
   onSaveRoute: () => void;
@@ -33,17 +30,14 @@ export interface RoutePanelProps {
 }
 
 export const RoutePanel: React.FC<RoutePanelProps> = ({
-  drawMode,
   points,
   routeName,
   selectedRouteId,
   note,
   blockedCount,
   savedRoutes,
-  onDrawModeChange,
   onRouteNameChange,
-  onAutoGenerate,
-  onAutoDetour,
+  onAutoPlay,
   onUndoPoint,
   onClearPoints,
   onSaveRoute,
@@ -53,137 +47,124 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   onDeleteSavedRoute,
   onDoneTo3D,
 }) => {
+  const [savedOpen, setSavedOpen] = useState(false);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5">
-      {/* Pinned Top Primary Action: Xong, về 3D */}
-      <div className="shrink-0 border-b border-[var(--line)] pb-2.5">
+      {/* Pinned Top Action */}
+      <div className="shrink-0 border-b border-[var(--line)] pb-2">
         <button
           type="button"
           onClick={onDoneTo3D}
-          className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
+          className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-white py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)]"
         >
-          <CheckCircle2 className="h-4 w-4" /> Xong, về 3D
+          <CheckCircle2 className="h-4 w-4 text-[var(--accent)]" /> Xong, về 3D
         </button>
       </div>
 
-      <div className="clean-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold tracking-wide text-[var(--mute)] uppercase">
-            Vẽ lộ trình (2D)
-          </span>
-          <span className="tabular-nums text-[11px] font-semibold text-[var(--mute)]">
-            {points.length} điểm
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={onAutoGenerate}
-          className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Tự tạo lộ trình
-        </button>
-
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+      <div className="clean-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+        {/* Mode 1: Auto tour — 1 tap builds & runs immediately */}
+        <div className="rounded-xl border border-[var(--accent)]/25 bg-[var(--accent-soft)]/50 p-2.5">
           <button
             type="button"
-            onClick={() => onDrawModeChange('tap')}
-            className={`min-h-[36px] whitespace-nowrap rounded-md px-2 text-xs font-semibold ${
-              drawMode === 'tap'
-                ? 'bg-white text-[var(--ink)] shadow-xs'
-                : 'text-[var(--mute)] hover:text-[var(--ink)]'
-            }`}
+            onClick={onAutoPlay}
+            className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
           >
-            Chạm điểm
-          </button>
-          <button
-            type="button"
-            onClick={() => onDrawModeChange('freehand')}
-            className={`min-h-[36px] whitespace-nowrap rounded-md px-2 text-xs font-semibold ${
-              drawMode === 'freehand'
-                ? 'bg-white text-[var(--ink)] shadow-xs'
-                : 'text-[var(--mute)] hover:text-[var(--ink)]'
-            }`}
-          >
-            Vẽ tay
+            <Sparkles className="h-4 w-4" />
+            1. Chạy lộ trình tự động
           </button>
         </div>
 
-        <p className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--accent)]">
-          {note}
-        </p>
+        {/* Mode 2: Tap points sequentially then press Run */}
+        <div className="space-y-2 rounded-xl border border-[var(--line)] bg-white p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[var(--ink)]">
+              2. Chọn điểm trên bản vẽ
+            </span>
+            <span className="tabular-nums rounded-md bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
+              {points.length} điểm
+            </span>
+          </div>
 
-        {blockedCount > 0 && (
-          <button
-            type="button"
-            onClick={onAutoDetour}
-            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#c92a2a]/40 bg-red-50 py-2 text-xs font-semibold text-[#b42318] hover:bg-red-100"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            Tự tìm đường vòng ({blockedCount} đoạn bị chắn)
-          </button>
-        )}
+          <p className="text-[11px] leading-snug text-[var(--mute)]">
+            Chạm lần lượt các điểm muốn đi qua trên mặt bằng 2D, sau đó bấm nút chạy.
+            {blockedCount > 0 ? ' Đường đi sẽ tự né tường/đồ đạc.' : ''}
+          </p>
 
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={onUndoPoint}
-            disabled={!points.length}
-            className="flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40"
-          >
-            <Undo2 className="h-3.5 w-3.5" /> Lùi
-          </button>
-          <button
-            type="button"
-            onClick={onClearPoints}
-            disabled={!points.length}
-            className="flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Xóa
-          </button>
           <button
             type="button"
             onClick={onPreviewPlay}
             disabled={points.length < 2}
-            className="flex min-h-[38px] items-center justify-center gap-1 rounded-lg bg-[var(--accent)] py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-40"
           >
-            <Play className="h-3.5 w-3.5" /> Phát
+            <Play className="h-3.5 w-3.5" />
+            Chạy qua {points.length >= 2 ? `${points.length} điểm` : 'các điểm'}
           </button>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onUndoPoint}
+              disabled={!points.length}
+              className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-40"
+            >
+              <Undo2 className="h-3.5 w-3.5" /> Bỏ điểm cuối
+            </button>
+            <button
+              type="button"
+              onClick={onClearPoints}
+              disabled={!points.length}
+              className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1 text-xs font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Xóa điểm
+            </button>
+          </div>
         </div>
 
-        <div className="flex gap-1.5">
-          <input
-            type="text"
-            value={routeName}
-            onChange={(e) => onRouteNameChange(e.target.value)}
-            placeholder="Đặt tên lộ trình…"
-            className="min-w-0 flex-1 rounded-lg border border-[var(--line)] px-2.5 py-2 text-xs outline-none focus:border-[var(--accent)]"
-          />
+        {note && (
+          <p className="rounded-lg bg-[var(--surface-muted)] px-2.5 py-1.5 text-[11px] leading-snug text-[var(--mute)]">
+            {note}
+          </p>
+        )}
+
+        {/* Optional collapsed saved routes section */}
+        <div className="rounded-xl border border-[var(--line)] bg-white px-2.5 py-1">
           <button
             type="button"
-            onClick={onSaveRoute}
-            disabled={points.length < 2}
-            className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-40"
+            onClick={() => setSavedOpen((v) => !v)}
+            aria-expanded={savedOpen}
+            className="flex min-h-[36px] w-full items-center justify-between text-xs font-semibold text-[var(--mute)]"
           >
-            <Save className="h-3.5 w-3.5" /> Lưu
+            <span>Lưu &amp; lộ trình đã lưu ({savedRoutes.length})</span>
+            <ChevronDown
+              className={`h-4 w-4 transition-transform ${savedOpen ? 'rotate-180' : ''}`}
+            />
           </button>
-        </div>
 
-        <div className="space-y-1.5 border-t border-[var(--line)] pt-2.5">
-          <div className="text-[11px] font-semibold text-[var(--mute)]">
-            Lộ trình đã lưu ({savedRoutes.length})
-          </div>
-          {!savedRoutes.length ? (
-            <p className="text-[11px] text-[var(--mute)]">
-              Chưa có lộ trình nào. Bấm Tự tạo lộ trình hoặc vẽ tay rồi lưu.
-            </p>
-          ) : (
-            <div className="space-y-1.5">
+          {savedOpen && (
+            <div className="mt-1.5 space-y-2 pb-1.5">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={routeName}
+                  onChange={(e) => onRouteNameChange(e.target.value)}
+                  placeholder="Tên lộ trình…"
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={onSaveRoute}
+                  disabled={points.length < 2}
+                  className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] disabled:opacity-40"
+                >
+                  <Save className="h-3.5 w-3.5" /> Lưu
+                </button>
+              </div>
+
               {savedRoutes.map((rt) => (
                 <div
                   key={rt.id}
-                  className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 ${
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 ${
                     selectedRouteId === rt.id
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
                       : 'border-[var(--line)] bg-white'
@@ -192,7 +173,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenSavedRoute(rt)}
-                    className="min-h-[36px] min-w-0 flex-1 text-left"
+                    className="min-h-[32px] min-w-0 flex-1 text-left"
                   >
                     <div className="truncate text-xs font-semibold text-[var(--ink)]">{rt.name}</div>
                     <div className="tabular-nums text-[10px] text-[var(--mute)]">
@@ -202,16 +183,14 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onPlaySavedRoute(rt)}
-                    title="Phát lộ trình 3D"
                     aria-label="Phát lộ trình"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white"
                   >
                     <Play className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onDeleteSavedRoute(rt.id)}
-                    title="Xóa lộ trình"
                     aria-label="Xóa lộ trình"
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#b42318] hover:bg-red-50"
                   >

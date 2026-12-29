@@ -338,12 +338,14 @@ export class Engine3D {
   private playback: {
     data: CompiledPlayback;
     dist: number;
+    elapsed: number;
     paused: boolean;
     speed: PlaybackSpeed;
     lookYawOffset: number;
     lookPitchOffset: number;
     smoothYaw: number;
     smoothPitch: number;
+    smoothFov: number;
     lastEmit: number;
   } | null = null;
 
@@ -788,18 +790,22 @@ export class Engine3D {
     this.playback = {
       data: compiled,
       dist: 0,
+      elapsed: 0,
       paused: false,
       speed: 1,
       lookYawOffset: 0,
       lookPitchOffset: 0,
       smoothYaw: start.yaw,
       smoothPitch: start.slopePitch,
+      smoothFov: start.fov,
       lastEmit: 0,
     };
     this.eye.x = start.x;
     this.eye.z = start.z;
     this.eye.yaw = start.yaw;
     this.eye.pitch = start.slopePitch;
+    this.camera.fov = start.fov;
+    this.camera.updateProjectionMatrix();
     if (start.lvIdx !== this.config.walkLevel) {
       this.config.walkLevel = start.lvIdx;
       this.onWalkLevelChange(start.lvIdx);
@@ -829,6 +835,9 @@ export class Engine3D {
     this.eye.z = sp.z;
     this.playback.smoothYaw = sp.yaw;
     this.playback.smoothPitch = sp.slopePitch;
+    this.playback.smoothFov = sp.fov;
+    this.camera.fov = sp.fov;
+    this.camera.updateProjectionMatrix();
     if (sp.lvIdx !== this.config.walkLevel) {
       this.config.walkLevel = sp.lvIdx;
       this.onWalkLevelChange(sp.lvIdx);
@@ -839,6 +848,7 @@ export class Engine3D {
   restartPlayback(): void {
     if (!this.playback) return;
     this.playback.dist = 0;
+    this.playback.elapsed = 0;
     this.playback.paused = false;
     this.playback.lookYawOffset = 0;
     this.playback.lookPitchOffset = 0;
@@ -849,6 +859,8 @@ export class Engine3D {
     if (!this.playback) return;
     this.playback = null;
     this.stairNav = createStairNavState();
+    this.camera.fov = DEFAULT_FOV;
+    this.camera.updateProjectionMatrix();
     this.emitPlayback(true);
   }
 
@@ -2394,16 +2406,47 @@ export class Engine3D {
       }
       if (this.playback) {
         const pb = this.playback;
+        const previewSp = samplePlaybackAt(pb.data, pb.dist);
+        const turnDelta = Math.atan2(
+          Math.sin(previewSp.yaw - pb.smoothYaw),
+          Math.cos(previewSp.yaw - pb.smoothYaw),
+        );
         if (!pb.paused) {
-          pb.dist = Math.min(pb.data.totalLen, pb.dist + 0.675 * pb.speed * dt);
+          pb.elapsed += dt;
+          // Smooth 1.0s ease-in at tour start + gentle slow-down during sharper turns
+          const u = Math.min(1, pb.elapsed / 1.0);
+          const ramp = u * u * (3 - 2 * u);
+          const turnEase = 1 - 0.36 * Math.min(1, Math.abs(turnDelta) / 0.7);
+          const moveSpeed = 0.58 * pb.speed * ramp * turnEase;
+          pb.dist = Math.min(pb.data.totalLen, pb.dist + moveSpeed * dt);
           if (pb.dist >= pb.data.totalLen - 0.01) pb.paused = true;
         }
         const sp = samplePlaybackAt(pb.data, pb.dist);
         this.eye.x = sp.x;
         this.eye.z = sp.z;
+
+        // Hard-capped steady gimbal turn rate (max ~30°/s at 1×, never whips or jerks)
         const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
-        pb.smoothYaw += dYaw * (1 - Math.exp(-5.5 * dt));
-        pb.smoothPitch = THREE.MathUtils.damp(pb.smoothPitch, sp.slopePitch, 5.5, dt);
+        const maxYawRate = 0.52 * pb.speed;
+        const yawStep = Math.min(Math.abs(dYaw) * 1.9, maxYawRate) * dt;
+        pb.smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
+
+        // Steady gentle pitch slew (max ~12°/s at 1×)
+        const dPitch = sp.slopePitch - pb.smoothPitch;
+        const maxPitchRate = 0.22 * pb.speed;
+        const pitchStep = Math.min(Math.abs(dPitch) * 2.0, maxPitchRate) * dt;
+        pb.smoothPitch += Math.sign(dPitch) * Math.min(Math.abs(dPitch), pitchStep);
+
+        // Slow, even breathing zoom in/out (max 2.0°/s at 1×)
+        const dFov = sp.fov - pb.smoothFov;
+        const maxFovRate = 2.0 * pb.speed;
+        const fovStep = Math.min(Math.abs(dFov) * 1.2, maxFovRate) * dt;
+        pb.smoothFov += Math.sign(dFov) * Math.min(Math.abs(dFov), fovStep);
+        if (Math.abs(this.camera.fov - pb.smoothFov) > 0.01) {
+          this.camera.fov = pb.smoothFov;
+          this.camera.updateProjectionMatrix();
+        }
+
         this.eye.yaw = pb.smoothYaw + pb.lookYawOffset;
         this.eye.pitch = Math.max(-1.15, Math.min(1.15, pb.smoothPitch + pb.lookPitchOffset));
         if (sp.lvIdx !== this.config.walkLevel) {
