@@ -70,3 +70,22 @@ export function deleteSavedPlan(id: string): SavedPlanEntry[] {
   persistSavedPlans(next);
   return next;
 }
+
+export function renameSavedPlan(id: string, newName: string): SavedPlanEntry[] {
+  const cleanName = newName.trim();
+  if (!cleanName) return loadSavedPlans();
+  const next = loadSavedPlans().map((it) => {
+    if (it.id !== id) return it;
+    const copy = clonePlan(it.plan);
+    copy.name = cleanName;
+    return {
+      ...it,
+      name: cleanName,
+      updatedAt: Date.now(),
+      plan: copy,
+    };
+  });
+  persistSavedPlans(next);
+  return next;
+}
+

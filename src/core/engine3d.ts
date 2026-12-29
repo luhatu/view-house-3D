@@ -694,6 +694,49 @@ export class Engine3D {
     this.emitPlayback(true);
   }
 
+  private hasFloorAt(x: number, z: number, lvIdx: number): boolean {
+    if (isWalkableOnStair(this.stairNav, this.compiledStairs, lvIdx, x, z)) return true;
+    const lv = levelsOf(this.config.plan)[lvIdx] || curLevel(this.config.plan);
+    if (lv.rooms && lv.rooms.length > 0) {
+      const m = 0.05;
+      return lv.rooms.some((r) => x >= r.x0 - m && x <= r.x1 + m && z >= r.z0 - m && z <= r.z1 + m);
+    }
+    const b = bounds(this.config.plan, lv);
+    return x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
+  }
+
+  private findNearestWalkableFloor(x: number, z: number, lvIdx: number): [number, number] | null {
+    if (this.hasFloorAt(x, z, lvIdx) && this.free(x, z, lvIdx)) {
+      return [x, z];
+    }
+    // Never teleport from far outside the house into random rooms
+    const lv = levelsOf(this.config.plan)[lvIdx] || curLevel(this.config.plan);
+    const onOrNearSlab =
+      lv.rooms && lv.rooms.length > 0
+        ? lv.rooms.some((r) => {
+            const dx = x - Math.max(r.x0, Math.min(x, r.x1));
+            const dz = z - Math.max(r.z0, Math.min(z, r.z1));
+            return dx * dx + dz * dz <= 0.35 * 0.35;
+          }) || isWalkableOnStair(this.stairNav, this.compiledStairs, lvIdx, x, z)
+        : true;
+    if (!onOrNearSlab) return null;
+
+    const maxR = 2.0;
+    const stepR = 0.12;
+    const angles = 16;
+    for (let rad = stepR; rad <= maxR; rad += stepR) {
+      for (let i = 0; i < angles; i++) {
+        const ang = (i / angles) * Math.PI * 2;
+        const cx = x + Math.cos(ang) * rad;
+        const cz = z + Math.sin(ang) * rad;
+        if (this.hasFloorAt(cx, cz, lvIdx) && this.free(cx, cz, lvIdx)) {
+          return [cx, cz];
+        }
+      }
+    }
+    return null;
+  }
+
   handleMinimapClick(clientX: number, clientY: number): boolean {
     if (!this.miniCanvas) return false;
     const r = this.miniCanvas.getBoundingClientRect();
@@ -702,18 +745,17 @@ export class Engine3D {
     const x = ((clientX - r.left) * k - 6) / this.mm.s + this.mm.b.x0;
     const z = ((clientY - r.top) * k - 6) / this.mm.s + this.mm.b.z0;
     const lvIdx = this.config.mode === 'walk' ? this.config.walkLevel : activeIdx(this.config.plan);
-    if (this.free(x, z, lvIdx)) {
-      this.stairNav = createStairNavState();
-      this.exitBeautyShot(false);
-      this.eye.x = x;
-      this.eye.z = z;
-      if (this.config.walkLevel !== lvIdx) {
-        this.config.walkLevel = lvIdx;
-        this.onWalkLevelChange(lvIdx);
-      }
-      return true;
+    const target = this.findNearestWalkableFloor(x, z, lvIdx);
+    if (!target) return false;
+    this.stairNav = createStairNavState();
+    this.exitBeautyShot(false);
+    this.eye.x = target[0];
+    this.eye.z = target[1];
+    if (this.config.walkLevel !== lvIdx) {
+      this.config.walkLevel = lvIdx;
+      this.onWalkLevelChange(lvIdx);
     }
-    return false;
+    return true;
   }
 
   rebuild(): void {
@@ -1397,8 +1439,8 @@ export class Engine3D {
     const lv = levelsOf(this.config.plan)[lvIdx] || curLevel(this.config.plan);
     const b = bounds(this.config.plan, lv);
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
-    const innerMaxW = isDesktop ? 212 : 100;
-    const innerMaxH = isDesktop ? 268 : 128;
+    const innerMaxW = isDesktop ? 212 : 128;
+    const innerMaxH = isDesktop ? 268 : 163;
     const s = Math.min(innerMaxW / Math.max(1, b.x1 - b.x0), innerMaxH / Math.max(1, b.z1 - b.z0));
     const W = (b.x1 - b.x0) * s + 12;
     const H = (b.z1 - b.z0) * s + 12;
