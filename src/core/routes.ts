@@ -60,7 +60,10 @@ function getLevelObstacles(lvIdx: number, plan: Plan): Rect[] {
   for (const it of lv.items) {
     if (SOLID.has(it.type)) obs.push(foot(it));
   }
-  for (const ex of lv.extras || []) obs.push(foot(ex));
+  for (const ex of lv.extras || []) {
+    if (ex.type === 'car') continue;
+    obs.push(foot(ex));
+  }
   return obs;
 }
 
@@ -496,22 +499,31 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
   }
   const totalLen = arcS[arcS.length - 1];
 
-  // Wide arc-length look-ahead tangents (ignores tiny A* / tap zigzags)
+  // Wide arc-length look-ahead tangents (ignores tiny A* zigzags & hairpin reversals)
   const rawYaws: number[] = [];
   const rawPitches: number[] = [];
+  let lastValidYaw = 0;
+  if (rawPts.length >= 2) {
+    const k0 = Math.min(rawPts.length - 1, 3);
+    lastValidYaw = Math.atan2(-(rawPts[k0].x - rawPts[0].x), -(rawPts[k0].z - rawPts[0].z));
+  }
   for (let i = 0; i < rawPts.length; i++) {
     const si = arcS[i];
     let back = i;
-    while (back > 0 && si - arcS[back] < 0.75) back--;
+    while (back > 0 && si - arcS[back] < 0.95) back--;
     let fwd = i;
-    while (fwd < rawPts.length - 1 && arcS[fwd] - si < 1.25) fwd++;
+    while (fwd < rawPts.length - 1 && arcS[fwd] - si < 1.65) fwd++;
     if (fwd === back) {
       back = Math.max(0, i - 1);
       fwd = Math.min(rawPts.length - 1, i + 1);
     }
     const dx = rawPts[fwd].x - rawPts[back].x;
     const dz = rawPts[fwd].z - rawPts[back].z;
-    rawYaws.push(Math.atan2(-dx, -dz));
+    const segLen = Math.hypot(dx, dz);
+    if (segLen >= 0.35) {
+      lastValidYaw = Math.atan2(-dx, -dz);
+    }
+    rawYaws.push(lastValidYaw);
     rawPitches.push(rawPts[i].slopePitch);
   }
 
@@ -551,10 +563,10 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     return out;
   };
 
-  let yawProfile = smoothByArc(unwrappedYaw, 1.15);
-  // Forward-backward curvature limiter so no corner ever exceeds ~0.85 rad/m (~28°/s @ 0.58 m/s)
-  const maxRadPerM = 0.85;
-  for (let pass = 0; pass < 2; pass++) {
+  let yawProfile = smoothByArc(unwrappedYaw, 1.75);
+  // Forward-backward curvature limiter so no corner ever exceeds ~0.46 rad/m (~14°/s @ 0.54 m/s)
+  const maxRadPerM = 0.46;
+  for (let pass = 0; pass < 3; pass++) {
     for (let i = 1; i < yawProfile.length; i++) {
       const ds = Math.max(1e-3, arcS[i] - arcS[i - 1]);
       const lim = maxRadPerM * ds;
@@ -568,8 +580,8 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
       if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i + 1] + Math.sign(d) * lim;
     }
   }
-  yawProfile = smoothByArc(yawProfile, 0.45);
-  const pitchProfile = smoothByArc(rawPitches, 0.95);
+  yawProfile = smoothByArc(yawProfile, 0.9);
+  const pitchProfile = smoothByArc(rawPitches, 1.15);
 
   const samples: PlaybackSample[] = rawPts.map((cur, i) => {
     const s = arcS[i];

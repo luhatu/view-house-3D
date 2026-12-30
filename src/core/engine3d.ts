@@ -44,6 +44,9 @@ import {
   levelFloorThickness,
   levelFloorVoidHoles,
   mergeColumnRuns,
+  DOOR_OPEN_REST_AMT,
+  FOLD_MAX_RAD,
+  SLIDE_OPEN_RATIO,
   SWING_MAX_RAD,
   SWING_REST_OPEN_AMT,
   voidGuardrailSegments,
@@ -884,7 +887,7 @@ export class Engine3D {
     }
     const start = samplePlaybackAt(compiled, 0);
     for (const d of this.doorEntries) {
-      const openVal = d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1;
+      const openVal = d.kind === 'swing' ? SWING_REST_OPEN_AMT : DOOR_OPEN_REST_AMT;
       d.openAmt = Math.max(d.openAmt, openVal);
       d.targetAmt = d.openAmt;
       if (d.kind === 'swing' && d.pivot) {
@@ -892,17 +895,17 @@ export class Engine3D {
         d.pivot.rotation.y = ang;
         if (d.pivot2) d.pivot2.rotation.y = -ang;
       } else if (d.kind === 'slide' && d.slideGroup) {
-        d.slideGroup.position.x = d.openAmt * d.len * 0.85;
+        d.slideGroup.position.x = d.openAmt * d.len * SLIDE_OPEN_RATIO;
       } else if (d.kind === 'fold' && d.foldPanels) {
-        const a = d.openAmt * 1.35;
+        const a = d.openAmt * FOLD_MAX_RAD;
         const run = (d.len / d.foldPanels.length) * Math.cos(a);
         for (const fp of d.foldPanels) {
           fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
           fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
         }
       } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
-        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.08);
-        d.rollerCurtain.scale.y = Math.max(0.05, 1 - d.openAmt * 0.94);
+        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.06);
+        d.rollerCurtain.scale.y = Math.max(0.03, 1 - d.openAmt * 0.97);
       }
     }
     this.playback = {
@@ -1315,8 +1318,9 @@ export class Engine3D {
         buildRoofAssembly(lg, this.pool, rf, y0, wall, frame, wood, glass);
       }
 
-      // Extras (`car`, `drying_rack`, `chair`)
+      // Extras (`drying_rack`, `chair`) — never place `car` inside the house so walkways stay open
       for (const ex of lv.extras || []) {
+        if (ex.type === 'car') continue;
         buildExtraProp(lg, this.pool, ex, wood, frame, ui.carColor);
         blk.push(foot(ex));
       }
@@ -1777,8 +1781,15 @@ export class Engine3D {
         d.lvIdx === wl &&
         alongDist < Math.max(0.55, d.len * 0.62) &&
         perpDist < 1.85;
-      const restAmt = d.kind === 'swing' ? SWING_REST_OPEN_AMT : (d.baseOpen || inPlayback ? 1 : 0);
-      d.targetAmt = passingThrough || inPlayback ? Math.max(restAmt, d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1) : restAmt;
+      const restAmt =
+        d.kind === 'swing'
+          ? SWING_REST_OPEN_AMT
+          : d.baseOpen || inPlayback
+            ? DOOR_OPEN_REST_AMT
+            : 0;
+      d.targetAmt = passingThrough || inPlayback
+        ? Math.max(restAmt, d.kind === 'swing' ? SWING_REST_OPEN_AMT : DOOR_OPEN_REST_AMT)
+        : restAmt;
       if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
       d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 14.0 : 8.5, dt);
       if (d.kind === 'swing' && d.pivot) {
@@ -1786,17 +1797,17 @@ export class Engine3D {
         d.pivot.rotation.y = ang;
         if (d.pivot2) d.pivot2.rotation.y = -ang;
       } else if (d.kind === 'slide' && d.slideGroup) {
-        d.slideGroup.position.x = d.openAmt * d.len * 0.85;
+        d.slideGroup.position.x = d.openAmt * d.len * SLIDE_OPEN_RATIO;
       } else if (d.kind === 'fold' && d.foldPanels) {
-        const a = d.openAmt * 1.35;
+        const a = d.openAmt * FOLD_MAX_RAD;
         const run = (d.len / d.foldPanels.length) * Math.cos(a);
         for (const fp of d.foldPanels) {
           fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
           fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
         }
       } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
-        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.08);
-        d.rollerCurtain.scale.y = Math.max(0.05, 1 - d.openAmt * 0.94);
+        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.06);
+        d.rollerCurtain.scale.y = Math.max(0.03, 1 - d.openAmt * 0.97);
       }
     }
   }
@@ -2691,11 +2702,11 @@ export class Engine3D {
         );
         if (!pb.paused) {
           pb.elapsed += dt;
-          // Smooth 1.0s ease-in at tour start + gentle slow-down during sharper turns
-          const u = Math.min(1, pb.elapsed / 1.0);
+          // Smooth 1.2s ease-in at tour start + gentle slow-down during sharper turns
+          const u = Math.min(1, pb.elapsed / 1.2);
           const ramp = u * u * (3 - 2 * u);
-          const turnEase = 1 - 0.36 * Math.min(1, Math.abs(turnDelta) / 0.7);
-          const moveSpeed = 0.58 * pb.speed * ramp * turnEase;
+          const turnEase = 1 - 0.5 * Math.min(1, Math.abs(turnDelta) / 0.65);
+          const moveSpeed = 0.54 * pb.speed * ramp * turnEase;
           pb.dist = Math.min(pb.data.totalLen, pb.dist + moveSpeed * dt);
           if (pb.dist >= pb.data.totalLen - 0.01) pb.paused = true;
         }
@@ -2703,22 +2714,22 @@ export class Engine3D {
         this.eye.x = sp.x;
         this.eye.z = sp.z;
 
-        // Hard-capped steady gimbal turn rate (max ~30°/s at 1×, never whips or jerks)
+        // Hard-capped steady gimbal turn rate (max ~19.5°/s at 1×, never whips or jerks)
         const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
-        const maxYawRate = 0.52 * pb.speed;
-        const yawStep = Math.min(Math.abs(dYaw) * 1.9, maxYawRate) * dt;
+        const maxYawRate = 0.34 * pb.speed;
+        const yawStep = Math.min(Math.abs(dYaw) * 1.15, maxYawRate) * dt;
         pb.smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
 
-        // Steady gentle pitch slew (max ~12°/s at 1×)
+        // Steady gentle pitch slew (max ~8°/s at 1×)
         const dPitch = sp.slopePitch - pb.smoothPitch;
-        const maxPitchRate = 0.22 * pb.speed;
-        const pitchStep = Math.min(Math.abs(dPitch) * 2.0, maxPitchRate) * dt;
+        const maxPitchRate = 0.14 * pb.speed;
+        const pitchStep = Math.min(Math.abs(dPitch) * 1.4, maxPitchRate) * dt;
         pb.smoothPitch += Math.sign(dPitch) * Math.min(Math.abs(dPitch), pitchStep);
 
-        // Slow, even breathing zoom in/out (max 2.0°/s at 1×)
+        // Slow, even breathing zoom in/out (max 1.4°/s at 1×)
         const dFov = sp.fov - pb.smoothFov;
-        const maxFovRate = 2.0 * pb.speed;
-        const fovStep = Math.min(Math.abs(dFov) * 1.2, maxFovRate) * dt;
+        const maxFovRate = 1.4 * pb.speed;
+        const fovStep = Math.min(Math.abs(dFov) * 1.0, maxFovRate) * dt;
         pb.smoothFov += Math.sign(dFov) * Math.min(Math.abs(dFov), fovStep);
         if (Math.abs(this.camera.fov - pb.smoothFov) > 0.01) {
           this.camera.fov = pb.smoothFov;

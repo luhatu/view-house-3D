@@ -23,8 +23,11 @@ export interface ColumnRun {
   levels: number[];
 }
 
-export const SWING_REST_OPEN_AMT = 0.98;
-export const SWING_MAX_RAD = Math.PI * 0.5;
+export const SWING_REST_OPEN_AMT = 0.97;
+export const SWING_MAX_RAD = Math.PI * 0.94;
+export const SLIDE_OPEN_RATIO = 0.97;
+export const FOLD_MAX_RAD = 1.52;
+export const DOOR_OPEN_REST_AMT = 0.97;
 
 export interface DoorAnimEntry {
   kind: 'swing' | 'slide' | 'fold' | 'rolling';
@@ -776,10 +779,10 @@ export function buildDoorAssembly(
     box(curtain, len - 0.08, 0.06, 0.04, boxMat, 0, 0, 0.005);
     g.add(curtain);
 
-    const baseOpen = o.closed === false;
-    const initAmt = baseOpen ? 1 : 0;
-    curtain.position.y = initAmt * (usableH - 0.08);
-    curtain.scale.y = Math.max(0.05, 1 - initAmt * 0.94);
+    const baseOpen = true;
+    const initAmt = DOOR_OPEN_REST_AMT;
+    curtain.position.y = initAmt * (usableH - 0.06);
+    curtain.scale.y = Math.max(0.03, 1 - initAmt * 0.97);
 
     return {
       entry: {
@@ -884,8 +887,8 @@ export function buildDoorAssembly(
     box(g, len, 0.03, th + 0.04, frameMat, 0, dh - 0.03);
     const p = new THREE.Group();
     const baseOpen = slideOpen;
-    const initAmt = baseOpen ? 1 : 0;
-    p.position.set(initAmt * len * 0.85, 0, th / 2 + 0.035);
+    const initAmt = baseOpen ? DOOR_OPEN_REST_AMT : 0;
+    p.position.set(initAmt * len * SLIDE_OPEN_RATIO, 0, th / 2 + 0.035);
     g.add(p);
     const pane = box(p, len, dh - 0.05, 0.012, glassMat, 0, 0.02);
     pane.castShadow = false;
@@ -916,8 +919,8 @@ export function buildDoorAssembly(
   const n = 6;
   const pw = len / n;
   const baseOpen = foldOpen;
-  const initAmt = baseOpen ? 1 : 0;
-  const a = initAmt * 1.35;
+  const initAmt = baseOpen ? DOOR_OPEN_REST_AMT : 0;
+  const a = initAmt * FOLD_MAX_RAD;
   const foldPanels: { group: THREE.Group; index: number; pw: number }[] = [];
   const frostedMat = pool.mat('#edf0ea', { transparent: true, opacity: 0.62, roughness: 0.14, depthWrite: false });
   for (let i = 0; i < n; i++) {
