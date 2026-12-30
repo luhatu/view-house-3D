@@ -269,7 +269,6 @@ export default function App() {
   const gearMenuRef = useRef<HTMLDivElement | null>(null);
   const doorsMenuRef = useRef<HTMLDivElement | null>(null);
   const notesMenuRef = useRef<HTMLDivElement | null>(null);
-  const sheetTouchStartY = useRef<number | null>(null);
   const toastTimerRef = useRef<number>(0);
 
   const [plan, setPlan] = useState<Plan>(initial.plan);
@@ -297,7 +296,6 @@ export default function App() {
 
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [gearOpen, setGearOpen] = useState(false);
   const [doorsMenuOpen, setDoorsMenuOpen] = useState(false);
   const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);
@@ -752,7 +750,6 @@ export default function App() {
       setDrawerOpen(true);
     } else {
       setMobileSheetOpen(true);
-      setMobileSheetExpanded(step === 'project' || step === 'export');
     }
 
     if (step === 'edit') {
@@ -1321,13 +1318,6 @@ export default function App() {
       handleSaveRoutes(next);
       if (selectedRouteId === id) setSelectedRouteId(null);
     },
-    onDoneTo3D: () => {
-      setFocusRect(null);
-      setActiveStep(null);
-      setDrawerOpen(false);
-      setMobileSheetOpen(false);
-      setMode('orbit');
-    },
   };
 
   const activeStepTitle =
@@ -1338,19 +1328,6 @@ export default function App() {
       <ProjectPanel
         savedPlans={savedPlans}
         onOpenImport={() => setImportModalOpen(true)}
-        onCreateBlank={() => {
-          setBgsByLevel({});
-          applyLoadedPlan(
-            { name: 'Bản mới', ceil: 3, walls: [], openings: [], rooms: [], items: [] },
-            'Bản trống. Tải ảnh nền, đặt tỷ lệ rồi bắt đầu vẽ.',
-            0,
-            false,
-          );
-          setActiveStep('edit');
-          setEditSubMode('plan');
-          setMode('edit');
-          setDrawerOpen(true);
-        }}
         onLoadSampleHouseA={handleLoadSampleHouseA}
         onLoadSampleTownhouse={() => {
           setBgsByLevel({});
@@ -1956,6 +1933,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                if (drawerOpen && (activeStep === 'route' || mode === 'route')) {
+                  setDrawerOpen(false);
+                  setActiveStep(null);
+                  setMode('orbit');
+                  return;
+                }
                 setDrawerOpen((v) => {
                   const next = !v;
                   if (next && !activeStep) setActiveStep('style');
@@ -1989,60 +1972,34 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Bottom Sheet (smart default height per tab + Expand/Collapse toggle + drag up/down) */}
+        {/* Mobile Bottom Sheet (fixed expanded for Project/Style/Export, compact for Route — close button returns to 3D from Route) */}
         {!photoActive && mobileSheetOpen && (
           <aside
-            className={`absolute right-0 bottom-0 left-0 z-30 flex flex-col rounded-t-2xl border-t border-[var(--line)] bg-[var(--panel)] shadow-[0_-8px_28px_rgba(0,0,0,0.12)] transition-[height,max-height] duration-150 md:hidden ${
-              mobileSheetExpanded
-                ? 'h-[82%] max-h-[85%]'
-                : activeStep === 'style'
-                  ? 'h-auto max-h-[42%]'
-                  : 'h-[36%] max-h-[40%]'
+            className={`absolute right-0 bottom-0 left-0 z-30 flex flex-col rounded-t-2xl border-t border-[var(--line)] bg-[var(--panel)] shadow-[0_-8px_28px_rgba(0,0,0,0.12)] md:hidden ${
+              activeStep === 'project' || activeStep === 'style' || activeStep === 'export'
+                ? 'h-[80%] max-h-[84%]'
+                : activeStep === 'route'
+                  ? 'h-auto max-h-[38%]'
+                  : 'h-[48%] max-h-[52%]'
             }`}
           >
-            <div
-              onTouchStart={(e) => {
-                sheetTouchStartY.current = e.touches[0]?.clientY ?? null;
-              }}
-              onTouchMove={(e) => {
-                if (sheetTouchStartY.current === null) return;
-                const dy = (e.touches[0]?.clientY ?? 0) - sheetTouchStartY.current;
-                if (dy < -42 && !mobileSheetExpanded) {
-                  sheetTouchStartY.current = null;
-                  setMobileSheetExpanded(true);
-                } else if (dy > 48) {
-                  sheetTouchStartY.current = null;
-                  if (mobileSheetExpanded) setMobileSheetExpanded(false);
-                  else setMobileSheetOpen(false);
-                }
-              }}
-              onTouchEnd={() => {
-                sheetTouchStartY.current = null;
-              }}
-              className="flex shrink-0 flex-col items-center border-b border-[var(--line)] px-4 pt-2 pb-1.5"
-            >
-              <div className="mb-1.5 h-1 w-10 rounded-full bg-black/20" />
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="font-display text-xs font-bold text-[var(--ink)]">
-                  {activeStepTitle}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setMobileSheetExpanded((v) => !v)}
-                    className="rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                  >
-                    {mobileSheetExpanded ? 'Thu nhỏ' : 'Mở rộng'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileSheetOpen(false)}
-                    className="rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-muted)]"
-                  >
-                    Đóng
-                  </button>
-                </div>
-              </div>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2">
+              <span className="font-display text-xs font-bold text-[var(--ink)]">
+                {activeStepTitle}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  if (activeStep === 'route' || mode === 'route') {
+                    setActiveStep(null);
+                    setMode('orbit');
+                  }
+                }}
+                className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-muted)]"
+              >
+                Đóng
+              </button>
             </div>
             <div className="clean-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5">
               {panelContent}

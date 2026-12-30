@@ -356,13 +356,16 @@ export class Engine3D {
   private curEyeY = DEFAULT_EYE_Y;
   private activeBeautyShot: BeautyShot | null = null;
   private camAnim: CamAnim | null = null;
-  orb = { th: 0.58, ph: 0.68, r: 9.5 };
-  private orbTarget = { th: 0.58, ph: 0.68, r: 9.5 };
+  orb = { th: 0.58, ph: 0.68, r: 9.5, px: 0, py: 0, pz: 0 };
+  private orbTarget = { th: 0.58, ph: 0.68, r: 9.5, px: 0, py: 0, pz: 0 };
   private orbAnimating = false;
   keys: Record<string, boolean> = {};
 
   // Pointer tracking
   private pts = new Map<number, [number, number]>();
+  private panPointerId: number | null = null;
+  private prevTwoFingerMid: [number, number] | null = null;
+  private prevTwoFingerDist: number | null = null;
   private frameId = 0;
   private lastTime = performance.now();
   private disposed = false;
@@ -743,15 +746,43 @@ export class Engine3D {
 
   resetOverviewToFrontDoor(): void {
     const next = this.getOrbitPresetState('iso');
-    this.orb = { ...next };
-    this.orbTarget = { ...next };
+    this.orb = { ...next, px: 0, py: 0, pz: 0 };
+    this.orbTarget = { ...next, px: 0, py: 0, pz: 0 };
     this.orbAnimating = false;
     this.positionEyeAtFrontDoor();
   }
 
   setOrbitPreset(preset: OrbitPreset): void {
     this.orbAnimating = true;
-    this.orbTarget = this.getOrbitPresetState(preset);
+    this.orbTarget = { ...this.getOrbitPresetState(preset), px: 0, py: 0, pz: 0 };
+  }
+
+  private panOrbit(dxScreen: number, dyScreen: number): void {
+    const scale = this.orb.r * 0.00145;
+    // Camera right & up vectors projected from current spherical angles
+    const sinT = Math.sin(this.orb.th);
+    const cosT = Math.cos(this.orb.th);
+    const cosP = Math.cos(this.orb.ph);
+    const sinP = Math.sin(this.orb.ph);
+
+    // Screen-right in world XZ
+    const rx = cosT;
+    const rz = -sinT;
+    // Screen-up in world XYZ (perpendicular to forward & right)
+    const ux = -cosP * sinT;
+    const uy = sinP;
+    const uz = -cosP * cosT;
+
+    const moveX = -dxScreen * rx * scale + dyScreen * ux * scale;
+    const moveY = dyScreen * uy * scale;
+    const moveZ = -dxScreen * rz * scale + dyScreen * uz * scale;
+
+    this.orb.px = Math.max(-18, Math.min(18, this.orb.px + moveX));
+    this.orb.py = Math.max(-6, Math.min(12, this.orb.py + moveY));
+    this.orb.pz = Math.max(-18, Math.min(18, this.orb.pz + moveZ));
+    this.orbTarget.px = this.orb.px;
+    this.orbTarget.py = this.orb.py;
+    this.orbTarget.pz = this.orb.pz;
   }
 
   zoom(factor: number): void {
@@ -1568,22 +1599,22 @@ export class Engine3D {
     const wl = this.config.walkLevel;
     const inPlayback = !!this.playback;
     for (const d of this.doorEntries) {
+      // Keep swing doors open >95% at all times when baseOpen or during route playback
+      // so the camera glides cleanly without doors opening/closing repeatedly.
       const dx = this.eye.x - d.worldX;
       const dz = this.eye.z - d.worldZ;
       const hor = d.rect.x1 - d.rect.x0 >= d.rect.z1 - d.rect.z0;
       const alongDist = Math.abs(hor ? dx : dz);
       const perpDist = Math.abs(hor ? dz : dx);
-      // Only swing fully open when aligned with passing through the doorway; otherwise keep
-      // swing doors tucked slightly ajar (~31°) so they don't jut straight across rooms or WCs.
       const passingThrough =
         this.config.mode === 'walk' &&
         d.lvIdx === wl &&
         alongDist < Math.max(0.55, d.len * 0.62) &&
-        perpDist < (inPlayback ? 2.5 : 1.85);
-      const restAmt = d.baseOpen ? (d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1) : 0;
-      d.targetAmt = passingThrough ? 1 : restAmt;
+        perpDist < 1.85;
+      const restAmt = d.kind === 'swing' ? SWING_REST_OPEN_AMT : (d.baseOpen || inPlayback ? 1 : 0);
+      d.targetAmt = passingThrough || inPlayback ? Math.max(restAmt, d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1) : restAmt;
       if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
-      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 11.5 : 7.5, dt);
+      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 14.0 : 8.5, dt);
       if (d.kind === 'swing' && d.pivot) {
         const ang = d.openAmt * SWING_MAX_RAD * d.swingDir;
         d.pivot.rotation.y = ang;
@@ -2509,20 +2540,28 @@ export class Engine3D {
         this.orb.th = THREE.MathUtils.damp(this.orb.th, this.orbTarget.th, lambda, dt);
         this.orb.ph = THREE.MathUtils.damp(this.orb.ph, this.orbTarget.ph, lambda, dt);
         this.orb.r = THREE.MathUtils.damp(this.orb.r, this.orbTarget.r, lambda, dt);
+        this.orb.px = THREE.MathUtils.damp(this.orb.px, this.orbTarget.px, lambda, dt);
+        this.orb.py = THREE.MathUtils.damp(this.orb.py, this.orbTarget.py, lambda, dt);
+        this.orb.pz = THREE.MathUtils.damp(this.orb.pz, this.orbTarget.pz, lambda, dt);
         if (
           Math.abs(this.orb.th - this.orbTarget.th) < 0.002 &&
           Math.abs(this.orb.ph - this.orbTarget.ph) < 0.002 &&
-          Math.abs(this.orb.r - this.orbTarget.r) < 0.01
+          Math.abs(this.orb.r - this.orbTarget.r) < 0.01 &&
+          Math.abs(this.orb.px - this.orbTarget.px) < 0.01 &&
+          Math.abs(this.orb.py - this.orbTarget.py) < 0.01 &&
+          Math.abs(this.orb.pz - this.orbTarget.pz) < 0.01
         ) {
           this.orbAnimating = false;
         }
       }
       const ls = levelsOf(this.config.plan);
       const b = bounds(this.config.plan);
-      const cx = (b.x0 + b.x1) / 2;
-      const cz = (b.z0 + b.z1) / 2;
+      const cx = (b.x0 + b.x1) / 2 + this.orb.px;
+      const cz = (b.z0 + b.z1) / 2 + this.orb.pz;
       const act = activeIdx(this.config.plan);
-      const baseY = this.config.orbitView === 'all' ? levelFloorY(ls.length - 1, this.config.plan) / 2 : levelFloorY(act, this.config.plan);
+      const baseY =
+        (this.config.orbitView === 'all' ? levelFloorY(ls.length - 1, this.config.plan) / 2 : levelFloorY(act, this.config.plan)) +
+        this.orb.py;
       const r = this.orb.r * Math.max(1, 1 / Math.max(0.5, this.camera.aspect));
       this.camera.position.set(
         cx + r * Math.sin(this.orb.ph) * Math.sin(this.orb.th),
@@ -2550,15 +2589,32 @@ export class Engine3D {
     this.scheduleNextFrame();
   }
 
+  private onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
   private onPointerDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture(e.pointerId);
     this.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      this.panPointerId = e.pointerId;
+    }
+    if (this.pts.size === 2) {
+      const [a, b] = [...this.pts.values()];
+      this.prevTwoFingerMid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      this.prevTwoFingerDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    }
     this.orbAnimating = false;
     this.camAnim = null;
   };
 
   private onPointerUp = (e: PointerEvent) => {
     this.pts.delete(e.pointerId);
+    if (this.panPointerId === e.pointerId) this.panPointerId = null;
+    if (this.pts.size < 2) {
+      this.prevTwoFingerMid = null;
+      this.prevTwoFingerDist = null;
+    }
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -2566,13 +2622,22 @@ export class Engine3D {
     if (!p || this.photoJob) return;
     const dx = e.clientX - p[0];
     const dy = e.clientY - p[1];
+    p[0] = e.clientX;
+    p[1] = e.clientY;
+
     if (this.pts.size === 2 && this.config.mode === 'orbit') {
-      const other = [...this.pts].find((q) => q[0] !== e.pointerId)?.[1];
-      if (other) {
-        const distPrev = Math.hypot(p[0] - other[0], p[1] - other[1]);
-        const distNow = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
-        if (distNow > 0) this.zoom(distPrev / distNow);
+      const [a, b] = [...this.pts.values()];
+      const midX = (a[0] + b[0]) / 2;
+      const midY = (a[1] + b[1]) / 2;
+      const distNow = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (this.prevTwoFingerDist && distNow > 4) {
+        this.zoom(this.prevTwoFingerDist / distNow);
       }
+      if (this.prevTwoFingerMid) {
+        this.panOrbit(midX - this.prevTwoFingerMid[0], midY - this.prevTwoFingerMid[1]);
+      }
+      this.prevTwoFingerMid = [midX, midY];
+      this.prevTwoFingerDist = distNow;
     } else if (this.config.mode === 'walk') {
       if (this.playback) {
         this.playback.lookYawOffset += dx * 0.005;
@@ -2584,12 +2649,12 @@ export class Engine3D {
         this.eye.yaw += dx * 0.005;
         this.eye.pitch = Math.max(-1.2, Math.min(1.2, this.eye.pitch + dy * 0.004));
       }
+    } else if (this.panPointerId === e.pointerId || e.shiftKey) {
+      this.panOrbit(dx, dy);
     } else {
       this.orb.th -= dx * 0.006;
       this.orb.ph = Math.max(0.06, Math.min(1.38, this.orb.ph - dy * 0.005));
     }
-    p[0] = e.clientX;
-    p[1] = e.clientY;
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -2619,6 +2684,7 @@ export class Engine3D {
     this.canvas.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
@@ -2633,6 +2699,7 @@ export class Engine3D {
     this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('wheel', this.onWheel);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.root.traverse((o) => {

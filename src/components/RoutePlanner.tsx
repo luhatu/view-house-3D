@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { LocateFixed, Minus, Plus } from 'lucide-react';
 import { bounds, cut, foot, levelsOf, SOLID } from '../core/plan';
 import type { RouteSegmentAnalysis } from '../core/routes';
 import type { CompiledStair } from '../core/stairs';
@@ -15,6 +16,9 @@ interface RoutePlannerCanvasProps {
   onAddPoint: (wx: number, wz: number, allowStairJump: boolean) => void;
 }
 
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 6;
+
 export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
   plan,
   lvIdx,
@@ -28,7 +32,27 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
   const ls = levelsOf(plan);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewRef = useRef<{ s: number; ox: number; oz: number }>({ s: 50, ox: 40, oz: 40 });
-  const draggingRef = useRef(false);
+  const baseViewRef = useRef<{ s: number; cx: number; cz: number; W: number; H: number }>({
+    s: 50,
+    cx: 0,
+    cz: 0,
+    W: 640,
+    H: 480,
+  });
+  const [cam, setCam] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const camRef = useRef(cam);
+  camRef.current = cam;
+
+  // Pointer tracking synchronized with 3D orbit controls:
+  // Desktop: right/middle/Shift+left drag pans, wheel zooms at cursor, left click adds waypoint
+  // Mobile: 1-finger tap adds waypoint, 2-finger pinch zooms & 2-finger drag pans
+  const ptsRef = useRef<Map<number, [number, number]>>(new Map());
+  const panPointerRef = useRef<number | null>(null);
+  const multiTouchUsedRef = useRef(false);
+  const prevMidRef = useRef<[number, number] | null>(null);
+  const prevDistRef = useRef<number | null>(null);
+  const tapStartRef = useRef<[number, number] | null>(null);
+  const freehandActiveRef = useRef(false);
 
   const toWorld = (clientX: number, clientY: number): [number, number] => {
     const cv = canvasRef.current;
@@ -37,6 +61,49 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
     const { s, ox, oz } = viewRef.current;
     return [+(clientX - r.left - ox) / s, +(clientY - r.top - oz) / s];
   };
+
+  const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+
+  const zoomAt = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    const cv = canvasRef.current;
+    const prev = camRef.current;
+    const nextZoom = clampZoom(prev.zoom * factor);
+    if (Math.abs(nextZoom - prev.zoom) < 1e-4) return;
+    if (!cv || clientX === undefined || clientY === undefined) {
+      const k = nextZoom / prev.zoom;
+      setCam({ zoom: nextZoom, panX: prev.panX * k, panY: prev.panY * k });
+      return;
+    }
+    const rect = cv.getBoundingClientRect();
+    const mx = clientX - rect.left - rect.width / 2;
+    const my = clientY - rect.top - rect.height / 2;
+    const k = nextZoom / prev.zoom;
+    setCam({
+      zoom: nextZoom,
+      panX: mx - (mx - prev.panX) * k,
+      panY: my - (my - prev.panY) * k,
+    });
+  }, []);
+
+  const resetView = useCallback(() => {
+    setCam({ zoom: 1, panX: 0, panY: 0 });
+  }, []);
+
+  // Reset pan/zoom cleanly when switching levels
+  useEffect(() => {
+    setCam({ zoom: 1, panX: 0, panY: 0 });
+  }, [lvIdx]);
+
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(Math.exp(-e.deltaY * 0.0014), e.clientX, e.clientY);
+    };
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    return () => cv.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
 
   useEffect(() => {
     const cv = canvasRef.current;
@@ -58,32 +125,37 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
       const lv = ls[lvIdx] || ls[0];
       const b = bounds(plan, lv);
       const pad = 42;
-      const s = Math.max(
+      const baseS = Math.max(
         18,
         Math.min(
           (W - pad * 2) / Math.max(1, b.x1 - b.x0 + 0.6),
           (H - pad * 2) / Math.max(1, b.z1 - b.z0 + 0.6),
         ),
       );
-      const ox = W / 2 - ((b.x0 + b.x1) / 2) * s;
-      const oz = H / 2 - ((b.z0 + b.z1) / 2) * s;
+      const cx = (b.x0 + b.x1) / 2;
+      const cz = (b.z0 + b.z1) / 2;
+      baseViewRef.current = { s: baseS, cx, cz, W, H };
+
+      const s = baseS * cam.zoom;
+      const ox = W / 2 - cx * s + cam.panX;
+      const oz = H / 2 - cz * s + cam.panY;
       viewRef.current = { s, ox, oz };
       const px = (x: number) => ox + x * s;
       const pz = (z: number) => oz + z * s;
 
-      // Subtle 1m grid
+      // Subtle 1m grid covering current plan bounds
       g.strokeStyle = 'rgba(0,0,0,0.05)';
       g.lineWidth = 1;
-      for (let x = Math.floor(b.x0); x <= Math.ceil(b.x1); x++) {
+      for (let x = Math.floor(b.x0) - 2; x <= Math.ceil(b.x1) + 2; x++) {
         g.beginPath();
-        g.moveTo(px(x), pz(b.z0 - 0.5));
-        g.lineTo(px(x), pz(b.z1 + 0.5));
+        g.moveTo(px(x), pz(b.z0 - 2));
+        g.lineTo(px(x), pz(b.z1 + 2));
         g.stroke();
       }
-      for (let z = Math.floor(b.z0); z <= Math.ceil(b.z1); z++) {
+      for (let z = Math.floor(b.z0) - 2; z <= Math.ceil(b.z1) + 2; z++) {
         g.beginPath();
-        g.moveTo(px(b.x0 - 0.5), pz(z));
-        g.lineTo(px(b.x1 + 0.5), pz(z));
+        g.moveTo(px(b.x0 - 2), pz(z));
+        g.lineTo(px(b.x1 + 2), pz(z));
         g.stroke();
       }
 
@@ -236,34 +308,130 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
     const ro = new ResizeObserver(render);
     ro.observe(cv);
     return () => ro.disconnect();
-  }, [plan, ls, lvIdx, points, segs, stairs]);
+  }, [plan, ls, lvIdx, points, segs, stairs, cam]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    ptsRef.current.set(e.pointerId, [e.clientX, e.clientY]);
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      panPointerRef.current = e.pointerId;
+      multiTouchUsedRef.current = true;
+      return;
+    }
+    if (ptsRef.current.size === 2) {
+      multiTouchUsedRef.current = true;
+      freehandActiveRef.current = false;
+      tapStartRef.current = null;
+      const [a, b] = [...ptsRef.current.values()];
+      prevMidRef.current = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      prevDistRef.current = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      return;
+    }
+    if (ptsRef.current.size === 1) {
+      multiTouchUsedRef.current = false;
+      tapStartRef.current = [e.clientX, e.clientY];
+      if (drawMode === 'freehand') {
+        freehandActiveRef.current = true;
+        const [wx, wz] = toWorld(e.clientX, e.clientY);
+        onAddPoint(wx, wz, true);
+      }
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = ptsRef.current.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p[0];
+    const dy = e.clientY - p[1];
+    p[0] = e.clientX;
+    p[1] = e.clientY;
+
+    if (ptsRef.current.size === 2) {
+      const [a, b] = [...ptsRef.current.values()];
+      const midX = (a[0] + b[0]) / 2;
+      const midY = (a[1] + b[1]) / 2;
+      const distNow = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const prev = camRef.current;
+      let nextZoom = prev.zoom;
+      let panX = prev.panX;
+      let panY = prev.panY;
+      if (prevDistRef.current && distNow > 6) {
+        nextZoom = clampZoom(prev.zoom * (distNow / prevDistRef.current));
+        const cv = canvasRef.current;
+        if (cv) {
+          const rect = cv.getBoundingClientRect();
+          const mx = midX - rect.left - rect.width / 2;
+          const my = midY - rect.top - rect.height / 2;
+          const k = nextZoom / prev.zoom;
+          panX = mx - (mx - panX) * k;
+          panY = my - (my - panY) * k;
+        }
+      }
+      if (prevMidRef.current) {
+        panX += midX - prevMidRef.current[0];
+        panY += midY - prevMidRef.current[1];
+      }
+      prevMidRef.current = [midX, midY];
+      prevDistRef.current = distNow;
+      setCam({ zoom: nextZoom, panX, panY });
+      return;
+    }
+
+    if (panPointerRef.current === e.pointerId || e.shiftKey) {
+      setCam((prev) => ({ ...prev, panX: prev.panX + dx, panY: prev.panY + dy }));
+      return;
+    }
+
+    if (freehandActiveRef.current && drawMode === 'freehand') {
+      const [wx, wz] = toWorld(e.clientX, e.clientY);
+      onAddPoint(wx, wz, false);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const wasSingleTap =
+      ptsRef.current.size === 1 &&
+      !multiTouchUsedRef.current &&
+      panPointerRef.current === null &&
+      drawMode === 'tap' &&
+      tapStartRef.current &&
+      Math.hypot(e.clientX - tapStartRef.current[0], e.clientY - tapStartRef.current[1]) < 12;
+
+    if (wasSingleTap) {
+      const [wx, wz] = toWorld(e.clientX, e.clientY);
+      onAddPoint(wx, wz, true);
+    }
+
+    ptsRef.current.delete(e.pointerId);
+    if (panPointerRef.current === e.pointerId) panPointerRef.current = null;
+    if (ptsRef.current.size < 2) {
+      prevMidRef.current = null;
+      prevDistRef.current = null;
+    }
+    if (ptsRef.current.size === 0) {
+      freehandActiveRef.current = false;
+      tapStartRef.current = null;
+      multiTouchUsedRef.current = false;
+    }
+  };
+
+  const isMoved = cam.zoom !== 1 || Math.abs(cam.panX) > 2 || Math.abs(cam.panY) > 2;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#f3f1ed]">
       <canvas
         ref={canvasRef}
         className="block h-full w-full cursor-crosshair touch-none"
-        onPointerDown={(e) => {
-          draggingRef.current = true;
-          const [wx, wz] = toWorld(e.clientX, e.clientY);
-          onAddPoint(wx, wz, true);
-        }}
-        onPointerMove={(e) => {
-          if (!draggingRef.current || drawMode !== 'freehand') return;
-          const [wx, wz] = toWorld(e.clientX, e.clientY);
-          onAddPoint(wx, wz, false);
-        }}
-        onPointerUp={() => {
-          draggingRef.current = false;
-        }}
-        onPointerLeave={() => {
-          draggingRef.current = false;
-        }}
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
       />
 
-      {/* Floor pills only (controls live in the single shared right panel under Xem) */}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-start">
-        <div className="pointer-events-auto flex max-w-full flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
+      {/* Floor pills (top-left) + compact Zoom/Reset controls (top-right) */}
+      <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex items-start justify-between gap-2">
+        <div className="pointer-events-auto flex max-w-[calc(100%-120px)] flex-wrap gap-1 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
           {ls.map((l, i) => (
             <button
               key={i}
@@ -279,18 +447,53 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
             </button>
           ))}
         </div>
+
+        <div className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-[var(--line)] bg-white/95 p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => zoomAt(0.8)}
+            title="Thu nhỏ"
+            aria-label="Thu nhỏ mặt bằng"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomAt(1.25)}
+            title="Phóng to"
+            aria-label="Phóng to mặt bằng"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          {isMoved && (
+            <button
+              type="button"
+              onClick={resetView}
+              title="Đưa mặt bằng về giữa"
+              aria-label="Đưa mặt bằng về giữa"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+            >
+              <LocateFixed className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Legend */}
-      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-3 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[var(--mute)] shadow-xs">
+      {/* Compact legend */}
+      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2.5 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[var(--mute)] shadow-xs">
         <span className="flex items-center gap-1">
-          <i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Hợp lệ / Tự tránh vật cản
+          <i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Hợp lệ / Tự né
         </span>
         <span className="flex items-center gap-1">
-          <i className="inline-block h-1.5 w-3 rounded bg-[#c92a2a]" /> Xuyên tường/đồ
+          <i className="inline-block h-1.5 w-3 rounded bg-[#c92a2a]" /> Xuyên tường
         </span>
         <span className="flex items-center gap-1">
-          <i className="inline-block h-2 w-2 rounded-full bg-[#c4721d]" /> Đầu thang chuyển tầng
+          <i className="inline-block h-2 w-2 rounded-full bg-[#c4721d]" /> Cầu thang
+        </span>
+        <span className="hidden sm:inline text-[var(--mute)]/80">
+          · Cuộn: phóng to · Chuột phải / Shift+kéo: dời
         </span>
       </div>
     </div>

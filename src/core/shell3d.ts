@@ -23,8 +23,8 @@ export interface ColumnRun {
   levels: number[];
 }
 
-export const SWING_REST_OPEN_AMT = 0.36;
-export const SWING_MAX_RAD = Math.PI * 0.48;
+export const SWING_REST_OPEN_AMT = 0.98;
+export const SWING_MAX_RAD = Math.PI * 0.5;
 
 export interface DoorAnimEntry {
   kind: 'swing' | 'slide' | 'fold' | 'rolling';
@@ -803,9 +803,9 @@ export function buildDoorAssembly(
 
   if (o.type === 'door') {
     const swingDir = o.swing || 1;
-    const baseOpen = !o.closed;
-    // Rest slightly ajar (~31°) rather than flung straight out ~86° into compact rooms/WCs
-    const initAmt = baseOpen ? SWING_REST_OPEN_AMT : 0;
+    // Keep swing doors opened >95% by default so tours glide smoothly without flapping
+    const baseOpen = true;
+    const initAmt = SWING_REST_OPEN_AMT;
     const accentMat = pool.mat('#7d6956', { roughness: 0.78 });
 
     if (len > 1.25) {

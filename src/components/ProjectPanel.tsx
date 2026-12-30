@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { Check, FilePlus, FolderOpen, Home, Pencil, Trash2, X } from 'lucide-react';
+import { Check, FolderOpen, Home, Pencil, Trash2, X } from 'lucide-react';
 import type { SavedPlanEntry } from '../core/savedPlans';
 
 interface ProjectPanelProps {
   savedPlans: SavedPlanEntry[];
   onOpenImport: () => void;
-  onCreateBlank: () => void;
   onLoadSampleHouseA: () => void;
   onLoadSampleTownhouse: () => void;
   onLoadSampleC16: () => void;
@@ -17,7 +16,6 @@ interface ProjectPanelProps {
 export const ProjectPanel: React.FC<ProjectPanelProps> = ({
   savedPlans,
   onOpenImport,
-  onCreateBlank,
   onLoadSampleHouseA,
   onLoadSampleTownhouse,
   onLoadSampleC16,
@@ -36,7 +34,7 @@ export const ProjectPanel: React.FC<ProjectPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
+      <div>
         <button
           type="button"
           onClick={onOpenImport}
@@ -44,14 +42,6 @@ export const ProjectPanel: React.FC<ProjectPanelProps> = ({
         >
           <FolderOpen className="h-4 w-4" />
           <span>Nạp bản vẽ / JSON…</span>
-        </button>
-        <button
-          type="button"
-          onClick={onCreateBlank}
-          className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)]"
-        >
-          <FilePlus className="h-4 w-4 text-[var(--accent)]" />
-          <span>Tạo bản trống</span>
         </button>
       </div>
 
