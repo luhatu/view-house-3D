@@ -1,19 +1,19 @@
 {
- "version": 1,
+ "version": 2,
  "styles": [
   {
    "id": "scandi",
    "name": "Scandinavian",
-   "desc": "Trắng tinh, sồi nhạt, xanh dương nhạt và vàng tươi.",
+   "desc": "Trắng phấn ấm, sồi sáng, xanh fjord và vàng mật ong.",
    "colors": {
-    "wall": "#FAFAF7",
-    "floor": "#E3C99F",
-    "wood": "#D9B98A",
-    "sofa": "#7FAEDB",
-    "accent": "#F2C233",
-    "metal": "#E4E6E8",
-    "counter": "#FFFFFF",
-    "tile": "#F1F3F4"
+    "wall": "#F2EFE9",
+    "floor": "#D9BE96",
+    "wood": "#C9A878",
+    "sofa": "#5F82A6",
+    "accent": "#DFAB3B",
+    "metal": "#525A62",
+    "counter": "#EAE7E1",
+    "tile": "#DDE3E6"
    },
    "materials": {
     "floor": "go_thang",
@@ -44,10 +44,10 @@
      "dong_ho"
     ],
     "propColors": [
-     "#F2C233",
-     "#FFFFFF",
-     "#D9B98A",
-     "#3F6E9E"
+     "#DFAB3B",
+     "#F2EFE9",
+     "#C9A878",
+     "#3B5E82"
     ]
    },
    "layout": {
@@ -66,16 +66,16 @@
   {
    "id": "japandi",
    "name": "Japandi",
-   "desc": "Be ấm, xanh ô liu, nét đen mảnh, đồ thấp.",
+   "desc": "Be vải lanh ấm, óc chó mật ong, xanh rêu và than chì.",
    "colors": {
-    "wall": "#F0E7D6",
-    "floor": "#C89F70",
-    "wood": "#A97B4F",
-    "sofa": "#CDBB9B",
-    "accent": "#6F7F3F",
-    "metal": "#2B2A27",
-    "counter": "#E8E0CF",
-    "tile": "#DDD4C2"
+    "wall": "#EDE6D8",
+    "floor": "#B4895D",
+    "wood": "#8C623B",
+    "sofa": "#C7B8A1",
+    "accent": "#5D7342",
+    "metal": "#2E2D2A",
+    "counter": "#DDD3C1",
+    "tile": "#CFC4B0"
    },
    "materials": {
     "floor": "go_thang",
@@ -105,10 +105,10 @@
      "nen_thom"
     ],
     "propColors": [
-     "#6F7F3F",
-     "#EDE5D5",
-     "#2B2A27",
-     "#A97B4F"
+     "#5D7342",
+     "#EDE6D8",
+     "#2E2D2A",
+     "#8C623B"
     ]
    },
    "layout": {
@@ -127,16 +127,16 @@
   {
    "id": "modern",
    "name": "Hiện đại tối giản",
-   "desc": "Trắng, xám, đen và điểm đỏ tươi.",
+   "desc": "Tường phòng tranh ấm, bê tông đá, espresso và nhấn đỏ son.",
    "colors": {
-    "wall": "#F6F6F6",
-    "floor": "#B9BCC0",
-    "wood": "#3A3D42",
-    "sofa": "#D9DBDE",
-    "accent": "#D6332B",
-    "metal": "#141518",
-    "counter": "#1F2023",
-    "tile": "#CDD0D4"
+    "wall": "#EFECE6",
+    "floor": "#ABAFA9",
+    "wood": "#3E3A37",
+    "sofa": "#C5C4BE",
+    "accent": "#C84332",
+    "metal": "#1C1E21",
+    "counter": "#2A2C30",
+    "tile": "#C8C9C6"
    },
    "materials": {
     "floor": "gach_lon",
@@ -166,10 +166,10 @@
      "lo_thuy_tinh"
     ],
     "propColors": [
-     "#D6332B",
-     "#141518",
-     "#FFFFFF",
-     "#8A8F96"
+     "#C84332",
+     "#1C1E21",
+     "#EFECE6",
+     "#7A7E80"
     ]
    },
    "layout": {
@@ -188,16 +188,16 @@
   {
    "id": "indochine",
    "name": "Indochine",
-   "desc": "Vàng kem, xanh ngọc, gỗ nâu đỏ, mây đan.",
+   "desc": "Kem ngà cổ điển, nhung xanh ngọc, gỗ tếch đậm và đồng thau.",
    "colors": {
-    "wall": "#F7E3AE",
-    "floor": "#8A4A26",
-    "wood": "#6B3018",
-    "sofa": "#1F7A63",
-    "accent": "#E0A526",
-    "metal": "#A8843C",
-    "counter": "#E9D8AE",
-    "tile": "#9DBFA8"
+    "wall": "#EFE5CA",
+    "floor": "#6E4326",
+    "wood": "#522E18",
+    "sofa": "#1C6B57",
+    "accent": "#D49A2A",
+    "metal": "#A8833D",
+    "counter": "#E4D7BE",
+    "tile": "#8EB29B"
    },
    "materials": {
     "floor": "gach_bong",
@@ -227,10 +227,10 @@
      "nen_thom"
     ],
     "propColors": [
-     "#E0A526",
-     "#1F7A63",
-     "#F1E4C0",
-     "#A8843C"
+     "#D49A2A",
+     "#1C6B57",
+     "#EFE5CA",
+     "#A8833D"
     ]
    },
    "layout": {
@@ -250,16 +250,16 @@
   {
    "id": "wabi",
    "name": "Wabi-sabi",
-   "desc": "Đất sét, cam đất, vữa thô.",
+   "desc": "Vữa đất sét nắng, đá taupe, óc chó thô và cam nung.",
    "colors": {
-    "wall": "#DCC6A8",
-    "floor": "#A98B6D",
-    "wood": "#8A6445",
-    "sofa": "#C9A98A",
-    "accent": "#B65A34",
-    "metal": "#5A4A3C",
-    "counter": "#B9A890",
-    "tile": "#C7B69E"
+    "wall": "#E2D4C0",
+    "floor": "#9E8870",
+    "wood": "#7D5B40",
+    "sofa": "#C9B59E",
+    "accent": "#BE5A36",
+    "metal": "#4A3F35",
+    "counter": "#C5B7A3",
+    "tile": "#B5A38C"
    },
    "materials": {
     "floor": "be_tong",
@@ -289,10 +289,10 @@
      "bat_trang_tri"
     ],
     "propColors": [
-     "#B65A34",
-     "#DCC6A8",
-     "#7A5A40",
-     "#EFE5D6"
+     "#BE5A36",
+     "#E2D4C0",
+     "#7D5B40",
+     "#F0E7D8"
     ]
    },
    "layout": {
@@ -311,16 +311,16 @@
   {
    "id": "dia-trung-hai",
    "name": "Địa Trung Hải",
-   "desc": "Trắng vôi, xanh coban, đất nung.",
+   "desc": "Vôi trắng nắng, xanh Aegean, đất nung và thép xám biển.",
    "colors": {
-    "wall": "#FDFCF7",
-    "floor": "#C8714A",
-    "wood": "#E8D9BC",
-    "sofa": "#1F55B5",
-    "accent": "#F08A3C",
-    "metal": "#2E5E8C",
-    "counter": "#F4F0E6",
-    "tile": "#3D7BC4"
+    "wall": "#F2EDE2",
+    "floor": "#BA6C4A",
+    "wood": "#D5C2A1",
+    "sofa": "#245399",
+    "accent": "#E6833A",
+    "metal": "#3F4B56",
+    "counter": "#ECE5D8",
+    "tile": "#4278A8"
    },
    "materials": {
     "floor": "dat_nung",
@@ -350,10 +350,10 @@
      "lo_thuy_tinh"
     ],
     "propColors": [
-     "#1F55B5",
-     "#F08A3C",
-     "#FDFCF7",
-     "#C8714A"
+     "#245399",
+     "#E6833A",
+     "#F2EDE2",
+     "#BA6C4A"
     ]
    },
    "layout": {
@@ -372,16 +372,16 @@
   {
    "id": "nhiet-doi",
    "name": "Nhiệt đới xanh",
-   "desc": "Xanh lá đậm, san hô, mây và thật nhiều cây.",
+   "desc": "Trắng ngà nắng, xanh lá nhiệt đới, gỗ tếch và san hô đất.",
    "colors": {
-    "wall": "#EEF5E4",
-    "floor": "#B98C55",
-    "wood": "#A9743F",
-    "sofa": "#2E8B3E",
-    "accent": "#FF6F59",
-    "metal": "#7C6237",
-    "counter": "#EFE7D2",
-    "tile": "#7FBF9A"
+    "wall": "#EFEFE6",
+    "floor": "#B2844F",
+    "wood": "#996B3A",
+    "sofa": "#246B43",
+    "accent": "#E06249",
+    "metal": "#5E4D36",
+    "counter": "#E8E1D0",
+    "tile": "#6FA686"
    },
    "materials": {
     "floor": "go_xuong_ca",
@@ -411,10 +411,10 @@
      "bat_trang_tri"
     ],
     "propColors": [
-     "#FF6F59",
-     "#2E8B3E",
-     "#F3E9CF",
-     "#A9743F"
+     "#E06249",
+     "#246B43",
+     "#EFEFE6",
+     "#996B3A"
     ]
    },
    "layout": {
@@ -432,16 +432,16 @@
   {
    "id": "mid-century",
    "name": "Retro Mid-century",
-   "desc": "Óc chó, vàng mù tạt, xanh cổ vịt.",
+   "desc": "Giấy da ấm, óc chó Mỹ, vàng mù tạt và xanh cổ vịt.",
    "colors": {
-    "wall": "#F3EBD8",
-    "floor": "#8B5A33",
-    "wood": "#6E3F22",
-    "sofa": "#D99A12",
-    "accent": "#0F7C80",
-    "metal": "#B8903F",
-    "counter": "#EDE6D4",
-    "tile": "#5FA8A0"
+    "wall": "#F0E8D8",
+    "floor": "#865532",
+    "wood": "#6B3F22",
+    "sofa": "#CF8F1B",
+    "accent": "#17757A",
+    "metal": "#BA913A",
+    "counter": "#E5DEC9",
+    "tile": "#5B9A94"
    },
    "materials": {
     "floor": "go_thang",
@@ -472,10 +472,10 @@
      "khung_nho"
     ],
     "propColors": [
-     "#0F7C80",
-     "#D99A12",
-     "#C4572E",
-     "#F3EBD8"
+     "#17757A",
+     "#CF8F1B",
+     "#BE5332",
+     "#F0E8D8"
     ]
    },
    "layout": {
@@ -494,16 +494,16 @@
   {
    "id": "industrial",
    "name": "Industrial",
-   "desc": "Gạch đỏ, bê tông, thép đen, da bò.",
+   "desc": "Gạch nung mộc, bê tông ấm, da cognac và thép rèn đen.",
    "colors": {
-    "wall": "#B5553A",
-    "floor": "#9A9A97",
-    "wood": "#7A5233",
-    "sofa": "#9C5B2E",
-    "accent": "#F2B134",
-    "metal": "#17181A",
-    "counter": "#3A3B3D",
-    "tile": "#A4A6A8"
+    "wall": "#A6523A",
+    "floor": "#8E908E",
+    "wood": "#704A2E",
+    "sofa": "#A85B2D",
+    "accent": "#E5A931",
+    "metal": "#1E2023",
+    "counter": "#34363A",
+    "tile": "#93979A"
    },
    "materials": {
     "floor": "be_tong",
@@ -533,10 +533,10 @@
      "lo_thuy_tinh"
     ],
     "propColors": [
-     "#F2B134",
-     "#17181A",
-     "#B5553A",
-     "#D9D6D0"
+     "#E5A931",
+     "#1E2023",
+     "#A6523A",
+     "#D8D3CA"
     ]
    },
    "layout": {
@@ -555,16 +555,16 @@
   {
    "id": "pastel",
    "name": "Pastel ngọt ngào",
-   "desc": "Hồng phấn, xanh bạc hà, kem.",
+   "desc": "Trắng phấn hồng, nhung hồng tro, xanh khuynh diệp và đồng champagne.",
    "colors": {
-    "wall": "#FFF3F1",
-    "floor": "#EBD6BC",
-    "wood": "#F3E3CC",
-    "sofa": "#F4A9BC",
-    "accent": "#6FD1B5",
-    "metal": "#E7C9A0",
-    "counter": "#FFFDF9",
-    "tile": "#CDEDE3"
+    "wall": "#F4EAE6",
+    "floor": "#DFC9AE",
+    "wood": "#D6B896",
+    "sofa": "#D98C9F",
+    "accent": "#52B097",
+    "metal": "#9E7F6B",
+    "counter": "#EFECE6",
+    "tile": "#B8DCD1"
    },
    "materials": {
     "floor": "go_thang",
@@ -594,10 +594,10 @@
      "khung_nho"
     ],
     "propColors": [
-     "#6FD1B5",
-     "#F4A9BC",
-     "#FFD97D",
-     "#FFFDF9"
+     "#52B097",
+     "#D98C9F",
+     "#E6B85C",
+     "#EFECE6"
     ]
    },
    "layout": {
@@ -616,16 +616,16 @@
   {
    "id": "hien-dai-am-lam-song",
    "name": "Trầm sang lam sóng",
-   "desc": "Óc chó trầm, lam sóng, nhấn đồng.",
+   "desc": "Lam sóng greige lụa, óc chó hun khói, đá đen và đồng champagne.",
    "colors": {
-    "wall": "#E9E0D2",
-    "floor": "#6E4A32",
-    "wood": "#4A2F20",
-    "sofa": "#8C7B6B",
-    "accent": "#C69A4A",
-    "metal": "#1C1B1D",
-    "counter": "#222123",
-    "tile": "#B3A696"
+    "wall": "#E6DDD0",
+    "floor": "#68452F",
+    "wood": "#472C1D",
+    "sofa": "#8F7A68",
+    "accent": "#CC9B43",
+    "metal": "#1B1B1E",
+    "counter": "#252427",
+    "tile": "#AFA190"
    },
    "materials": {
     "floor": "go_thang",
@@ -660,10 +660,10 @@
      "khung_nho"
     ],
     "propColors": [
-     "#C69A4A",
-     "#E9E0D2",
-     "#222123",
-     "#4A2F20"
+     "#CC9B43",
+     "#E6DDD0",
+     "#252427",
+     "#472C1D"
     ]
    },
    "layout": {

@@ -117,18 +117,18 @@ const DEFAULT_FOV = 70;
 const DEFAULT_PITCH = -0.14;
 
 const DAY_LIGHT = {
-  hemiSky: '#eff3f8',
-  hemiGround: '#bdb2a2',
-  hemiIntensity: 1.1,
-  sunColor: '#fff1dd',
-  sunIntensity: 0.85,
-  fillColor: '#edf3fa',
-  fillIntensity: 0.2,
-  pointBase: 0.58,
-  windowSpotHigh: 0.72,
-  windowSpotLite: 0.4,
-  envIntensity: 0.18,
-  gtaoBlend: 0.38,
+  hemiSky: '#dae7f6',
+  hemiGround: '#b9a38b',
+  hemiIntensity: 0.94,
+  sunColor: '#ffe3ba',
+  sunIntensity: 1.02,
+  fillColor: '#dceaf7',
+  fillIntensity: 0.24,
+  pointBase: 0.72,
+  windowSpotHigh: 1.05,
+  windowSpotLite: 0.56,
+  envIntensity: 0.36,
+  gtaoBlend: 0.4,
 } as const;
 
 function linLum(hex: string): number {
@@ -138,8 +138,8 @@ function linLum(hex: string): number {
 
 /**
  * Luminance-adaptive daylight exposure (like camera auto-exposure):
- * gently pulls down bright white/pastel interiors (~0.89–0.92) to stop glare
- * while holding dark brick/walnut styles (~0.97–1.02) so texture stays crisp.
+ * gently pulls down bright white/pastel interiors (~0.85–0.89) to stop glare
+ * while holding dark brick/walnut styles (~0.94–1.02) so texture stays crisp.
  */
 function styleDayExposure(pal: EffectivePalette): number {
   const avgLin =
@@ -148,8 +148,8 @@ function styleDayExposure(pal: EffectivePalette): number {
     linLum(pal.wood) * 0.14 +
     linLum(pal.sofa) * 0.12 +
     linLum(pal.counter) * 0.06;
-  const raw = 1.06 - avgLin * 0.24;
-  return Math.max(0.89, Math.min(1.06, Math.round(raw * 1000) / 1000));
+  const raw = 1.02 - avgLin * 0.24;
+  return Math.max(0.85, Math.min(1.02, Math.round(raw * 1000) / 1000));
 }
 
 function mixHexColor(hexA: string, hexB: string, t: number): string {
@@ -429,7 +429,7 @@ export class Engine3D {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTex;
-      this.scene.environmentIntensity = initialConfig.night ? 0.2 : DAY_LIGHT.envIntensity;
+      this.scene.environmentIntensity = initialConfig.night ? 0.32 : DAY_LIGHT.envIntensity;
       pmrem.dispose();
     } catch {
       // ignore if unsupported
@@ -1059,20 +1059,20 @@ export class Engine3D {
           }
         : { roughness: 0.92 },
     );
-    const glass = this.pool.mat('#bcdbe6', {
+    const glass = this.pool.mat('#c7e1ec', {
       transparent: true,
-      opacity: 0.24,
-      roughness: 0.05,
-      metalness: 0.1,
+      opacity: 0.26,
+      roughness: 0.04,
+      metalness: 0.18,
       depthWrite: false,
     });
-    const frame = this.pool.mat(pal.metal, { metalness: 0.58, roughness: 0.32 });
+    const frame = this.pool.mat(pal.metal, { metalness: 0.72, roughness: 0.24 });
     const wood = this.pool.mat(pal.wood, {
       map: fullPal.grain,
       normalMap: this.pool.normalTexture('go_thang', 1.3),
-      normalScale: new THREE.Vector2(0.5, 0.5),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughnessMap: this.pool.roughnessTexture('go_thang'),
-      roughness: 1.0,
+      roughness: 0.88,
     });
     const ls = levelsOf(plan);
     this.levelBlockers = ls.map(() => []);
@@ -1388,24 +1388,68 @@ export class Engine3D {
         const m = slab(cg, cr, H - 0.016, 0.014, cm);
         if (m) m.castShadow = false;
       }
-      const trackMat = this.pool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
+      const trackMat = this.pool.mat('#19191b', { metalness: 0.72, roughness: 0.24 });
+      const coveStripMat = this.pool.mat('#ffe9c6', {
+        emissive: '#ffd59a',
+        emissiveIntensity: night ? 1.85 : 0.62,
+        roughness: 0.25,
+      });
+      const spotTrimMat = this.pool.mat('#242428', { metalness: 0.65, roughness: 0.32 });
+      const spotLensMat = this.pool.mat('#fff6e4', {
+        emissive: '#ffd492',
+        emissiveIntensity: night ? 2.15 : 0.75,
+        roughness: 0.15,
+      });
+      const chandBrassMat = this.pool.mat('#caa052', { metalness: 0.86, roughness: 0.22 });
+      const opalGlowMat = this.pool.mat('#fff7e8', {
+        emissive: '#ffd99e',
+        emissiveIntensity: night ? 1.95 : 0.68,
+        roughness: 0.18,
+      });
       for (const r of lv.rooms.slice(0, 8)) {
         const x = (r.x0 + r.x1) / 2;
         const z = (r.z0 + r.z1) / 2;
+        const rwFull = r.x1 - r.x0;
+        const rdFull = r.z1 - r.z0;
         const hasCeiling = ceilRects.some(
           (cr) => x >= cr.x0 && x <= cr.x1 && z >= cr.z0 && z <= cr.z1,
         );
         if (!hasCeiling) continue;
-        const area = (r.x1 - r.x0) * (r.z1 - r.z0);
-        const l = new THREE.PointLight(
-          night ? '#ffc888' : '#fff7eb',
-          (night ? 2.45 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.42 + area / 8.5),
-          night ? 8.5 : 9.5,
-          night ? 1.6 : 1.4,
-        );
-        l.position.set(x, H - 0.35, z);
-        lg.add(l);
+        const area = rwFull * rdFull;
         const rUse = useOf(r);
+        const l = new THREE.PointLight(
+          night ? '#ffc67d' : '#ffebd2',
+          (night ? 2.55 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.44 + area / 8.5),
+          night ? 9.0 : 10.0,
+          night ? 1.55 : 1.4,
+        );
+        l.position.set(x, H - 0.38, z);
+        lg.add(l);
+
+        // Warm 3000K recessed perimeter cove lighting + 4 corner spotlights on main rooms
+        if (['living', 'kitchen', 'bed', 'entry'].includes(rUse) && area >= 5.5 && rwFull >= 2.0 && rdFull >= 2.0) {
+          const inset = 0.24;
+          const cw = Math.max(0.9, rwFull - inset * 2);
+          const cd = Math.max(0.9, rdFull - inset * 2);
+          const cy = H - 0.042;
+          const coveH = 0.014;
+          const coveT = 0.028;
+          // Slim recessed architectural cove lip & hidden 3000K LED glow strip
+          box(cg, cw, coveH, coveT, coveStripMat, x, cy, z - cd / 2).castShadow = false;
+          box(cg, cw, coveH, coveT, coveStripMat, x, cy, z + cd / 2).castShadow = false;
+          box(cg, coveT, coveH, cd, coveStripMat, x - cw / 2, cy, z).castShadow = false;
+          box(cg, coveT, coveH, cd, coveStripMat, x + cw / 2, cy, z).castShadow = false;
+
+          // Layered 4-corner recessed architectural spotlights
+          const sx = Math.min(rwFull * 0.32, Math.max(0.55, cw * 0.36));
+          const sz = Math.min(rdFull * 0.32, Math.max(0.55, cd * 0.36));
+          for (const ox of [-sx, sx]) {
+            for (const oz of [-sz, sz]) {
+              cyl(cg, 0.052, 0.052, 0.012, spotTrimMat, x + ox, H - 0.032, z + oz, 14).castShadow = false;
+              cyl(cg, 0.034, 0.034, 0.014, spotLensMat, x + ox, H - 0.035, z + oz, 12).castShadow = false;
+            }
+          }
+        }
         if (hasFeature(st, 'ong_lo') && ['living', 'kitchen', 'bed', 'entry'].includes(rUse)) {
           // Industrial exposed matte-black ceiling conduit pipes + mounting brackets
           const pipeLenX = Math.max(0.8, (r.x1 - r.x0) * 0.88);
@@ -1479,17 +1523,53 @@ export class Engine3D {
             wash.position.set(x, H - 0.25, z - rd / 2 + 0.12);
             lg.add(wash);
           }
-        } else {
-          cyl(
+        } else if (rUse === 'living' && area >= 7.5 && H >= 2.65) {
+          // Sculptural luxury brushed-brass ring chandelier with suspended opal-glass globes
+          const dropY = H - 0.34;
+          const ringR = Math.min(0.46, Math.min(rwFull, rdFull) * 0.14);
+          cyl(cg, 0.075, 0.075, 0.022, chandBrassMat, x, H - 0.036, z, 18).castShadow = false;
+          for (const ang of [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]) {
+            const wx = x + Math.cos(ang) * ringR * 0.85;
+            const wz = z + Math.sin(ang) * ringR * 0.85;
+            cyl(cg, 0.004, 0.004, H - dropY - 0.03, chandBrassMat, wx, dropY, wz, 6).castShadow = false;
+          }
+          const ringMesh = addMesh(
             cg,
-            0.09,
-            0.09,
-            0.015,
-            this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.25 }),
+            new THREE.TorusGeometry(ringR, 0.014, 12, 36),
+            chandBrassMat,
             x,
-            H - 0.031,
+            dropY,
             z,
-          ).castShadow = false;
+            false,
+          );
+          ringMesh.rotation.x = Math.PI / 2;
+          const ledRing = addMesh(
+            cg,
+            new THREE.TorusGeometry(ringR * 0.96, 0.009, 10, 36),
+            opalGlowMat,
+            x,
+            dropY - 0.012,
+            z,
+            false,
+          );
+          ledRing.rotation.x = Math.PI / 2;
+          for (let gi = 0; gi < 6; gi++) {
+            const a = (gi / 6) * Math.PI * 2;
+            const gR = ringR * 1.04;
+            addMesh(
+              cg,
+              new THREE.SphereGeometry(0.042, 12, 10),
+              opalGlowMat,
+              x + Math.cos(a) * gR,
+              dropY + (gi % 2 === 0 ? 0.038 : -0.028),
+              z + Math.sin(a) * gR,
+              false,
+            );
+          }
+        } else {
+          // Slim architectural recessed rim + warm glowing opal diffuser
+          cyl(cg, 0.12, 0.12, 0.016, spotTrimMat, x, H - 0.031, z, 20).castShadow = false;
+          cyl(cg, 0.095, 0.095, 0.018, opalGlowMat, x, H - 0.034, z, 20).castShadow = false;
         }
       }
     });
@@ -1525,9 +1605,9 @@ export class Engine3D {
         const oz = (o.z0 + o.z1) / 2;
         const nx = hor ? 0 : Math.sign(amx - ox) || 1;
         const nz = hor ? Math.sign(amz - oz) || 1 : 0;
-        const spot = new THREE.SpotLight('#fff1db', isHighGfx ? DAY_LIGHT.windowSpotHigh : DAY_LIGHT.windowSpotLite, 10.5, 1.05, 0.92, 1.35);
-        spot.position.set(ox - nx * 0.55, activeY + 2.05, oz - nz * 0.55);
-        spot.target.position.set(ox + nx * 2.8, activeY + 0.15, oz + nz * 2.8);
+        const spot = new THREE.SpotLight('#ffe6c2', isHighGfx ? DAY_LIGHT.windowSpotHigh : DAY_LIGHT.windowSpotLite, 11.5, 1.08, 0.9, 1.32);
+        spot.position.set(ox - nx * 0.65, activeY + 1.95, oz - nz * 0.65);
+        spot.target.position.set(ox + nx * 3.1, activeY + 0.1, oz + nz * 3.1);
         spot.castShadow = isHighGfx;
         if (isHighGfx) {
           spot.shadow.mapSize.set(1024, 1024);
@@ -1535,15 +1615,15 @@ export class Engine3D {
           spot.shadow.normalBias = 0.025;
           spot.shadow.radius = 4;
           spot.shadow.camera.near = 0.3;
-          spot.shadow.camera.far = 11;
+          spot.shadow.camera.far = 12;
         }
         this.root.add(spot, spot.target);
       }
     }
 
-    // Balanced daylight / night key + hemisphere + opposite bounce fill rig (no white-255 blowout)
-    // Daylight uses NeutralToneMapping + clean bounce fill so declared wall colors stay accurate (85-97%).
-    // Night mode stays untouched on ACESFilmicToneMapping.
+    // Balanced Golden Hour / night key + cool sky hemisphere + opposite bounce fill rig
+    // Daylight uses NeutralToneMapping + crisp specular env reflections so gold, marble & glass gleam.
+    // Night mode stays rich on ACESFilmicToneMapping with warm 3000K layered interior fixtures.
     const cx = (bAll.x0 + bAll.x1) / 2;
     const cz = (bAll.z0 + bAll.z1) / 2;
     const halfSpan = Math.max(7.5, Math.max(bAll.x1 - bAll.x0, bAll.z1 - bAll.z0) * 0.72);
@@ -1551,11 +1631,11 @@ export class Engine3D {
       new THREE.HemisphereLight(
         night ? '#7a86ab' : DAY_LIGHT.hemiSky,
         night ? '#261d17' : DAY_LIGHT.hemiGround,
-        night ? 0.16 : DAY_LIGHT.hemiIntensity,
+        night ? 0.18 : DAY_LIGHT.hemiIntensity,
       ),
     );
-    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : DAY_LIGHT.sunColor, night ? 0.14 : DAY_LIGHT.sunIntensity);
-    sun.position.set(cx - 5.2, 13.5, cz + 6.8);
+    const sun = new THREE.DirectionalLight(night ? '#8ea0d0' : DAY_LIGHT.sunColor, night ? 0.15 : DAY_LIGHT.sunIntensity);
+    sun.position.set(cx - 6.8, 9.8, cz + 7.6);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
     sun.shadow.mapSize.set(2048, 2048);
@@ -1565,17 +1645,17 @@ export class Engine3D {
     sun.shadow.radius = 4;
     this.root.add(sun, sun.target);
 
-    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : DAY_LIGHT.fillColor, night ? 0.07 : DAY_LIGHT.fillIntensity);
-    fillBounce.position.set(cx + 6.5, 6.5, cz - 5.5);
+    const fillBounce = new THREE.DirectionalLight(night ? '#5a6b90' : DAY_LIGHT.fillColor, night ? 0.08 : DAY_LIGHT.fillIntensity);
+    fillBounce.position.set(cx + 6.5, 6.2, cz - 5.5);
     fillBounce.castShadow = false;
     this.root.add(fillBounce);
 
-    const bgHex = night ? '#151a27' : '#d2dde4';
+    const bgHex = night ? '#141926' : '#cfdbe6';
     this.scene.background = new THREE.Color(bgHex);
     this.scene.fog = new THREE.Fog(bgHex, 26, 70);
-    this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
+    this.scene.environmentIntensity = night ? 0.32 : DAY_LIGHT.envIntensity;
     this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = night ? 0.96 : styleDayExposure(pal);
+    this.renderer.toneMappingExposure = night ? 0.98 : styleDayExposure(pal);
     if (this.gtaoPass) {
       this.gtaoPass.blendIntensity = night ? 0.52 : DAY_LIGHT.gtaoBlend;
     }
@@ -1998,11 +2078,11 @@ export class Engine3D {
     this.photoJob = null;
     sky?.dispose?.();
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = this.config.night ? 0.2 : DAY_LIGHT.envIntensity;
+    this.scene.environmentIntensity = this.config.night ? 0.32 : DAY_LIGHT.envIntensity;
     this.renderer.toneMapping = this.config.night
       ? THREE.ACESFilmicToneMapping
       : THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = this.config.night ? 0.96 : styleDayExposure(this.config.pal);
+    this.renderer.toneMappingExposure = this.config.night ? 0.98 : styleDayExposure(this.config.pal);
     if (!skipRebuild && !this.disposed) this.rebuild();
   }
 
@@ -2183,14 +2263,14 @@ export class Engine3D {
         normalMap: snapPool.normalTexture('go_thang', 1.3),
         normalScale: new THREE.Vector2(0.5, 0.5),
         roughnessMap: snapPool.roughnessTexture('go_thang'),
-        roughness: 1.0,
+        roughness: 0.88,
       });
-      const frameMat = snapPool.mat(pal.metal, { metalness: 0.58, roughness: 0.32 });
-      const glassMat = snapPool.mat('#bcdbe6', {
+      const frameMat = snapPool.mat(pal.metal, { metalness: 0.72, roughness: 0.24 });
+      const glassMat = snapPool.mat('#c7e1ec', {
         transparent: true,
-        opacity: 0.24,
-        roughness: 0.05,
-        metalness: 0.1,
+        opacity: 0.26,
+        roughness: 0.04,
+        metalness: 0.18,
         depthWrite: false,
       });
 
@@ -2272,21 +2352,58 @@ export class Engine3D {
 
       // Ceiling + style ceiling signatures (ong_lo, quat_tran, den_ray_den)
       const cm = snapPool.mat('#f4f2ec', { emissive: '#fff7e8', emissiveIntensity: night ? 0.015 : 0, roughness: 0.96 });
-      const trackMat = snapPool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
+      const trackMat = snapPool.mat('#19191b', { metalness: 0.72, roughness: 0.24 });
+      const coveStripMat = snapPool.mat('#ffe9c6', {
+        emissive: '#ffd59a',
+        emissiveIntensity: night ? 1.85 : 0.62,
+        roughness: 0.25,
+      });
+      const spotTrimMat = snapPool.mat('#242428', { metalness: 0.65, roughness: 0.32 });
+      const spotLensMat = snapPool.mat('#fff6e4', {
+        emissive: '#ffd492',
+        emissiveIntensity: night ? 2.15 : 0.75,
+        roughness: 0.15,
+      });
+      const chandBrassMat = snapPool.mat('#caa052', { metalness: 0.86, roughness: 0.22 });
+      const opalGlowMat = snapPool.mat('#fff7e8', {
+        emissive: '#ffd99e',
+        emissiveIntensity: night ? 1.95 : 0.68,
+        roughness: 0.18,
+      });
       slab(lg, b, H, 0.08, cm);
       for (const r of lv.rooms.slice(0, 8)) {
         const rx = (r.x0 + r.x1) / 2;
         const rz = (r.z0 + r.z1) / 2;
-        const rArea = (r.x1 - r.x0) * (r.z1 - r.z0);
+        const rwFull = r.x1 - r.x0;
+        const rdFull = r.z1 - r.z0;
+        const rArea = rwFull * rdFull;
         const rUse = useOf(r);
         const pl = new THREE.PointLight(
-          night ? '#ffc888' : '#fff7eb',
-          (night ? 2.45 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.42 + rArea / 8.5),
-          night ? 8.5 : 9.5,
-          night ? 1.6 : 1.4,
+          night ? '#ffc67d' : '#ffebd2',
+          (night ? 2.55 : DAY_LIGHT.pointBase) * Math.min(1.65, 0.44 + rArea / 8.5),
+          night ? 9.0 : 10.0,
+          night ? 1.55 : 1.4,
         );
-        pl.position.set(rx, H - 0.35, rz);
+        pl.position.set(rx, H - 0.38, rz);
         lg.add(pl);
+        if (['living', 'kitchen', 'bed', 'entry'].includes(rUse) && rArea >= 5.5 && rwFull >= 2.0 && rdFull >= 2.0) {
+          const inset = 0.24;
+          const cw = Math.max(0.9, rwFull - inset * 2);
+          const cd = Math.max(0.9, rdFull - inset * 2);
+          const cy = H - 0.042;
+          box(lg, cw, 0.014, 0.028, coveStripMat, rx, cy, rz - cd / 2);
+          box(lg, cw, 0.014, 0.028, coveStripMat, rx, cy, rz + cd / 2);
+          box(lg, 0.028, 0.014, cd, coveStripMat, rx - cw / 2, cy, rz);
+          box(lg, 0.028, 0.014, cd, coveStripMat, rx + cw / 2, cy, rz);
+          const sx = Math.min(rwFull * 0.32, Math.max(0.55, cw * 0.36));
+          const sz = Math.min(rdFull * 0.32, Math.max(0.55, cd * 0.36));
+          for (const ox of [-sx, sx]) {
+            for (const oz of [-sz, sz]) {
+              cyl(lg, 0.052, 0.052, 0.012, spotTrimMat, rx + ox, H - 0.032, rz + oz, 12);
+              cyl(lg, 0.034, 0.034, 0.014, spotLensMat, rx + ox, H - 0.035, rz + oz, 10);
+            }
+          }
+        }
         if (hasFeature(st, 'ong_lo') && ['living', 'kitchen', 'bed', 'entry'].includes(rUse)) {
           const pipeLenX = Math.max(0.8, (r.x1 - r.x0) * 0.88);
           const pipeLenZ = Math.max(0.8, (r.z1 - r.z0) * 0.84);
@@ -2316,6 +2433,14 @@ export class Engine3D {
           for (const sx of [-rw * 0.3, 0, rw * 0.3]) {
             cyl(lg, 0.022, 0.022, 0.065, trackMat, rx + sx, H - 0.088, rz - rd / 2, 10);
           }
+        } else if (rUse === 'living' && rArea >= 7.5 && H >= 2.65) {
+          const dropY = H - 0.34;
+          const ringR = Math.min(0.46, Math.min(rwFull, rdFull) * 0.14);
+          cyl(lg, 0.075, 0.075, 0.022, chandBrassMat, rx, H - 0.036, rz, 14);
+          const ringMesh = addMesh(lg, new THREE.TorusGeometry(ringR, 0.014, 10, 28), chandBrassMat, rx, dropY, rz, false);
+          ringMesh.rotation.x = Math.PI / 2;
+          const ledRing = addMesh(lg, new THREE.TorusGeometry(ringR * 0.96, 0.009, 8, 28), opalGlowMat, rx, dropY - 0.012, rz, false);
+          ledRing.rotation.x = Math.PI / 2;
         }
       }
 
@@ -2339,8 +2464,8 @@ export class Engine3D {
       this.scene.fog = null;
       this.renderer.clippingPlanes = [];
       this.renderer.toneMapping = night ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
-      this.renderer.toneMappingExposure = night ? 0.96 : styleDayExposure(pal);
-      this.scene.environmentIntensity = night ? 0.2 : DAY_LIGHT.envIntensity;
+      this.renderer.toneMappingExposure = night ? 0.98 : styleDayExposure(pal);
+      this.scene.environmentIntensity = night ? 0.32 : DAY_LIGHT.envIntensity;
 
       const snapCam = new THREE.PerspectiveCamera(64, width / Math.max(1, height), 0.1, 80);
       snapCam.position.copy(pos);

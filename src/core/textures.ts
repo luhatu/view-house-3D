@@ -849,16 +849,20 @@ export class MaterialPool {
       normalScale: new THREE.Vector2(nScale, nScale),
       roughnessMap: rough,
       roughness:
-        kind === 'gach_lon' || kind === 'da' || kind === 'tile'
-          ? 0.42
-          : kind === 'gach_bong'
-            ? 0.5
-            : kind === 'dat_nung'
-              ? 0.86
-              : kind === 'be_tong'
-                ? 0.9
-                : 0.62,
-      metalness: kind === 'da' ? 0.06 : 0.0,
+        kind === 'da'
+          ? 0.18
+          : kind === 'gach_lon' || kind === 'tile'
+            ? 0.24
+            : kind === 'gach_bong'
+              ? 0.34
+              : kind === 'go_thang' || kind === 'go_xuong_ca' || kind === 'wood'
+                ? 0.44
+                : kind === 'dat_nung'
+                  ? 0.82
+                  : kind === 'be_tong'
+                    ? 0.84
+                    : 0.52,
+      metalness: kind === 'da' ? 0.08 : kind === 'gach_lon' || kind === 'tile' ? 0.04 : kind === 'gach_bong' ? 0.02 : 0.0,
     });
   }
 
