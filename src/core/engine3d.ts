@@ -820,6 +820,28 @@ export class Engine3D {
       this.onBeautyShotChange(null);
     }
     const start = samplePlaybackAt(compiled, 0);
+    for (const d of this.doorEntries) {
+      const openVal = d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1;
+      d.openAmt = Math.max(d.openAmt, openVal);
+      d.targetAmt = d.openAmt;
+      if (d.kind === 'swing' && d.pivot) {
+        const ang = d.openAmt * SWING_MAX_RAD * d.swingDir;
+        d.pivot.rotation.y = ang;
+        if (d.pivot2) d.pivot2.rotation.y = -ang;
+      } else if (d.kind === 'slide' && d.slideGroup) {
+        d.slideGroup.position.x = d.openAmt * d.len * 0.85;
+      } else if (d.kind === 'fold' && d.foldPanels) {
+        const a = d.openAmt * 1.35;
+        const run = (d.len / d.foldPanels.length) * Math.cos(a);
+        for (const fp of d.foldPanels) {
+          fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
+          fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
+        }
+      } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
+        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.08);
+        d.rollerCurtain.scale.y = Math.max(0.05, 1 - d.openAmt * 0.94);
+      }
+    }
     this.playback = {
       data: compiled,
       dist: 0,
