@@ -197,18 +197,77 @@ interface CamAnim {
   toFov: number;
 }
 
-function detectSoftwareGl(): boolean {
+function isMobileTouchDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function checkSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    const gpu = String(gl.getParameter(param) || '');
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return false;
   }
+}
+
+/**
+ * Safely creates a single WebGL2 renderer without spawning a throwaway probe
+ * context (iOS Safari frequently returns null for getContext('webgl2') after
+ * a forced loseContext() or under tight GPU memory).
+ */
+function createSafeWebGLRenderer(canvas: HTMLCanvasElement): {
+  renderer: THREE.WebGLRenderer;
+  context: WebGL2RenderingContext;
+} {
+  const attempts: WebGLContextAttributes[] = [
+    {
+      alpha: false,
+      antialias: true,
+      depth: true,
+      stencil: false,
+      powerPreference: 'default',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: false,
+    },
+    {
+      alpha: false,
+      antialias: false,
+      depth: true,
+      stencil: false,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: false,
+    },
+  ];
+  let lastErr: unknown = null;
+  for (const attrs of attempts) {
+    try {
+      const ctx = canvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null;
+      if (!ctx || ctx.isContextLost()) continue;
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        context: ctx,
+        antialias: Boolean(attrs.antialias),
+        powerPreference: attrs.powerPreference,
+        preserveDrawingBuffer: false,
+      });
+      return { renderer, context: ctx };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (lastErr instanceof Error && !/getShaderPrecisionFormat|null is not an object/i.test(lastErr.message)) {
+    throw lastErr;
+  }
+  throw new Error(
+    'Trình duyệt không thể cấp phát ngữ cảnh đồ họa WebGL2 (thường gặp trên iOS Safari khi mở nhiều tab 3D hoặc thiếu bộ nhớ GPU). Hãy đóng bớt tab rồi bấm Thử lại hoặc tải lại trang.',
+  );
 }
 
 export interface FrontDoorInfo {
@@ -316,6 +375,7 @@ export function findFrontDoorInfo(plan: Plan): FrontDoorInfo {
 
 export class Engine3D {
   readonly isSoftwareGl: boolean;
+  private readonly isMobileGpu: boolean;
   private canvas: HTMLCanvasElement;
   private miniCanvas: HTMLCanvasElement | null = null;
   private renderer: THREE.WebGLRenderer;
@@ -406,16 +466,15 @@ export class Engine3D {
     this.onPlaybackStateChange = callbacks.onPlaybackStateChange || (() => {});
     this.onContextLost = callbacks.onContextLost || (() => {});
     this.onContextRestored = callbacks.onContextRestored || (() => {});
-    this.isSoftwareGl = detectSoftwareGl();
+    this.isMobileGpu = isMobileTouchDevice();
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
-    });
+    const { renderer, context } = createSafeWebGLRenderer(canvas);
+    this.renderer = renderer;
+    this.isSoftwareGl = checkSoftwareGl(context);
+
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxPr = this.isMobileGpu ? 1.5 : 2;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxPr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = initialConfig.night
@@ -436,13 +495,17 @@ export class Engine3D {
     }
 
     this.scene.add(this.root);
-    if (!this.isSoftwareGl) {
+    const hasHalfFloat = Boolean(
+      context.getExtension('EXT_color_buffer_half_float') ||
+        context.getExtension('EXT_color_buffer_float'),
+    );
+    if (!this.isSoftwareGl && !this.isMobileGpu && hasHalfFloat) {
       this.initComposer();
     }
     this.bindEvents();
     this.rebuild();
     this.resetOverviewToFrontDoor();
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isMobileGpu) {
       try {
         this.renderer.compile(this.scene, this.camera);
       } catch {
@@ -1608,8 +1671,8 @@ export class Engine3D {
         const spot = new THREE.SpotLight('#ffe6c2', isHighGfx ? DAY_LIGHT.windowSpotHigh : DAY_LIGHT.windowSpotLite, 11.5, 1.08, 0.9, 1.32);
         spot.position.set(ox - nx * 0.65, activeY + 1.95, oz - nz * 0.65);
         spot.target.position.set(ox + nx * 3.1, activeY + 0.1, oz + nz * 3.1);
-        spot.castShadow = isHighGfx;
-        if (isHighGfx) {
+        spot.castShadow = isHighGfx && !this.isMobileGpu;
+        if (spot.castShadow) {
           spot.shadow.mapSize.set(1024, 1024);
           spot.shadow.bias = -0.0006;
           spot.shadow.normalBias = 0.025;
@@ -1638,7 +1701,8 @@ export class Engine3D {
     sun.position.set(cx - 6.8, 9.8, cz + 7.6);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = !this.isSoftwareGl;
-    sun.shadow.mapSize.set(2048, 2048);
+    const sunMapSz = this.isMobileGpu ? 1024 : 2048;
+    sun.shadow.mapSize.set(sunMapSz, sunMapSz);
     Object.assign(sun.shadow.camera, { left: -halfSpan, right: halfSpan, top: halfSpan, bottom: -halfSpan, far: 48 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.022;

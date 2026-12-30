@@ -121,6 +121,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [shot, setShot] = useState<PhotoCaptureResult | null>(null);
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
+    const [retryTick, setRetryTick] = useState(0);
     const [doorsOpen, setDoorsOpen] = useState<boolean>(false);
     const [mobileViewMenuOpen, setMobileViewMenuOpen] = useState(false);
     const [mobilePresetMenuOpen, setMobilePresetMenuOpen] = useState(false);
@@ -155,9 +156,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         );
       } catch (err) {
         console.error('Engine3D init failed:', err);
-        setWebglError(err instanceof Error ? err.message : 'Không khởi tạo được WebGL trên trình duyệt này.');
+        const raw = err instanceof Error ? err.message : '';
+        const friendly = /getShaderPrecisionFormat|null is not an object|webgl/i.test(raw)
+          ? 'Trình duyệt chưa cấp phát được đồ họa WebGL2 (thường gặp trên iOS Safari khi thiếu bộ nhớ GPU hoặc mở nhiều tab). Hãy đóng bớt tab rồi bấm Thử lại.'
+          : raw || 'Không khởi tạo được WebGL trên trình duyệt này.';
+        setWebglError(friendly);
         return;
       }
+      setWebglError('');
+      setContextLost(false);
       engine.setMinimapCanvas(miniRef.current);
       engineRef.current = engine;
       prevBuildKeyRef.current = JSON.stringify({
@@ -223,7 +230,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         engineRef.current = null;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [retryTick]);
 
     // Keep minimap canvas reference synced
     useEffect(() => {
@@ -423,7 +430,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     return (
       <div className={`relative h-full w-full ${hidden ? 'hidden' : 'block'}`}>
         {/* Isolated WebGL canvas */}
-        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+        <canvas key={retryTick} ref={canvasRef} className="block h-full w-full touch-none" />
 
         {/* Empty plan hint when user opens a blank project with no walls */}
         {!photoActive && !hasAnyWalls && !contextLost && !webglError && (
@@ -451,10 +458,30 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               <h3 className="font-display text-sm font-semibold text-[var(--ink)]">
                 {webglError ? 'Không khởi tạo được đồ họa 3D' : 'Mất kết nối đồ họa WebGL'}
               </h3>
-              <p className="mt-1 text-xs text-[var(--mute)]">
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--mute)]">
                 {webglError ||
-                  'Vui lòng tải lại trang hoặc thu gọn bớt tab trình duyệt để khôi phục cảnh 3D.'}
+                  'Vui lòng bấm Thử lại hoặc tải lại trang để khôi phục cảnh 3D.'}
               </p>
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWebglError('');
+                    setContextLost(false);
+                    setRetryTick((t) => t + 1);
+                  }}
+                  className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Thử lại
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="rounded-lg border border-[var(--line)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                >
+                  Tải lại trang
+                </button>
+              </div>
             </div>
           </div>
         )}
