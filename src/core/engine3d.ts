@@ -44,6 +44,8 @@ import {
   levelFloorThickness,
   levelFloorVoidHoles,
   mergeColumnRuns,
+  SWING_MAX_RAD,
+  SWING_REST_OPEN_AMT,
   voidGuardrailSegments,
   type DoorAnimEntry,
 } from './shell3d';
@@ -1566,16 +1568,26 @@ export class Engine3D {
     const wl = this.config.walkLevel;
     const inPlayback = !!this.playback;
     for (const d of this.doorEntries) {
-      const triggerDist = inPlayback ? Math.max(2.35, d.len * 0.95) : Math.max(1.55, d.len * 0.55);
-      const near =
+      const dx = this.eye.x - d.worldX;
+      const dz = this.eye.z - d.worldZ;
+      const hor = d.rect.x1 - d.rect.x0 >= d.rect.z1 - d.rect.z0;
+      const alongDist = Math.abs(hor ? dx : dz);
+      const perpDist = Math.abs(hor ? dz : dx);
+      // Only swing fully open when aligned with passing through the doorway; otherwise keep
+      // swing doors tucked slightly ajar (~31°) so they don't jut straight across rooms or WCs.
+      const passingThrough =
         this.config.mode === 'walk' &&
         d.lvIdx === wl &&
-        Math.hypot(this.eye.x - d.worldX, this.eye.z - d.worldZ) < triggerDist;
-      d.targetAmt = near || d.baseOpen ? 1 : 0;
+        alongDist < Math.max(0.55, d.len * 0.62) &&
+        perpDist < (inPlayback ? 2.5 : 1.85);
+      const restAmt = d.baseOpen ? (d.kind === 'swing' ? SWING_REST_OPEN_AMT : 1) : 0;
+      d.targetAmt = passingThrough ? 1 : restAmt;
       if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
-      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 11.0 : 6.5, dt);
+      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 11.5 : 7.5, dt);
       if (d.kind === 'swing' && d.pivot) {
-        d.pivot.rotation.y = d.openAmt * Math.PI * 0.48 * d.swingDir;
+        const ang = d.openAmt * SWING_MAX_RAD * d.swingDir;
+        d.pivot.rotation.y = ang;
+        if (d.pivot2) d.pivot2.rotation.y = -ang;
       } else if (d.kind === 'slide' && d.slideGroup) {
         d.slideGroup.position.x = d.openAmt * d.len * 0.85;
       } else if (d.kind === 'fold' && d.foldPanels) {
@@ -2586,7 +2598,7 @@ export class Engine3D {
     if (this.config.mode === 'orbit') {
       this.zoom(1 + e.deltaY * 0.001);
     } else {
-      this.camera.fov = Math.max(45, Math.min(90, this.camera.fov + e.deltaY * 0.03));
+      this.camera.fov = Math.max(45, Math.min(105, this.camera.fov + e.deltaY * 0.03));
       this.camera.updateProjectionMatrix();
     }
   };

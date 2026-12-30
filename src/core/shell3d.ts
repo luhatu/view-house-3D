@@ -23,6 +23,9 @@ export interface ColumnRun {
   levels: number[];
 }
 
+export const SWING_REST_OPEN_AMT = 0.36;
+export const SWING_MAX_RAD = Math.PI * 0.48;
+
 export interface DoorAnimEntry {
   kind: 'swing' | 'slide' | 'fold' | 'rolling';
   rect: Rect;
@@ -36,6 +39,7 @@ export interface DoorAnimEntry {
   baseOpen: boolean;
   swingDir: number;
   pivot?: THREE.Group;
+  pivot2?: THREE.Group;
   slideGroup?: THREE.Group;
   foldPanels?: { group: THREE.Group; index: number; pw: number }[];
   rollerCurtain?: THREE.Group;
@@ -798,19 +802,63 @@ export function buildDoorAssembly(
   }
 
   if (o.type === 'door') {
+    const swingDir = o.swing || 1;
+    const baseOpen = !o.closed;
+    // Rest slightly ajar (~31°) rather than flung straight out ~86° into compact rooms/WCs
+    const initAmt = baseOpen ? SWING_REST_OPEN_AMT : 0;
+    const accentMat = pool.mat('#7d6956', { roughness: 0.78 });
+
+    if (len > 1.25) {
+      // Wide doorways (>1.25m) use double-leaf doors so each leaf protrudes half as far
+      const leafW = Math.max(0.25, (len - 0.11) / 2);
+      const pivR = new THREE.Group();
+      pivR.position.set(len / 2 - 0.045, 0, 0);
+      g.add(pivR);
+      box(pivR, leafW, dh - 0.06, 0.045, woodMat, -leafW / 2, 0.01);
+      box(pivR, leafW * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, -leafW / 2, 0.22);
+      box(pivR, leafW * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, -leafW / 2, dh * 0.52);
+      box(pivR, 0.12, 0.025, 0.11, frameMat, -leafW + 0.09, 0.98);
+      pivR.rotation.y = initAmt * SWING_MAX_RAD * swingDir;
+
+      const pivL = new THREE.Group();
+      pivL.position.set(-len / 2 + 0.045, 0, 0);
+      g.add(pivL);
+      box(pivL, leafW, dh - 0.06, 0.045, woodMat, leafW / 2, 0.01);
+      box(pivL, leafW * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, leafW / 2, 0.22);
+      box(pivL, leafW * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, leafW / 2, dh * 0.52);
+      box(pivL, 0.12, 0.025, 0.11, frameMat, leafW - 0.09, 0.98);
+      pivL.rotation.y = -initAmt * SWING_MAX_RAD * swingDir;
+
+      return {
+        entry: {
+          kind: 'swing',
+          rect: o,
+          lvIdx,
+          worldX,
+          worldZ,
+          len,
+          dh,
+          openAmt: initAmt,
+          targetAmt: initAmt,
+          baseOpen,
+          swingDir,
+          pivot: pivR,
+          pivot2: pivL,
+        },
+        blocksInitially: !baseOpen,
+      };
+    }
+
     const piv = new THREE.Group();
     piv.position.set(len / 2 - 0.045, 0, 0);
     g.add(piv);
     const lw = Math.max(0.2, len - 0.09);
     // Solid leaf + recessed panel accent + lever handle on both sides
     box(piv, lw, dh - 0.06, 0.045, woodMat, -lw / 2, 0.01);
-    box(piv, lw * 0.72, (dh - 0.36) * 0.45, 0.05, pool.mat('#7d6956', { roughness: 0.78 }), -lw / 2, 0.22);
-    box(piv, lw * 0.72, (dh - 0.36) * 0.38, 0.05, pool.mat('#7d6956', { roughness: 0.78 }), -lw / 2, dh * 0.52);
+    box(piv, lw * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, -lw / 2, 0.22);
+    box(piv, lw * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, -lw / 2, dh * 0.52);
     box(piv, 0.13, 0.025, 0.11, frameMat, -lw + 0.11, 0.98);
-    const swingDir = o.swing || 1;
-    const baseOpen = !o.closed;
-    const initAmt = baseOpen ? 1 : 0;
-    piv.rotation.y = initAmt * Math.PI * 0.48 * swingDir;
+    piv.rotation.y = initAmt * SWING_MAX_RAD * swingDir;
 
     return {
       entry: {

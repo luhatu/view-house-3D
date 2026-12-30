@@ -576,15 +576,15 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     const yaw = yawProfile[i];
     const tx = -Math.sin(yaw);
     const tz = -Math.cos(yaw);
-    // Wide-angle architectural breathing FOV (87° → 96°, >= 35% wider than prior 66.5°)
-    // gently widens slightly around turns so corners and room interiors stay clearly framed
+    // Ultra-wide architectural breathing FOV centered around 100° (96° → 102°),
+    // gently widening slightly around turns while keeping perspective smooth and steady
     const curRate =
       i > 0
         ? Math.abs(yawProfile[i] - yawProfile[i - 1]) / Math.max(0.05, s - arcS[i - 1])
         : 0;
-    const turnWiden = Math.min(1, curRate / maxRadPerM) * 3.0;
-    const breath = 90.0 + Math.sin(s * 0.45) * 2.6 + turnWiden;
-    const fov = Math.max(87, Math.min(96, breath));
+    const turnWiden = Math.min(1, curRate / maxRadPerM) * 2.0;
+    const breath = 99.0 + Math.sin(s * 0.45) * 1.8 + turnWiden;
+    const fov = Math.max(96, Math.min(102, breath));
     return {
       ...cur,
       s,
