@@ -72,8 +72,23 @@ function getLevelPassableDoorRects(lvIdx: number, plan: Plan): Rect[] {
   );
 }
 
-const DOOR_PAD = 0.14;
-const OBSTACLE_CLR = 0.12;
+const DOOR_PAD = 0.16;
+const OBSTACLE_CLR = 0.26;
+const CLEARANCE_TIERS = [0.26, 0.19, 0.13, 0.08] as const;
+
+function getLevelVoidsAndLowStairs(lvIdx: number, plan: Plan): Rect[] {
+  const ls = levelsOf(plan);
+  const lv = ls[lvIdx];
+  if (!lv) return [];
+  const extra: Rect[] = [];
+  if (lvIdx > 0) {
+    // Do not walk out over open voids/skylights/atrium holes on upper floors
+    for (const v of lv.voids || []) {
+      extra.push({ x0: v.x0, z0: v.z0, x1: v.x1, z1: v.z1 });
+    }
+  }
+  return extra;
+}
 
 function pointBlocked(obstacles: Rect[], doors: Rect[], x: number, z: number, clr = OBSTACLE_CLR): boolean {
   const inDoor = doors.some(
@@ -91,7 +106,7 @@ function pointBlocked(obstacles: Rect[], doors: Rect[], x: number, z: number, cl
  * Builds a `0.1 m` occupancy grid for level `lvIdx` using the exact same obstacle & doorway
  * clearance check as `segmentBlocked` so A* detours never disagree with collision checks.
  */
-export function buildWalkGrid(lvIdx: number, plan: Plan, res = GRID_RES): WalkGrid {
+export function buildWalkGrid(lvIdx: number, plan: Plan, res = GRID_RES, clr = OBSTACLE_CLR): WalkGrid {
   const lv = levelsOf(plan)[lvIdx];
   const b = bounds(plan, lv);
   const pad = 0.25;
@@ -102,14 +117,14 @@ export function buildWalkGrid(lvIdx: number, plan: Plan, res = GRID_RES): WalkGr
   const cols = Math.max(4, Math.ceil((x1 - x0) / res));
   const rows = Math.max(4, Math.ceil((z1 - z0) / res));
   const blocked = new Uint8Array(cols * rows);
-  const obstacles = getLevelObstacles(lvIdx, plan);
+  const obstacles = [...getLevelObstacles(lvIdx, plan), ...getLevelVoidsAndLowStairs(lvIdx, plan)];
   const doors = getLevelPassableDoorRects(lvIdx, plan);
 
   for (let r = 0; r < rows; r++) {
     const z = z0 + (r + 0.5) * res;
     for (let c = 0; c < cols; c++) {
       const x = x0 + (c + 0.5) * res;
-      if (pointBlocked(obstacles, doors, x, z, OBSTACLE_CLR)) {
+      if (pointBlocked(obstacles, doors, x, z, clr)) {
         blocked[r * cols + c] = 1;
       }
     }
@@ -127,15 +142,16 @@ export function segmentBlocked(
   az: number,
   bx: number,
   bz: number,
+  clr = OBSTACLE_CLR,
 ): boolean {
   const len = Math.hypot(bx - ax, bz - az);
   if (len < 0.04) return false;
-  const obstacles = getLevelObstacles(lvIdx, plan);
+  const obstacles = [...getLevelObstacles(lvIdx, plan), ...getLevelVoidsAndLowStairs(lvIdx, plan)];
   const doors = getLevelPassableDoorRects(lvIdx, plan);
   const steps = Math.max(2, Math.ceil(len / 0.05));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    if (pointBlocked(obstacles, doors, ax + (bx - ax) * t, az + (bz - az) * t, OBSTACLE_CLR)) return true;
+    if (pointBlocked(obstacles, doors, ax + (bx - ax) * t, az + (bz - az) * t, clr)) return true;
   }
   return false;
 }
@@ -144,6 +160,7 @@ function simplifyPath(
   lvIdx: number,
   plan: Plan,
   pts: [number, number][],
+  clr = OBSTACLE_CLR,
 ): [number, number][] {
   if (pts.length <= 2) return pts;
   const out: [number, number][] = [pts[0]];
@@ -151,7 +168,7 @@ function simplifyPath(
   while (i < pts.length - 1) {
     let best = i + 1;
     for (let j = pts.length - 1; j > i + 1; j--) {
-      if (!segmentBlocked(lvIdx, plan, pts[i][0], pts[i][1], pts[j][0], pts[j][1])) {
+      if (!segmentBlocked(lvIdx, plan, pts[i][0], pts[i][1], pts[j][0], pts[j][1], clr)) {
         best = j;
         break;
       }
@@ -195,8 +212,9 @@ export function findDetourAStar(
   bx: number,
   bz: number,
   cachedGrid?: WalkGrid,
+  clr = OBSTACLE_CLR,
 ): [number, number][] | null {
-  const g = cachedGrid || buildWalkGrid(lvIdx, plan, GRID_RES);
+  const g = cachedGrid || buildWalkGrid(lvIdx, plan, GRID_RES, clr);
   const s0 = nearestFreeCell(g, Math.floor((ax - g.x0) / g.res), Math.floor((az - g.z0) / g.res), 10);
   const t0 = nearestFreeCell(g, Math.floor((bx - g.x0) / g.res), Math.floor((bz - g.z0) / g.res), 10);
   if (!s0 || !t0) return null;
@@ -294,7 +312,17 @@ export function findDetourAStar(
       if (dc !== 0 && dr !== 0) {
         if (g.blocked[cr * g.cols + nc] || g.blocked[nr * g.cols + cc]) continue;
       }
-      const tentative = gScore[cur] + cost;
+      // Mild centering penalty near walls/obstacles so paths naturally glide through open centers
+      let nearWall = 0;
+      for (const [ac, ar] of dirs) {
+        const xc = nc + ac;
+        const xr = nr + ar;
+        if (xc >= 0 && xr >= 0 && xc < g.cols && xr < g.rows && g.blocked[xr * g.cols + xc]) {
+          nearWall = 0.45;
+          break;
+        }
+      }
+      const tentative = gScore[cur] + cost + nearWall;
       if (tentative < gScore[nIdx]) {
         cameFrom[nIdx] = cur;
         gScore[nIdx] = tentative;
@@ -319,15 +347,40 @@ export function findDetourAStar(
   }
   raw.reverse();
   if (raw.length >= 2) {
-    if (!segmentBlocked(lvIdx, plan, ax, az, raw[1][0], raw[1][1])) {
+    if (!segmentBlocked(lvIdx, plan, ax, az, raw[1][0], raw[1][1], clr)) {
       raw[0] = [ax, az];
     }
     const last = raw.length - 1;
-    if (!segmentBlocked(lvIdx, plan, raw[last - 1][0], raw[last - 1][1], bx, bz)) {
+    if (!segmentBlocked(lvIdx, plan, raw[last - 1][0], raw[last - 1][1], bx, bz, clr)) {
       raw[last] = [bx, bz];
     }
   }
-  return simplifyPath(lvIdx, plan, raw);
+  return simplifyPath(lvIdx, plan, raw, clr);
+}
+
+/**
+ * Adaptive safe A* detour: tries generous wall/furniture clearance first (0.28 m),
+ * relaxing only if a narrow doorway or corridor physically requires tighter clearance.
+ */
+function findSafeDetour(
+  lvIdx: number,
+  plan: Plan,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  primaryGrid?: WalkGrid,
+): { path: [number, number][]; clr: number } | null {
+  for (let i = 0; i < CLEARANCE_TIERS.length; i++) {
+    const clr = CLEARANCE_TIERS[i];
+    if (!segmentBlocked(lvIdx, plan, ax, az, bx, bz, clr)) {
+      return { path: [[ax, az], [bx, bz]], clr };
+    }
+    const g = i === 0 && primaryGrid ? primaryGrid : buildWalkGrid(lvIdx, plan, GRID_RES, clr);
+    const p = findDetourAStar(lvIdx, plan, ax, az, bx, bz, g, clr);
+    if (p && p.length >= 2) return { path: p, clr };
+  }
+  return null;
 }
 
 /**
@@ -353,9 +406,9 @@ export function analyzeRoute(points: RoutePoint[], plan: Plan): RouteSegmentAnal
       out.push({ from: a, to: b, lvIdx: a.lvIdx, isStair: true, blocked: false, detour: null });
       continue;
     }
-    const blk = segmentBlocked(a.lvIdx, plan, a.x, a.z, b.x, b.z);
-    const detour = blk ? findDetourAStar(a.lvIdx, plan, a.x, a.z, b.x, b.z, gridFor(a.lvIdx)) : null;
-    out.push({ from: a, to: b, lvIdx: a.lvIdx, isStair: false, blocked: blk, detour });
+    const blk = segmentBlocked(a.lvIdx, plan, a.x, a.z, b.x, b.z, OBSTACLE_CLR);
+    const safe = blk ? findSafeDetour(a.lvIdx, plan, a.x, a.z, b.x, b.z, gridFor(a.lvIdx)) : null;
+    out.push({ from: a, to: b, lvIdx: a.lvIdx, isStair: false, blocked: blk, detour: safe ? safe.path : null });
   }
   return out;
 }
@@ -523,14 +576,15 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     const yaw = yawProfile[i];
     const tx = -Math.sin(yaw);
     const tz = -Math.cos(yaw);
-    // Gentle slow breathing zoom (64° → 71° → 64°) along straightaways, slightly wider on turns
+    // Wide-angle architectural breathing FOV (87° → 96°, >= 35% wider than prior 66.5°)
+    // gently widens slightly around turns so corners and room interiors stay clearly framed
     const curRate =
       i > 0
         ? Math.abs(yawProfile[i] - yawProfile[i - 1]) / Math.max(0.05, s - arcS[i - 1])
         : 0;
     const turnWiden = Math.min(1, curRate / maxRadPerM) * 3.0;
-    const breath = 66.5 + Math.sin(s * 0.48) * 2.8 + turnWiden;
-    const fov = Math.max(62, Math.min(72, breath));
+    const breath = 90.0 + Math.sin(s * 0.45) * 2.6 + turnWiden;
+    const fov = Math.max(87, Math.min(96, breath));
     return {
       ...cur,
       s,
@@ -607,7 +661,7 @@ export function samplePlaybackAt(
 
 function shouldSkipRoomForTour(name: string, rect: Rect): boolean {
   const area = (rect.x1 - rect.x0) * (rect.z1 - rect.z0);
-  if (area < 0.75) return true;
+  if (area < 0.45) return true;
   const low = name.toLowerCase();
   return /giếng trời|khoảng trống|chưa rõ|hố thang|thông tầng|cầu thang|tum thang|skylight|void/.test(low);
 }
@@ -681,19 +735,22 @@ function smoothAndResampleFlat(
   plan: Plan,
   raw: [number, number][],
   step = 0.72,
+  mustVisit: [number, number][] = [],
 ): [number, number][] {
   if (raw.length < 2) return raw;
-  // Remove near-duplicate vertices first
+  const isMustVisit = (p: [number, number]) =>
+    mustVisit.some((m) => Math.hypot(m[0] - p[0], m[1] - p[1]) < 0.14);
+  // Remove near-duplicate vertices first (keep must-visit room centers)
   const dedup: [number, number][] = [raw[0]];
   for (let i = 1; i < raw.length; i++) {
     const prev = dedup[dedup.length - 1];
-    if (Math.hypot(raw[i][0] - prev[0], raw[i][1] - prev[1]) >= 0.08) {
+    if (isMustVisit(raw[i]) || Math.hypot(raw[i][0] - prev[0], raw[i][1] - prev[1]) >= 0.08) {
       dedup.push(raw[i]);
     }
   }
   if (dedup.length < 2) return dedup;
 
-  // One gentle safe Chaikin corner-rounding pass (only accept if collision-free)
+  // One gentle safe Chaikin corner-rounding pass (preserves room-center dead-end stops)
   let work = dedup;
   if (work.length >= 3) {
     const smoothed: [number, number][] = [work[0]];
@@ -702,10 +759,12 @@ function smoothAndResampleFlat(
       const b = work[i + 1];
       const q: [number, number] = [+(a[0] * 0.75 + b[0] * 0.25).toFixed(3), +(a[1] * 0.75 + b[1] * 0.25).toFixed(3)];
       const r: [number, number] = [+(a[0] * 0.25 + b[0] * 0.75).toFixed(3), +(a[1] * 0.25 + b[1] * 0.75).toFixed(3)];
-      if (i > 0 && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], q[0], q[1])) {
+      if (i > 0 && !isMustVisit(a) && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], q[0], q[1])) {
         smoothed.push(q);
       }
-      if (i < work.length - 2 && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], r[0], r[1])) {
+      if (i < work.length - 2 && isMustVisit(b)) {
+        smoothed.push(b);
+      } else if (i < work.length - 2 && !segmentBlocked(lvIdx, plan, smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1], r[0], r[1])) {
         smoothed.push(r);
       }
     }
@@ -750,10 +809,10 @@ function smoothAndResampleFlat(
   for (let i = 1; i < out.length; i++) {
     const a = finalOut[finalOut.length - 1];
     const b = out[i];
-    if (segmentBlocked(lvIdx, plan, a[0], a[1], b[0], b[1])) {
-      const fix = findDetourAStar(lvIdx, plan, a[0], a[1], b[0], b[1]);
-      if (fix && fix.length >= 2) {
-        for (let k = 1; k < fix.length; k++) finalOut.push(fix[k]);
+    if (segmentBlocked(lvIdx, plan, a[0], a[1], b[0], b[1], OBSTACLE_CLR)) {
+      const fix = findSafeDetour(lvIdx, plan, a[0], a[1], b[0], b[1]);
+      if (fix && fix.path.length >= 2) {
+        for (let k = 1; k < fix.path.length; k++) finalOut.push(fix.path[k]);
         continue;
       }
     }
@@ -777,8 +836,8 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
 
   const collectRoomWaypoints = (lvIdx: number): { x: number; z: number; isEntry: boolean; area: number }[] => {
     const lv = ls[lvIdx];
-    const grid = grids[lvIdx];
-    const byName = new Map<string, { x: number; z: number; isEntry: boolean; area: number }>();
+    const primaryGrid = grids[lvIdx];
+    const out: { x: number; z: number; isEntry: boolean; area: number }[] = [];
 
     const doorOpenings = lv.openings.filter(
       (o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold',
@@ -788,13 +847,20 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     for (const r of lv.rooms) {
       if (shouldSkipRoomForTour(r.name, r)) continue;
       const area = (r.x1 - r.x0) * (r.z1 - r.z0);
-      const prev = byName.get(r.name);
-      if (prev && prev.area >= area) continue;
 
       const cx = (r.x0 + r.x1) / 2;
       const cz = (r.z0 + r.z1) / 2;
-      const pt = pickBestWalkableInRect(grid, r, cx, cz);
+      // Try generous safe clearance first; fall back to tighter clearance for compact WCs/balconies
+      let pt = pickBestWalkableInRect(primaryGrid, r, cx, cz);
+      if (!pt) {
+        for (let i = 1; i < CLEARANCE_TIERS.length && !pt; i++) {
+          const tightGrid = buildWalkGrid(lvIdx, plan, GRID_RES, CLEARANCE_TIERS[i]);
+          pt = pickBestWalkableInRect(tightGrid, r, cx, cz);
+        }
+      }
       if (!pt) continue;
+      // Skip duplicate waypoints at virtually the same spot (overlapping room polygons)
+      if (out.some((w) => Math.hypot(w.x - pt![0], w.z - pt![1]) < 0.45)) continue;
 
       const rUse = useOf(r);
       const nearExteriorDoor = doorOpenings.some((o) => {
@@ -803,14 +869,14 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
         const onOuter = Math.abs(ox - b.x0) < 0.45 || Math.abs(ox - b.x1) < 0.45 || Math.abs(oz - b.z0) < 0.45 || Math.abs(oz - b.z1) < 0.45;
         return onOuter && ox >= r.x0 - 0.35 && ox <= r.x1 + 0.35 && oz >= r.z0 - 0.35 && oz <= r.z1 + 0.35;
       });
-      byName.set(r.name, {
+      out.push({
         x: pt[0],
         z: pt[1],
         isEntry: rUse === 'entry' || nearExteriorDoor,
         area,
       });
     }
-    return [...byName.values()];
+    return out;
   };
 
   const pairDist = (
@@ -827,11 +893,8 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       if (rev !== undefined) {
         p = rev ? [...rev].reverse() : null;
       } else {
-        if (!segmentBlocked(lvIdx, plan, a[0], a[1], b[0], b[1])) {
-          p = [a, b];
-        } else {
-          p = findDetourAStar(lvIdx, plan, a[0], a[1], b[0], b[1], grids[lvIdx]);
-        }
+        const safe = findSafeDetour(lvIdx, plan, a[0], a[1], b[0], b[1], grids[lvIdx]);
+        p = safe ? safe.path : null;
       }
       cache.set(k, p);
     }
@@ -954,7 +1017,7 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
         }
       }
 
-      const smoothPts = smoothAndResampleFlat(curLv, plan, flatRaw, 0.72);
+      const smoothPts = smoothAndResampleFlat(curLv, plan, flatRaw, 0.72, ordered);
       smoothPts.forEach((p, idx) => {
         const rp: RoutePoint = { lvIdx: curLv, x: p[0], z: p[1] };
         if (idx === 0 && arrivalStairId) rp.stairId = arrivalStairId;

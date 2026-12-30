@@ -556,7 +556,7 @@ export function buildCompiledStairMesh(
   const treadLen = totalLen / N;
   const dY = (st.toY - st.fromY) / N;
   const riserMat = pool.mat('#ebe7df', { roughness: 0.9 });
-  const stringerMat = pool.mat('#2e3136', { metalness: 0.52, roughness: 0.38 });
+  const stringerMat = pool.mat('#c9c3b8', { roughness: 0.85 });
 
   // Detect sharp corner arc lengths so we can widen landing / winder treads cleanly
   const cornerArcS: number[] = [];
@@ -569,7 +569,7 @@ export function buildCompiledStairMesh(
     }
   }
 
-  // Structural treads + risers + corner winders/landings along `path`
+  // Structural treads + closed risers + tidy corner winders along `path`
   const leftRailPts: THREE.Vector3[] = [];
   const rightRailPts: THREE.Vector3[] = [];
   for (let i = 0; i < N; i++) {
@@ -578,7 +578,7 @@ export function buildCompiledStairMesh(
     const pNext = sampleStairAt(st, Math.min(totalLen, (i + 1) * treadLen));
     const stepTopY = st.fromY + (i + 1) * dY;
     const stepBotY = st.fromY + i * dY;
-    const nearCorner = cornerArcS.some((cs) => Math.abs(cs - sMid) < treadLen * 1.15);
+    const nearCorner = cornerArcS.some((cs) => Math.abs(cs - sMid) < treadLen * 1.1);
 
     const tg = new THREE.Group();
     tg.position.set(p.x, 0, p.z);
@@ -586,22 +586,19 @@ export function buildCompiledStairMesh(
     g.add(tg);
 
     if (nearCorner) {
-      // Corner landing / angled winder step bridging the turn with zero gaps
-      const wedgeW = W * 1.12;
-      const wedgeD = Math.max(treadLen * 1.45, W * 0.65);
-      // Slight bevel angle pointing along averaged chord vector across the corner
+      // Corner landing / angled winder step trimmed flush with flight width
+      const wedgeW = W * 1.04;
+      const wedgeD = Math.max(treadLen * 1.3, W * 0.56);
       const pPrev = sampleStairAt(st, Math.max(0, i * treadLen));
       const chordAngle = Math.atan2(pNext.x - pPrev.x, pNext.z - pPrev.z);
       tg.rotation.y = chordAngle;
-      box(tg, wedgeW, 0.045, wedgeD, woodMat, 0, stepTopY - 0.045, 0);
-      box(tg, wedgeW - 0.04, Math.max(0.06, Math.abs(dY) + 0.08), wedgeD - 0.04, wallMat, 0, stepBotY - 0.08, 0);
+      box(tg, wedgeW, 0.042, wedgeD, woodMat, 0, stepTopY - 0.042, 0);
+      box(tg, wedgeW - 0.04, Math.max(0.06, Math.abs(dY) + 0.015), wedgeD - 0.04, riserMat, 0, stepBotY - 0.015, 0);
     } else {
-      // Solid oak tread with subtle nosing overhang + plaster riser
-      const dT = Math.max(0.22, treadLen + 0.035);
-      box(tg, W, 0.042, dT, woodMat, 0, stepTopY - 0.042, 0.01);
-      box(tg, W - 0.02, Math.abs(dY), 0.035, riserMat, 0, stepBotY, -dT / 2 + 0.025);
-      // Under-step concrete/steel waist slab block to avoid floating treads
-      box(tg, W - 0.08, 0.085, dT * 1.05, stringerMat, 0, stepBotY - 0.075, 0);
+      // Solid oak tread with subtle nosing overhang + clean closed plaster riser
+      const dT = Math.max(0.22, treadLen + 0.032);
+      box(tg, W, 0.04, dT, woodMat, 0, stepTopY - 0.04, 0.01);
+      box(tg, W - 0.02, Math.abs(dY), 0.032, riserMat, 0, stepBotY, -dT / 2 + 0.022);
     }
 
     // Collect handrail curve control points + slim vertical balusters every 4 steps
@@ -616,27 +613,31 @@ export function buildCompiledStairMesh(
     }
   }
 
-  // Smooth continuous inclined stringer beams along each straight segment
+  // Clean twin slim side stringer beams hugging the outer edges of each straight flight
+  const stringerOffset = Math.max(0.18, W / 2 - 0.032);
   for (const sg of st.segs) {
+    if (sg.len < 0.12) continue;
     const y0 = st.fromY + (sg.s0 / totalLen) * (st.toY - st.fromY);
     const y1 = st.fromY + (sg.s1 / totalLen) * (st.toY - st.fromY);
     const beamLen = Math.hypot(sg.len, y1 - y0);
     const midX = (sg.x0 + sg.x1) / 2;
     const midZ = (sg.z0 + sg.z1) / 2;
-    const midY = (y0 + y1) / 2 - 0.11;
+    const midY = (y0 + y1) / 2 - 0.075;
     const pitch = Math.atan2(y1 - y0, sg.len);
     const yaw = Math.atan2(sg.tx, sg.tz);
 
-    const beamGroup = new THREE.Group();
-    beamGroup.position.set(midX, midY, midZ);
-    beamGroup.rotation.order = 'YXZ';
-    beamGroup.rotation.y = yaw;
-    beamGroup.rotation.x = -pitch;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, beamLen), stringerMat);
-    beam.castShadow = true;
-    beam.receiveShadow = true;
-    beamGroup.add(beam);
-    g.add(beamGroup);
+    for (const side of [-1, 1]) {
+      const beamGroup = new THREE.Group();
+      beamGroup.position.set(midX + sg.nx * stringerOffset * side, midY, midZ + sg.nz * stringerOffset * side);
+      beamGroup.rotation.order = 'YXZ';
+      beamGroup.rotation.y = yaw;
+      beamGroup.rotation.x = -pitch;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.105, beamLen), stringerMat);
+      beam.castShadow = true;
+      beam.receiveShadow = true;
+      beamGroup.add(beam);
+      g.add(beamGroup);
+    }
   }
 
   // Slimmer, crisper tubular handrails hugging the stair edges cleanly from above

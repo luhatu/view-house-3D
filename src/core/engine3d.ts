@@ -1039,10 +1039,20 @@ export class Engine3D {
       }
     }
 
-    const slab = (g: THREE.Group, r: Rect, y: number, h: number, m: THREE.Material) => {
+    const slabEdgeMat = this.pool.mat('#e7e3db', { roughness: 0.92 });
+    const slabBottomMat = this.pool.mat('#f4f2ec', { roughness: 0.96 });
+    const slab = (g: THREE.Group, r: Rect, y: number, h: number, m: THREE.Material | THREE.Material[]) => {
       const w = r.x1 - r.x0;
       const d = r.z1 - r.z0;
       if (w <= 0 || d <= 0 || h <= 0) return null;
+      if (Array.isArray(m)) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        mesh.position.set(r.x0 + w / 2, y + h / 2, r.z0 + d / 2);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        g.add(mesh);
+        return mesh;
+      }
       return box(g, w, h, d, m, r.x0 + w / 2, y, r.z0 + d / 2);
     };
 
@@ -1059,9 +1069,11 @@ export class Engine3D {
       const b = bounds(plan, lv);
       const holes = levelFloorVoidHoles(li, plan);
 
-      // Floor slab sealed flush to the top of lower walls (zero gap) and cut ONLY at voids
+      // Floor slab sealed flush to lower walls (zero gap), with matte plaster underside & edges
+      // so floor tiles (e.g. terracotta/wood) NEVER bleed onto the ceiling of the floor below.
       for (const sr of subtractRects([b], holes)) {
-        slab(lg, sr, -slabTh, slabTh, this.pool.floorMat(pal.floor, st.materials.floor, sr.x1 - sr.x0, sr.z1 - sr.z0));
+        const topMat = this.pool.floorMat(pal.floor, st.materials.floor, sr.x1 - sr.x0, sr.z1 - sr.z0);
+        slab(lg, sr, -slabTh, slabTh, [slabEdgeMat, slabEdgeMat, topMat, slabBottomMat, slabEdgeMat, slabEdgeMat]);
       }
       // Subtle exterior floor-band trim along front facade (+Z) on upper floors
       if (li > 0 && b.x1 - b.x0 > 0.5) {
@@ -1075,8 +1087,8 @@ export class Engine3D {
             slab(
               lg,
               sr,
-              0,
-              r.floor === 'out' ? 0.008 : 0.01,
+              0.003,
+              r.floor === 'out' ? 0.007 : 0.009,
               this.pool.floorMat(rf.color, rf.kind, sr.x1 - sr.x0, sr.z1 - sr.z0),
             );
           }
@@ -1317,7 +1329,8 @@ export class Engine3D {
       cm.userData.ceiling = true;
       const ceilRects = levelCeilingRects(li, plan);
       for (const cr of ceilRects) {
-        const m = slab(cg, cr, H, 0.08, cm);
+        // Sit strictly below the upper floor slab's underside (y = H) to eliminate coplanar z-fighting lines
+        const m = slab(cg, cr, H - 0.016, 0.014, cm);
         if (m) m.castShadow = false;
       }
       const trackMat = this.pool.mat('#19191b', { metalness: 0.68, roughness: 0.28 });
@@ -1419,7 +1432,7 @@ export class Engine3D {
             0.015,
             this.pool.mat('#fff6e0', { emissive: '#ffe2b0', emissiveIntensity: night ? 1.65 : 0.25 }),
             x,
-            H - 0.015,
+            H - 0.031,
             z,
           ).castShadow = false;
         }
@@ -1551,14 +1564,16 @@ export class Engine3D {
 
   private updateAutoDoors(dt: number): void {
     const wl = this.config.walkLevel;
+    const inPlayback = !!this.playback;
     for (const d of this.doorEntries) {
+      const triggerDist = inPlayback ? Math.max(2.35, d.len * 0.95) : Math.max(1.55, d.len * 0.55);
       const near =
         this.config.mode === 'walk' &&
         d.lvIdx === wl &&
-        Math.hypot(this.eye.x - d.worldX, this.eye.z - d.worldZ) < Math.max(1.55, d.len * 0.55);
+        Math.hypot(this.eye.x - d.worldX, this.eye.z - d.worldZ) < triggerDist;
       d.targetAmt = near || d.baseOpen ? 1 : 0;
       if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
-      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, 6.5, dt);
+      d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 11.0 : 6.5, dt);
       if (d.kind === 'swing' && d.pivot) {
         d.pivot.rotation.y = d.openAmt * Math.PI * 0.48 * d.swingDir;
       } else if (d.kind === 'slide' && d.slideGroup) {
@@ -2122,15 +2137,24 @@ export class Engine3D {
         return box(parent, w, h, d, m, r.x0 + w / 2, y, r.z0 + d / 2);
       };
       const slabTh = levelFloorThickness(lvIdx, plan);
-      slab(lg, b, -slabTh, slabTh, snapPool.floorMat(pal.floor, st.materials.floor, b.x1 - b.x0, b.z1 - b.z0));
+      const snapSlabEdge = snapPool.mat('#e7e3db', { roughness: 0.92 });
+      const snapSlabBot = snapPool.mat('#f4f2ec', { roughness: 0.96 });
+      const snapTopMat = snapPool.floorMat(pal.floor, st.materials.floor, b.x1 - b.x0, b.z1 - b.z0);
+      const snapFloorMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(b.x1 - b.x0, slabTh, b.z1 - b.z0),
+        [snapSlabEdge, snapSlabEdge, snapTopMat, snapSlabBot, snapSlabEdge, snapSlabEdge],
+      );
+      snapFloorMesh.position.set((b.x0 + b.x1) / 2, -slabTh / 2, (b.z0 + b.z1) / 2);
+      snapFloorMesh.receiveShadow = true;
+      lg.add(snapFloorMesh);
       for (const r of lv.rooms) {
         if (r.floor !== 'wood') {
           const rf = r.floor === 'out' ? { color: '#a8a49c', kind: 'tile' } : resolveTileFloor(pal, useOf(r));
           slab(
             lg,
             r,
-            0,
-            r.floor === 'out' ? 0.008 : 0.01,
+            0.003,
+            r.floor === 'out' ? 0.007 : 0.009,
             snapPool.floorMat(rf.color, rf.kind, r.x1 - r.x0, r.z1 - r.z0),
           );
         }
