@@ -639,7 +639,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 }}
                 aria-expanded={mobileViewMenuOpen}
                 aria-label="Chọn tầng"
-                className="flex h-11 max-w-[138px] items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-3 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm"
+                className="flex h-10 max-w-[138px] items-center gap-1 rounded-xl border border-black/10 bg-white/88 px-2.5 text-xs font-semibold text-[var(--ink)] shadow-sm backdrop-blur-md"
               >
                 <span className="truncate">{activeViewLabel}</span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
@@ -756,15 +756,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </>
         )}
 
-        {/* Top-Right: Ngày/Đêm & Cửa (both desktop & mobile) */}
-        <div className="pointer-events-none absolute top-2 right-2 z-20 flex items-center gap-1.5 md:top-3 md:right-3">
-          <div className="pointer-events-auto flex items-center gap-2">
+        {/* Top-Right: Ngày/Đêm & Cửa (grouped into one sleek capsule on mobile, clean on desktop) */}
+        <div className="pointer-events-none absolute top-2 right-2 z-20 flex items-center md:top-3 md:right-3">
+          <div className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-black/10 bg-white/88 p-0.5 shadow-sm backdrop-blur-md md:gap-1.5 md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
             <button
               type="button"
               onClick={onToggleNight}
               title={night ? 'Chuyển sang ban ngày' : 'Chuyển sang ban đêm'}
               aria-label={night ? 'Chuyển sang ban ngày' : 'Chuyển sang ban đêm'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)] md:h-9 md:w-9"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] md:rounded-xl md:border md:border-[var(--line)] md:bg-[var(--panel)]/95 md:shadow-xs md:backdrop-blur-sm md:hover:border-[var(--accent)]"
             >
               {night ? (
                 <Moon className="h-4 w-4 text-indigo-600" />
@@ -773,6 +773,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               )}
             </button>
 
+            <span className="h-4 w-px bg-black/10 md:hidden" aria-hidden="true" />
+
             <div ref={doorsRef} className="relative">
               <button
                 type="button"
@@ -780,14 +782,14 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 aria-expanded={doorsOpen}
                 title="Đóng/mở cửa"
                 aria-label="Cửa"
-                className={`flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold shadow-xs backdrop-blur-sm transition-colors md:h-9 ${
+                className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors md:rounded-xl md:border md:shadow-xs md:backdrop-blur-sm ${
                   doorsOpen
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] hover:border-[var(--accent)]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] md:border-[var(--accent)]'
+                    : 'text-[var(--ink)] hover:bg-[var(--surface-muted)] md:border-[var(--line)] md:bg-[var(--panel)]/95 md:hover:border-[var(--accent)]'
                 }`}
               >
                 <DoorOpen className="h-4 w-4" />
-                <span className="hidden sm:inline">Cửa</span>
+                <span className="hidden md:inline">Cửa</span>
               </button>
 
               {doorsOpen && (
@@ -795,14 +797,14 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   <button
                     type="button"
                     onClick={onToggleFold}
-                    className="min-h-[36px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    className="min-h-[40px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[36px]"
                   >
                     {foldOpen ? 'Đóng cửa xếp' : 'Mở cửa xếp'}
                   </button>
                   <button
                     type="button"
                     onClick={onToggleSlide}
-                    className="min-h-[36px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    className="min-h-[40px] rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[36px]"
                   >
                     {slideOpen ? 'Đóng cửa bếp' : 'Mở cửa bếp'}
                   </button>
@@ -848,7 +850,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                     setMobileMapOpen(false);
                   }
                 }}
-                className="pointer-events-auto block max-h-[210px] max-w-[168px] cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-md md:max-h-[280px] md:max-w-[224px] md:shadow-sm"
+                className="pointer-events-auto block max-h-[210px] max-w-[168px] cursor-crosshair touch-none rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-md lg:max-h-[280px] lg:max-w-[224px] md:shadow-sm"
               />
             </div>
 
@@ -856,23 +858,28 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               type="button"
               onClick={() => setMobileMapOpen((v) => !v)}
               aria-expanded={mobileMapOpen}
-              className="pointer-events-auto flex h-11 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-3 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm md:hidden"
+              aria-label={mobileMapOpen ? 'Ẩn bản đồ nhỏ' : 'Mở bản đồ nhỏ'}
+              title={mobileMapOpen ? 'Ẩn bản đồ' : 'Bản đồ'}
+              className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md md:hidden ${
+                mobileMapOpen
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-black/10 bg-white/90 text-[var(--accent)]'
+              }`}
             >
-              <MapIcon className="h-4 w-4 text-[var(--accent)]" />
-              <span>{mobileMapOpen ? 'Ẩn bản đồ' : 'Bản đồ'}</span>
+              <MapIcon className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        {/* Bottom-Center Bar in Xem mode: Góc nhìn · Đi bộ (primary) · Tour tự động (hidden on mobile during walk; replaced by Playback Bar during tour) */}
+        {/* Bottom-Center Bar in Xem mode: single sleek row flanked by Map & Home on mobile (no double borders) */}
         {workMode === 'view' && !playbackHud.active && !contextLost && !webglError && (
           <div
-            className={`pointer-events-none absolute bottom-16 left-1/2 z-20 -translate-x-1/2 sm:bottom-2 md:bottom-3 ${
+            className={`pointer-events-none absolute inset-x-14 bottom-2 z-20 justify-center md:inset-x-2 md:bottom-3 ${
               mode === 'walk' ? 'hidden md:flex' : hideBottomMobile
-            } items-center gap-2`}
+            }`}
           >
-            <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--panel)]/95 p-1.5 shadow-md backdrop-blur-md">
-              <div ref={presetMenuRef} className="relative">
+            <div className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white/92 p-1 shadow-md backdrop-blur-md md:h-auto md:gap-2 md:border-[var(--line)] md:bg-[var(--panel)]/95 md:p-1.5">
+              <div ref={presetMenuRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -882,15 +889,16 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   aria-expanded={viewPresetMenuOpen}
                   aria-label="Chọn góc nhìn 3D"
                   title="Chọn góc nhìn 3D"
-                  className={`flex h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors md:h-9 ${
+                  className={`flex h-9 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-colors md:border md:px-3 ${
                     viewPresetMenuOpen
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--accent)]'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] md:border-[var(--accent)]'
+                      : 'text-[var(--ink)] hover:bg-[var(--surface-muted)] md:border-[var(--line)] md:bg-white md:hover:border-[var(--accent)]'
                   }`}
                 >
                   <Eye className="h-4 w-4 shrink-0" />
-                  <span>Góc nhìn</span>
-                  <span className="hidden text-xs font-normal text-[var(--mute)] lg:inline">
+                  <span className="md:hidden">Góc</span>
+                  <span className="hidden md:inline">Góc nhìn</span>
+                  <span className="hidden text-xs font-normal text-[var(--mute)] xl:inline">
                     · {activePresetLabel}
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
@@ -907,7 +915,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                           engineRef.current?.setOrbitPreset(k);
                           setViewPresetMenuOpen(false);
                         }}
-                        className={`min-h-[36px] whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                        className={`min-h-[40px] whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors md:min-h-[36px] ${
                           activeOrbitPreset === k
                             ? 'bg-[var(--accent)] text-white'
                             : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
@@ -924,7 +932,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 type="button"
                 onClick={() => onSwitchMode(mode === 'walk' ? 'orbit' : 'walk')}
                 aria-pressed={mode === 'walk'}
-                className={`flex h-12 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[13px] font-bold shadow-xs transition-colors md:h-10 ${
+                className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] font-bold shadow-xs transition-colors md:h-10 md:px-4 ${
                   mode === 'walk'
                     ? 'bg-[#14493c] text-white ring-2 ring-[var(--accent)]/30'
                     : 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
@@ -938,23 +946,25 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 <button
                   type="button"
                   onClick={onStartAutoTour}
+                  aria-label="Tour tự động"
                   title="Chạy lộ trình tham quan tự động quanh nhà và vào trong"
-                  className="flex h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--line)] bg-white px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] md:h-9"
+                  className="flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--accent)] md:gap-1.5 md:border md:border-[var(--line)] md:bg-white md:px-3 md:hover:border-[var(--accent)]"
                 >
                   <Route className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span>Tour tự động</span>
+                  <span className="lg:hidden">Tour</span>
+                  <span className="hidden lg:inline">Tour tự động</span>
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {/* Bottom-Right Orbit Zoom & Reset (ONLY visible in orbit mode; zoom +/- hidden on mobile, reset always kept) */}
+        {/* Bottom-Right Orbit Zoom & Reset (mobile: single clean Home button matching Map button; desktop: +, −, Home) */}
         {mode === 'orbit' && !playbackHud.active && !contextLost && !webglError && (
           <div
             className={`pointer-events-none absolute right-2 bottom-2 z-20 ${hideBottomMobile} flex-col items-end gap-2 md:right-3 md:bottom-3`}
           >
-            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 p-1 shadow-sm backdrop-blur-sm">
+            <div className="pointer-events-auto flex items-center gap-2 md:rounded-xl md:border md:border-[var(--line)] md:bg-[var(--panel)]/95 md:p-1 md:shadow-sm md:backdrop-blur-sm">
               <button
                 type="button"
                 onClick={() => engineRef.current?.zoom(0.8)}
@@ -982,7 +992,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 }}
                 aria-label="Về góc nhìn ban đầu"
                 title="Về góc nhìn ban đầu"
-                className="flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] md:h-9 md:min-w-0"
+                className="flex h-11 w-11 items-center justify-center gap-1 rounded-xl border border-black/10 bg-white/90 text-xs font-semibold text-[var(--ink)] shadow-sm backdrop-blur-md transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] md:h-9 md:w-auto md:rounded-lg md:border-[var(--line)] md:bg-white md:px-2.5 md:shadow-none"
               >
                 <Home className="h-4 w-4" />
                 <span className="hidden lg:inline">Góc đầu</span>
@@ -1154,9 +1164,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 onClick={startRecording}
                 title="Quay video 3D (chỉ ghi khung nhà, không dính giao diện)"
                 aria-label="Bắt đầu quay video 3D"
-                className="flex min-h-[46px] min-w-[46px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-white/92 px-3 py-2 text-xs font-semibold text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-red-300 hover:bg-white active:scale-[0.98]"
+                className="flex h-10 items-center gap-1.5 rounded-full border border-black/10 bg-white/88 px-2.5 text-xs font-semibold text-[var(--ink)] shadow-sm backdrop-blur-md transition-colors hover:border-red-300 hover:bg-white active:scale-[0.98] md:min-h-[46px] md:min-w-[46px] md:rounded-2xl md:border-[var(--line)] md:px-3 md:shadow-md"
               >
-                <span className="h-3 w-3 shrink-0 rounded-full bg-red-600 shadow-[0_0_0_3px_rgba(220,38,38,0.16)]" />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-600 shadow-[0_0_0_3px_rgba(220,38,38,0.16)] md:h-3 md:w-3" />
                 <span>Quay</span>
               </button>
             ) : (

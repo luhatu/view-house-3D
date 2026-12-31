@@ -134,7 +134,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                   <h4 className="text-xs font-bold tracking-wide text-[var(--mute)] uppercase">
                     {group.label}
                   </h4>
-                  <span className="tabular-nums text-[11px] text-[var(--mute)]">
+                  <span className="tabular-nums text-xs text-[var(--mute)]">
                     {group.items.filter((x) => !x.acked).length}/{group.items.length} chưa xác nhận
                   </span>
                 </div>
@@ -153,21 +153,21 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
                                   n.acked ? 'bg-stone-200 text-stone-600' : sty.badge
                                 }`}
                               >
                                 {n.acked ? 'Đã xác nhận' : sty.label}
                               </span>
-                              <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--mute)]">
+                              <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-xs font-medium text-[var(--mute)]">
                                 {SOURCE_LABEL[n.source]}
                               </span>
                             </div>
-                            <p className="mt-1 text-xs leading-relaxed font-medium text-[var(--ink)]">
+                            <p className="mt-1 text-[13px] leading-relaxed font-medium text-[var(--ink)]">
                               {n.title}
                             </p>
                             {n.detail && (
-                              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--mute)]">
+                              <p className="mt-0.5 text-xs leading-relaxed text-[var(--mute)]">
                                 {n.detail}
                               </p>
                             )}
@@ -176,22 +176,22 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onJump(n)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
                                 >
-                                  <MapPin className="h-3 w-3" />
+                                  <MapPin className="h-3.5 w-3.5" />
                                   Tới vị trí
                                 </button>
                               )}
                               <button
                                 type="button"
                                 onClick={() => onToggleAck(n.id)}
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                                   n.acked
                                     ? 'border-[var(--line)] bg-white text-[var(--mute)] hover:text-[var(--ink)]'
                                     : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white'
                                 }`}
                               >
-                                <Check className="h-3 w-3" />
+                                <Check className="h-3.5 w-3.5" />
                                 {n.acked ? 'Bỏ xác nhận' : 'Đã xác nhận'}
                               </button>
                             </div>

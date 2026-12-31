@@ -537,7 +537,7 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
       </div>
 
       {/* Compact legend */}
-      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2.5 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[var(--mute)] shadow-xs">
+      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2.5 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1.5 text-xs font-medium text-[var(--mute)] shadow-xs">
         <span className="flex items-center gap-1">
           <i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Trong nhà
         </span>

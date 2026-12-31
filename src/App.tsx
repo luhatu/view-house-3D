@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Info,
   LayoutGrid,
+  MoreHorizontal,
   Palette,
   Pencil,
   Route,
@@ -279,8 +280,8 @@ export default function App() {
   const dragDepthRef = useRef(0);
   const histRef = useRef<string[]>([]);
   const gearMenuRef = useRef<HTMLDivElement | null>(null);
-  const doorsMenuRef = useRef<HTMLDivElement | null>(null);
   const notesMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number>(0);
 
   const [plan, setPlan] = useState<Plan>(initial.plan);
@@ -309,8 +310,8 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [gearOpen, setGearOpen] = useState(false);
-  const [doorsMenuOpen, setDoorsMenuOpen] = useState(false);
   const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [toast, setToast] = useState<string>('');
 
@@ -395,24 +396,24 @@ export default function App() {
 
   // Close top-bar popovers on outside click or Escape
   useEffect(() => {
-    if (!gearOpen && !doorsMenuOpen && !notesPopoverOpen) return;
+    if (!gearOpen && !notesPopoverOpen && !mobileMoreOpen) return;
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (gearOpen && gearMenuRef.current && !gearMenuRef.current.contains(target)) {
         setGearOpen(false);
       }
-      if (doorsMenuOpen && doorsMenuRef.current && !doorsMenuRef.current.contains(target)) {
-        setDoorsMenuOpen(false);
-      }
       if (notesPopoverOpen && notesMenuRef.current && !notesMenuRef.current.contains(target)) {
         setNotesPopoverOpen(false);
+      }
+      if (mobileMoreOpen && mobileMoreRef.current && !mobileMoreRef.current.contains(target)) {
+        setMobileMoreOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setGearOpen(false);
-        setDoorsMenuOpen(false);
         setNotesPopoverOpen(false);
+        setMobileMoreOpen(false);
       }
     };
     window.addEventListener('pointerdown', onDown);
@@ -421,7 +422,7 @@ export default function App() {
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [gearOpen, doorsMenuOpen, notesPopoverOpen]);
+  }, [gearOpen, notesPopoverOpen, mobileMoreOpen]);
 
   const setLevelBg = useCallback((lvIdx: number, nextBg: BgImage | null) => {
     setBgsByLevel((prev) => {
@@ -729,7 +730,6 @@ export default function App() {
 
   const handleWorkModeChange = (next: WorkMode) => {
     setGearOpen(false);
-    setDoorsMenuOpen(false);
     setNotesPopoverOpen(false);
     if (next === workMode) return;
     setWorkMode(next);
@@ -765,7 +765,6 @@ export default function App() {
 
   const handleOpenLibrary = () => {
     setGearOpen(false);
-    setDoorsMenuOpen(false);
     setNotesPopoverOpen(false);
     setWorkMode('design');
     setActiveStep('project');
@@ -777,7 +776,6 @@ export default function App() {
 
   const handleModeChange = (m: AppMode) => {
     setGearOpen(false);
-    setDoorsMenuOpen(false);
     setNotesPopoverOpen(false);
     if (m !== 'walk') viewportRef.current?.stopPlayback();
     setMode(m);
@@ -797,7 +795,6 @@ export default function App() {
 
   const handleStepClick = (step: InspectorStep) => {
     setGearOpen(false);
-    setDoorsMenuOpen(false);
     setNotesPopoverOpen(false);
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
     const alreadyOpenSame =
@@ -1620,16 +1617,187 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Top Bar: Left = Clickable project name ▾ + [Xem | Thiết kế] + Design tabs (wrap row 2 if narrow) | Right = Notes · Undo · Export · Save · Settings */}
-      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[var(--line)] bg-white px-2.5 py-1.5 sm:px-3.5 md:min-h-[52px]">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:gap-2.5">
+      {/* Top Bar: Mobile = sleek 1-row bar (name ▾ · [Xem|Thiết kế] · ⋯); Desktop = full bar */}
+      <header className="z-30 shrink-0 border-b border-[var(--line)] bg-white">
+        {/* Mobile 1-row Header (< md) */}
+        <div className="flex h-12 w-full items-center justify-between gap-2 px-2.5 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              handleOpenLibrary();
+            }}
+            aria-label="Mở thư viện dự án"
+            className="font-display group flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg px-1 text-left text-sm font-bold tracking-tight text-[var(--ink)] active:bg-[var(--surface-muted)]"
+          >
+            <span className="truncate">{plan.name || 'Căn hộ & Nhà 3D'}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Chuyển chế độ Xem hoặc Thiết kế"
+              className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  handleWorkModeChange('view');
+                }}
+                aria-pressed={workMode === 'view'}
+                className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  workMode === 'view'
+                    ? 'bg-white text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--mute)]'
+                }`}
+              >
+                Xem
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  handleWorkModeChange('design');
+                }}
+                aria-pressed={workMode === 'design'}
+                className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  workMode === 'design'
+                    ? 'bg-white text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--mute)]'
+                }`}
+              >
+                Thiết kế
+              </button>
+            </div>
+
+            <div ref={mobileMoreRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen((v) => !v)}
+                aria-expanded={mobileMoreOpen}
+                aria-label="Menu dự án và cài đặt"
+                className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+                  mobileMoreOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--ink)] hover:bg-[var(--surface-muted)]'
+                }`}
+              >
+                <MoreHorizontal className="h-5 w-5" />
+                {unackedNotes.length > 0 && (
+                  <span
+                    className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-white ${
+                      highestNoteSeverity === 'error'
+                        ? 'bg-[#b42318]'
+                        : highestNoteSeverity === 'warning'
+                          ? 'bg-amber-500'
+                          : 'bg-[var(--accent)]'
+                    }`}
+                  />
+                )}
+              </button>
+
+              {mobileMoreOpen && (
+                <div className="absolute top-full right-0 z-50 mt-1.5 w-56 rounded-2xl border border-[var(--line)] bg-white p-2 shadow-xl">
+                  <div className="space-y-1">
+                    {unifiedNotes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          setNotesModalOpen(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      >
+                        <span className="flex items-center gap-2">
+                          {highestNoteSeverity === 'error' ? (
+                            <AlertCircle className="h-4 w-4 text-[#b42318]" />
+                          ) : highestNoteSeverity === 'warning' ? (
+                            <AlertTriangle className="h-4 w-4 text-amber-600" />
+                          ) : (
+                            <Info className="h-4 w-4 text-[var(--accent)]" />
+                          )}
+                          <span>Lưu ý bản vẽ</span>
+                        </span>
+                        <span
+                          className={`tabular-nums rounded-md px-1.5 py-0.5 text-xs font-bold ${
+                            highestNoteSeverity === 'error'
+                              ? 'bg-red-50 text-[#b42318]'
+                              : highestNoteSeverity === 'warning'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-[var(--surface-muted)] text-[var(--ink)]'
+                          }`}
+                        >
+                          {unackedNotes.length > 0 ? unackedNotes.length : unifiedNotes.length}
+                        </span>
+                      </button>
+                    )}
+
+                    {showTopUndo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          handleUndo();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      >
+                        <Undo2 className="h-4 w-4 text-[var(--mute)]" />
+                        <span>Hoàn tác</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMoreOpen(false);
+                        handleSaveToLibrary();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <Save className="h-4 w-4 text-[var(--accent)]" />
+                      <span>Lưu vào thư viện</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-2 border-t border-[var(--line)] pt-2">
+                    <div className="mb-1.5 px-1 text-xs font-semibold text-[var(--mute)]">
+                      Chất lượng đồ họa
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-muted)] p-1">
+                      {(['lite', 'high'] as GraphicsQuality[]).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setUi((prev) => ({ ...prev, graphics: g }))}
+                          className={`min-h-[38px] rounded-lg text-xs font-semibold ${
+                            graphics === g
+                              ? 'bg-white text-[var(--ink)] shadow-xs'
+                              : 'text-[var(--mute)]'
+                          }`}
+                        >
+                          {g === 'lite' ? 'Nhẹ' : 'Cao'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Full Header (>= md) */}
+        <div className="hidden min-h-[52px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-3.5 py-1.5 md:flex">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           {/* Clickable project name opens Library */}
           <button
             type="button"
             onClick={handleOpenLibrary}
             aria-label="Mở thư viện dự án"
             title={`${plan.name || 'Căn hộ & Nhà 3D'} — Bấm để mở thư viện dự án`}
-            className="font-display group flex h-9 min-w-0 max-w-[165px] items-center gap-1 rounded-lg px-2 text-left text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--accent)] sm:max-w-[210px] sm:text-[15px]"
+            className="font-display group flex h-9 min-w-0 max-w-[210px] items-center gap-1 rounded-lg px-2 text-left text-[15px] font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--accent)]"
           >
             <span className="truncate">{plan.name || 'Căn hộ & Nhà 3D'}</span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)] transition-colors group-hover:text-[var(--accent)]" />
@@ -1645,7 +1813,7 @@ export default function App() {
               type="button"
               onClick={() => handleWorkModeChange('view')}
               aria-pressed={workMode === 'view'}
-              className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors sm:px-3 ${
+              className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
                 workMode === 'view'
                   ? 'bg-white text-[var(--accent)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -1657,7 +1825,7 @@ export default function App() {
               type="button"
               onClick={() => handleWorkModeChange('design')}
               aria-pressed={workMode === 'design'}
-              className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors sm:px-3 ${
+              className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
                 workMode === 'design'
                   ? 'bg-white text-[var(--accent)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -1704,7 +1872,6 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setGearOpen(false);
-                  setDoorsMenuOpen(false);
                   setNotesPopoverOpen((v) => !v);
                 }}
                 aria-expanded={notesPopoverOpen}
@@ -1727,7 +1894,7 @@ export default function App() {
                 ) : (
                   <Info className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span className="tabular-nums text-[11px]">
+                <span className="tabular-nums text-xs">
                   {unackedNotes.length > 0 ? unackedNotes.length : unifiedNotes.length}
                 </span>
               </button>
@@ -1744,7 +1911,7 @@ export default function App() {
                         setNotesPopoverOpen(false);
                         setNotesModalOpen(true);
                       }}
-                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                      className="text-xs font-semibold text-[var(--accent)] hover:underline"
                     >
                       Mở đầy đủ
                     </button>
@@ -1753,7 +1920,7 @@ export default function App() {
                     {unifiedNotes.slice(0, 8).map((n) => (
                       <div
                         key={n.id}
-                        className={`rounded-lg border p-2 text-[11px] ${
+                        className={`rounded-lg border p-2 text-xs ${
                           n.acked
                             ? 'border-[var(--line)] bg-[var(--surface-muted)]/40 opacity-70'
                             : n.severity === 'error'
@@ -1778,7 +1945,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleToggleNoteAck(n.id)}
-                            className="shrink-0 rounded-md border border-[var(--line)] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                            className="shrink-0 rounded-md border border-[var(--line)] bg-white px-2 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                           >
                             {n.acked ? 'Mở lại' : 'Đã xem'}
                           </button>
@@ -1790,7 +1957,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleAckAllNotes}
-                      className="mt-2 min-h-[34px] rounded-lg border border-[var(--line)] bg-white text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      className="mt-2 min-h-[36px] rounded-lg border border-[var(--line)] bg-white text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                     >
                       Đánh dấu đã xem tất cả
                     </button>
@@ -1845,7 +2012,6 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setDoorsMenuOpen(false);
                 setNotesPopoverOpen(false);
                 setGearOpen((v) => !v);
               }}
@@ -1863,7 +2029,7 @@ export default function App() {
 
             {gearOpen && (
               <div className="absolute top-full right-0 z-50 mt-1.5 w-48 rounded-xl border border-[var(--line)] bg-white p-2.5 shadow-lg">
-                <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+                <div className="mb-1.5 text-xs font-bold tracking-wide text-[var(--mute)] uppercase">
                   Chất lượng đồ họa
                 </div>
                 <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
@@ -1883,6 +2049,7 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
         </div>
       </header>
 
@@ -1993,7 +2160,7 @@ export default function App() {
                   {activeStepTitle}
                 </h2>
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                  className={`rounded-md px-2 py-0.5 text-xs font-bold ${
                     activeIs2D
                       ? 'bg-amber-50 text-amber-800 border border-amber-200'
                       : 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/20'
@@ -2058,7 +2225,7 @@ export default function App() {
                 key={id}
                 type="button"
                 onClick={() => handleStepClick(id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-tight transition-colors ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 px-0.5 text-xs leading-tight transition-colors ${
                   active ? 'font-bold text-[var(--accent)]' : 'font-medium text-[var(--mute)]'
                 }`}
               >

@@ -99,7 +99,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-[var(--ink)]">Cách A – Từ JSON</h3>
-                <p className="text-[11px] text-[var(--mute)]">Kéo thả hoặc dán JSON cả nhà hay từng tầng</p>
+                <p className="text-xs text-[var(--mute)]">Kéo thả hoặc dán JSON cả nhà hay từng tầng</p>
               </div>
             </div>
 
@@ -134,7 +134,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   ? 'Dán JSON cả nhà (schema canho3d/2 hoặc bản cũ canho3d/1)…'
                   : 'Dán JSON 1 tầng ({ id, name, floorHeight, ceil, walls, openings, rooms, items, ... })…'
               }
-              className="w-full flex-1 rounded-lg border border-[var(--line)] bg-white p-2.5 font-mono text-[11px] outline-none focus:border-[var(--accent)]"
+              className="w-full flex-1 rounded-lg border border-[var(--line)] bg-white p-2.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
             />
 
             <input
@@ -199,7 +199,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-[var(--ink)]">Cách B – Từ bản vẽ (ảnh/PDF)</h3>
-                <p className="text-[11px] text-[var(--mute)]">
+                <p className="text-xs text-[var(--mute)]">
                   Thêm lần lượt từng tầng, không ghi đè tầng trước
                 </p>
               </div>
@@ -212,11 +212,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   <PauseCircle className="h-3.5 w-3.5" />
                   B1. AI tự đọc từ ảnh
                 </span>
-                <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mute)]">
+                <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-xs font-semibold text-[var(--mute)]">
                   Tạm treo
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-[var(--mute)]">
+              <p className="mt-1 text-xs text-[var(--mute)]">
                 Tạm hoãn tích hợp API key. Bạn có thể đọc riêng thành JSON rồi nạp ở Cách A hoặc dùng B2/B3 bên dưới.
               </p>
             </div>
@@ -227,7 +227,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <span className="text-xs font-semibold text-[var(--ink)]">B2. Không cần key</span>
                 <button
                   onClick={handleCopyPrompt}
-                  className="flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+                  className="flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
                 >
                   {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                   {copied ? 'Đã sao chép' : 'Sao chép prompt đọc bản vẽ'}
@@ -238,7 +238,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 value={levelJsonB2}
                 onChange={(e) => setLevelJsonB2(e.target.value)}
                 placeholder="Dán JSON tầng vừa nhận từ AI bên ngoài vào đây…"
-                className="w-full rounded-md border border-[var(--line)] bg-[#fafaf7] p-1.5 font-mono text-[10px] outline-none focus:border-[var(--accent)]"
+                className="w-full rounded-md border border-[var(--line)] bg-[#fafaf7] p-2 font-mono text-xs outline-none focus:border-[var(--accent)]"
               />
               <button
                 onClick={() => {
@@ -248,7 +248,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   }
                 }}
                 disabled={!levelJsonB2.trim()}
-                className="w-full rounded-md border border-[var(--line)] bg-white py-1 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
+                className="w-full rounded-md border border-[var(--line)] bg-white py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
               >
                 Thêm tầng từ JSON B2
               </button>
@@ -279,7 +279,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 {selectedFile ? selectedFile.name : 'Chọn ảnh / PDF bản vẽ tầng này'}
               </button>
               <div className="grid grid-cols-3 gap-1.5">
-                <label className="col-span-3 block text-[10px] text-[var(--mute)] sm:col-span-1">
+                <label className="col-span-3 block text-xs text-[var(--mute)] sm:col-span-1">
                   Tên tầng
                   <input
                     type="text"
@@ -288,7 +288,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     className="mt-0.5 w-full rounded-md border border-[var(--line)] px-2 py-1 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </label>
-                <label className="block text-[10px] text-[var(--mute)]">
+                <label className="block text-xs text-[var(--mute)]">
                   Cao tầng (m)
                   <input
                     type="number"
@@ -300,7 +300,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     className="tabular-nums mt-0.5 w-full rounded-md border border-[var(--line)] px-2 py-1 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </label>
-                <label className="block text-[10px] text-[var(--mute)]">
+                <label className="block text-xs text-[var(--mute)]">
                   Cao trần (m)
                   <input
                     type="number"
@@ -313,7 +313,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   />
                 </label>
               </div>
-              <label className="flex items-center gap-2 text-[11px] text-[var(--ink)]">
+              <label className="flex items-center gap-2 text-xs text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={appendFloor}
