@@ -1,6 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
-  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -16,27 +15,30 @@ import {
   RotateCw,
   Square,
   Sun,
+  Video,
   X,
 } from 'lucide-react';
-import { Engine3D, PHOTO_SAMPLES, PLAYBACK_SPEEDS, type PlaybackHudState } from '../core/engine3d';
+import { Engine3D, PLAYBACK_SPEEDS, type PlaybackHudState } from '../core/engine3d';
 import { activeIdx, levelsOf } from '../core/plan';
+import {
+  CanvasVideoRecorder,
+  formatDuration,
+  formatFileSize,
+  type RecordedVideoResult,
+  type RecorderStatus,
+} from '../core/videoRecorder';
 import type {
   AppMode,
   EffectivePalette,
   GraphicsQuality,
   OrbitPreset,
   OrbitView,
-  PhotoCaptureResult,
-  PhotoFormat,
-  PhotoQuality,
   Plan,
   SavedRoute,
   UiPrefs,
 } from '../types/app';
 
 export interface Viewport3DHandle {
-  startPhoto: () => void;
-  stopPhoto: () => void;
   goToRoom: (view: [number, number, number, number] | undefined, lvIdx: number) => void;
   setOrbitPreset: (preset: OrbitPreset) => void;
   startPlayback: (route: SavedRoute) => boolean;
@@ -70,7 +72,6 @@ interface Viewport3DProps {
   onToggleNight: () => void;
   onToggleFold: () => void;
   onToggleSlide: () => void;
-  onPhotoStateChange: (active: boolean) => void;
   onOpenEdit?: () => void;
 }
 
@@ -97,7 +98,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       onToggleNight,
       onToggleFold,
       onToggleSlide,
-      onPhotoStateChange,
       onOpenEdit,
     },
     ref,
@@ -111,14 +111,13 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const mobileTopLeftRef = useRef<HTMLDivElement | null>(null);
     const mobileMapRef = useRef<HTMLDivElement | null>(null);
 
-    const [photoActive, setPhotoActive] = useState(false);
-    const [photoQuality, setPhotoQuality] = useState<PhotoQuality>('good');
-    const [photoStatus, setPhotoStatus] = useState('');
-    const [photoPct, setPhotoPct] = useState(0);
-    const [photoCounts, setPhotoCounts] = useState<[number, number]>([0, PHOTO_SAMPLES.good]);
-    const [photoDone, setPhotoDone] = useState(false);
-    const [photoError, setPhotoError] = useState('');
-    const [shot, setShot] = useState<PhotoCaptureResult | null>(null);
+    const recorderRef = useRef<CanvasVideoRecorder | null>(null);
+    const prevVideoUrlRef = useRef<string | null>(null);
+    const [recStatus, setRecStatus] = useState<RecorderStatus>('idle');
+    const [recElapsedMs, setRecElapsedMs] = useState(0);
+    const [recStopping, setRecStopping] = useState(false);
+    const [recError, setRecError] = useState('');
+    const [videoResult, setVideoResult] = useState<RecordedVideoResult | null>(null);
     const [contextLost, setContextLost] = useState(false);
     const [webglError, setWebglError] = useState('');
     const [retryTick, setRetryTick] = useState(0);
@@ -150,7 +149,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           {
             onWalkLevelChange,
             onPlaybackStateChange: (state) => setPlaybackHud(state),
-            onContextLost: () => setContextLost(true),
+            onContextLost: () => {
+              setContextLost(true);
+              if (recorderRef.current?.getStatus() === 'recording') {
+                if (recorderRef.current.pause()) {
+                  setRecStatus('paused');
+                  setRecElapsedMs(recorderRef.current.getElapsedMs());
+                }
+              }
+            },
             onContextRestored: () => setContextLost(false),
           },
         );
@@ -235,7 +242,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     // Keep minimap canvas reference synced
     useEffect(() => {
       engineRef.current?.setMinimapCanvas(miniRef.current);
-    }, [mode, photoActive, playbackHud.active, mobileMapOpen]);
+    }, [mode, playbackHud.active, mobileMapOpen]);
 
     // Close popovers (doors, mobile dropdowns, mobile minimap) on outside click or Escape
     useEffect(() => {
@@ -273,12 +280,50 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       };
     }, [doorsOpen, mobileViewMenuOpen, mobilePresetMenuOpen, mobileMapOpen]);
 
-    // Stop playback automatically when leaving walk mode
+    // Stop playback and pause active recording when leaving 3D view
     useEffect(() => {
       if (mode !== 'walk') {
         engineRef.current?.stopPlayback();
       }
+      if ((mode === 'edit' || mode === 'route') && recorderRef.current?.getStatus() === 'recording') {
+        if (recorderRef.current.pause()) {
+          setRecStatus('paused');
+          setRecElapsedMs(recorderRef.current.getElapsedMs());
+        }
+      }
     }, [mode]);
+
+    // Update live recording duration timer while actively recording
+    useEffect(() => {
+      if (recStatus !== 'recording') return;
+      const id = window.setInterval(() => {
+        if (recorderRef.current) {
+          setRecElapsedMs(recorderRef.current.getElapsedMs());
+        }
+      }, 200);
+      return () => window.clearInterval(id);
+    }, [recStatus]);
+
+    // Revoke previous object URL when video result changes
+    useEffect(() => {
+      const prev = prevVideoUrlRef.current;
+      prevVideoUrlRef.current = videoResult?.url ?? null;
+      if (prev && prev !== videoResult?.url) {
+        URL.revokeObjectURL(prev);
+      }
+    }, [videoResult]);
+
+    // Clean up recorder and object URL on unmount
+    useEffect(() => {
+      return () => {
+        recorderRef.current?.dispose();
+        recorderRef.current = null;
+        if (prevVideoUrlRef.current) {
+          URL.revokeObjectURL(prevVideoUrlRef.current);
+          prevVideoUrlRef.current = null;
+        }
+      };
+    }, []);
 
     // Sync config changes into engine, rebuilding 3D scene only when geometry/material state changed
     useEffect(() => {
@@ -319,68 +364,70 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       }
     }, [plan, palette, ui, mode, night, graphics, foldOpen, slideOpen, walkLevel, orbitView, resetOverviewSignal]);
 
-    const startPhoto = () => {
-      const engine = engineRef.current;
-      if (!engine || photoActive) return;
-      const target = PHOTO_SAMPLES[photoQuality];
-      setPhotoActive(true);
-      setPhotoError('');
-      setPhotoPct(0);
-      setPhotoCounts([0, target]);
-      setPhotoDone(false);
-      setPhotoStatus('Đang chuẩn bị…');
-      onPhotoStateChange(true);
-      engine.startPhoto(
-        {
-          onStatus: (text, pct, samples, tgt, done) => {
-            setPhotoStatus(text);
-            setPhotoPct(pct);
-            setPhotoCounts([samples, tgt]);
-            setPhotoDone(done);
-          },
-          onError: (err) => {
-            setPhotoError(err);
-            setPhotoActive(false);
-            setPhotoDone(false);
-            onPhotoStateChange(false);
-          },
-        },
-        photoQuality,
-      );
+    const getRecorder = () => {
+      if (!recorderRef.current) {
+        recorderRef.current = new CanvasVideoRecorder();
+      }
+      return recorderRef.current;
     };
 
-    const handleQualityChange = (q: PhotoQuality) => {
-      setPhotoQuality(q);
-      if (photoActive) {
-        engineRef.current?.setPhotoQuality(q);
-        const tgt = PHOTO_SAMPLES[q];
-        setPhotoCounts(([cur]) => {
-          const nextPct = cur >= tgt ? 100 : Math.min(99, Math.round((cur / tgt) * 100));
-          setPhotoPct(nextPct);
-          setPhotoDone(cur >= tgt);
-          return [cur, tgt];
-        });
+    const startRecording = () => {
+      const cv = canvasRef.current;
+      if (!cv || contextLost || webglError || recStopping) return;
+      setRecError('');
+      setVideoResult(null);
+      const res = getRecorder().start(cv, 30);
+      if (!res.ok) {
+        setRecError(res.error);
+        setRecStatus('idle');
+        setRecElapsedMs(0);
+        return;
+      }
+      setRecStatus('recording');
+      setRecElapsedMs(0);
+    };
+
+    const pauseRecording = () => {
+      const rec = recorderRef.current;
+      if (!rec) return;
+      if (rec.pause()) {
+        setRecStatus('paused');
+        setRecElapsedMs(rec.getElapsedMs());
       }
     };
 
-    const stopPhoto = () => {
-      engineRef.current?.stopPhoto();
-      setPhotoActive(false);
-      setShot(null);
-      setPhotoStatus('');
-      setPhotoPct(0);
-      setPhotoDone(false);
-      onPhotoStateChange(false);
+    const resumeRecording = () => {
+      const rec = recorderRef.current;
+      if (!rec) return;
+      if (rec.resume()) {
+        setRecStatus('recording');
+        setRecElapsedMs(rec.getElapsedMs());
+      }
     };
 
-    const capturePhoto = (format: PhotoFormat = 'jpeg') => {
-      const res = engineRef.current?.capturePhoto(format);
-      if (res) setShot(res);
+    const stopRecording = async () => {
+      const rec = recorderRef.current;
+      if (!rec || recStopping) return;
+      setRecStopping(true);
+      try {
+        const result = await rec.stop();
+        setRecStatus('idle');
+        setRecElapsedMs(0);
+        if (result) {
+          setVideoResult(result);
+        } else {
+          setRecError('Chưa có dữ liệu video được ghi lại. Hãy quay ít nhất 1 giây rồi bấm Kết thúc.');
+        }
+      } finally {
+        setRecStopping(false);
+      }
+    };
+
+    const closeVideoModal = () => {
+      setVideoResult(null);
     };
 
     useImperativeHandle(ref, () => ({
-      startPhoto,
-      stopPhoto,
       goToRoom: (view, lvIdx) => {
         engineRef.current?.goTo(view, lvIdx);
       },
@@ -433,7 +480,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         <canvas key={retryTick} ref={canvasRef} className="block h-full w-full touch-none" />
 
         {/* Empty plan hint when user opens a blank project with no walls */}
-        {!photoActive && !hasAnyWalls && !contextLost && !webglError && (
+        {!hasAnyWalls && !contextLost && !webglError && (
           <div className="pointer-events-none absolute inset-x-4 top-1/2 z-10 flex -translate-y-1/2 justify-center">
             <div className="pointer-events-auto flex max-w-xs flex-col items-center gap-2 rounded-2xl border border-[var(--line)] bg-white/95 px-4 py-3 text-center shadow-sm backdrop-blur-sm">
               <p className="text-xs font-medium text-[var(--ink)]">
@@ -487,8 +534,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         )}
 
         {/* Mobile Top-Left: 2 compact dropdown buttons on 1 horizontal row so 3D house stays clear */}
-        {!photoActive && (
-          <div
+        <div
             ref={mobileTopLeftRef}
             className="pointer-events-none absolute top-2 left-2 z-20 flex items-start gap-1.5 md:hidden"
           >
@@ -591,11 +637,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               </div>
             )}
           </div>
-        )}
 
         {/* Desktop Top-left Always-Open View Stack + Vertical Orbit Camera Column beside it */}
-        {!photoActive && (
-          <div className="pointer-events-none absolute top-3 left-3 z-10 hidden items-start gap-1.5 md:flex">
+        <div className="pointer-events-none absolute top-3 left-3 z-10 hidden items-start gap-1.5 md:flex">
             <div className="pointer-events-auto flex w-fit flex-col gap-0.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/92 p-1 shadow-sm backdrop-blur-sm">
               <button
                 type="button"
@@ -661,11 +705,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               </div>
             )}
           </div>
-        )}
 
         {/* Top-right (mobile only — desktop keeps these in the top bar so nothing clips against the drawer arrow) */}
-        {!photoActive && (
-          <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-col items-end gap-1.5 md:hidden">
+        <div className="pointer-events-none absolute top-2 right-2 z-10 flex flex-col items-end gap-1.5 md:hidden">
             <button
               type="button"
               onClick={() => onSwitchMode(mode === 'walk' ? 'orbit' : 'walk')}
@@ -693,18 +735,6 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   <Sun className="h-4 w-4 text-amber-500" />
                 )}
               </button>
-
-              {mode === 'walk' && (
-                <button
-                  type="button"
-                  onClick={startPhoto}
-                  title="Chụp ảnh chân thực góc đang xem"
-                  aria-label="Chụp ảnh"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 text-[var(--ink)] shadow-xs backdrop-blur-sm transition-colors hover:border-[var(--accent)]"
-                >
-                  <Camera className="h-4 w-4 text-[var(--accent)]" />
-                </button>
-              )}
 
               <div ref={doorsRef} className="relative">
                 <button
@@ -743,17 +773,16 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
               </div>
             </div>
           </div>
-        )}
 
         {/* Subtle desktop hint */}
-        {!photoActive && mode === 'walk' && !playbackHud.active && !drawerOpen && (
+        {mode === 'walk' && !playbackHud.active && !drawerOpen && (
           <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1 text-[11px] text-[var(--mute)] shadow-xs xl:block">
             Arrow ↑/↓ đi · Arrow ←/→ xoay · WASD đi ngang · Kéo nhìn quanh
           </div>
         )}
 
         {/* Minimap: collapsed into a compact toggle button on mobile; always visible large on desktop */}
-        {!photoActive && !playbackHud.active && (
+        {!playbackHud.active && (
           <div
             ref={mobileMapRef}
             className={`pointer-events-none absolute bottom-2 left-2 z-20 ${hideBottomMobile} flex-col items-start gap-1.5 md:z-10 md:bottom-3 md:left-3`}
@@ -798,7 +827,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         )}
 
         {/* Route Playback Control Bar */}
-        {!photoActive && mode === 'walk' && playbackHud.active && (
+        {mode === 'walk' && playbackHud.active && (
           <div className="absolute right-2 bottom-2 left-2 z-20 mx-auto flex max-w-xl flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2.5 shadow-md md:right-3 md:bottom-3 md:left-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -876,7 +905,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         )}
 
         {/* Interactive Walk Navigation Pad (compact & collapsible; Ẩn phím button kept beside pad) */}
-        {!photoActive && mode === 'walk' && !playbackHud.active && (
+        {mode === 'walk' && !playbackHud.active && (
           <div
             className={`absolute right-2 bottom-2 z-10 ${hideBottomMobile} flex-col items-end gap-1.5 md:right-3 md:bottom-3`}
           >
@@ -945,134 +974,150 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Photo Mode Error Toast */}
-        {photoError && !photoActive && (
-          <div className="absolute bottom-4 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 items-center gap-3 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-xs text-[#b42318] shadow-md">
-            <span>{photoError}</span>
-            <button onClick={() => setPhotoError('')} className="font-semibold">
+        {/* Option C: Floating Video Recorder Control (right edge, vertically centered, well separated from all other clusters) */}
+        {!contextLost && !webglError && !videoResult && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className={`absolute right-2.5 top-1/2 -translate-y-1/2 flex-col items-end gap-1.5 md:right-4 ${
+              recStatus !== 'idle' ? 'z-[35] flex' : mobileSheetOpen ? 'z-20 hidden md:flex' : 'z-20 flex'
+            }`}
+          >
+            {recStatus === 'idle' ? (
+              <button
+                type="button"
+                onClick={startRecording}
+                title="Quay video 3D (chỉ ghi khung nhà, không dính giao diện)"
+                aria-label="Bắt đầu quay video 3D"
+                className="flex min-h-[46px] min-w-[46px] items-center gap-1.5 rounded-2xl border border-[var(--line)] bg-white/92 px-3 py-2 text-xs font-semibold text-[var(--ink)] shadow-md backdrop-blur-md transition-colors hover:border-red-300 hover:bg-white active:scale-[0.98]"
+              >
+                <span className="h-3 w-3 shrink-0 rounded-full bg-red-600 shadow-[0_0_0_3px_rgba(220,38,38,0.16)]" />
+                <span>Quay</span>
+              </button>
+            ) : (
+              <div className="flex flex-col items-stretch gap-1.5 rounded-2xl border border-[var(--line)] bg-white/94 p-2 shadow-lg backdrop-blur-md">
+                <div
+                  className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold tabular-nums ${
+                    recStatus === 'recording'
+                      ? 'bg-red-50 text-red-700'
+                      : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      recStatus === 'recording' ? 'animate-pulse bg-red-600' : 'bg-amber-500'
+                    }`}
+                  />
+                  <span>{formatDuration(recElapsedMs)}</span>
+                </div>
+
+                {recStatus === 'recording' ? (
+                  <button
+                    type="button"
+                    onClick={pauseRecording}
+                    title="Tạm dừng quay (bấm Quay tiếp để nối chung vào 1 video)"
+                    aria-label="Tạm dừng quay"
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                  >
+                    <Pause className="h-3.5 w-3.5 shrink-0" />
+                    <span>Tạm dừng</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={resumeRecording}
+                    title="Quay tiếp và nối chung vào cùng video"
+                    aria-label="Quay tiếp"
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-red-700"
+                  >
+                    <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
+                    <span>Quay tiếp</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={recStopping}
+                  onClick={stopRecording}
+                  title="Kết thúc quay và xem trước video"
+                  aria-label="Kết thúc quay"
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[#1f2428] px-3 text-xs font-semibold text-white transition-colors hover:bg-black disabled:opacity-50"
+                >
+                  <Square className="h-3 w-3 shrink-0 fill-current" />
+                  <span>{recStopping ? 'Đang lưu…' : 'Kết thúc'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Video Recorder Error Toast */}
+        {recError && (
+          <div className="absolute bottom-4 left-1/2 z-30 flex max-w-[92%] -translate-x-1/2 items-center gap-3 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-xs text-[#b42318] shadow-md">
+            <span>{recError}</span>
+            <button
+              type="button"
+              onClick={() => setRecError('')}
+              className="shrink-0 font-semibold"
+            >
               Đóng
             </button>
           </div>
         )}
 
-        {/* Photo Mode Progress Bar */}
-        {photoActive && (
-          <div className="absolute right-2.5 bottom-3 left-2.5 z-20 mx-auto flex max-w-xl flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-3 shadow-md sm:left-1/2 sm:right-auto sm:w-auto sm:-translate-x-1/2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Camera className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="tabular-nums text-xs font-semibold text-[var(--ink)]">
-                  {photoStatus}
-                </span>
-                <span className="tabular-nums text-[11px] text-[var(--mute)]">
-                  ({photoCounts[0]}/{photoCounts[1]} mẫu)
-                </span>
-              </div>
-              <div className="flex items-center gap-1 rounded-lg bg-[var(--surface-muted)] p-0.5">
-                {(
-                  [
-                    ['fast', 'Nhanh'],
-                    ['good', 'Đẹp'],
-                    ['best', 'Rất đẹp'],
-                  ] as [PhotoQuality, string][]
-                ).map(([q, lbl]) => (
-                  <button
-                    key={q}
-                    onClick={() => handleQualityChange(q)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                      photoQuality === q
-                        ? 'bg-white text-[var(--ink)] shadow-xs'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                    }`}
-                    title={`${PHOTO_SAMPLES[q]} mẫu`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]">
-              <div
-                className="h-full bg-[var(--accent)] transition-all duration-150"
-                style={{ width: `${Math.min(100, photoPct)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                onClick={() => capturePhoto('jpeg')}
-                disabled={photoCounts[0] < 1}
-                className="rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:opacity-45"
-              >
-                {photoDone ? 'Lưu ảnh' : 'Lưu tạm'}
-              </button>
-              <button
-                onClick={stopPhoto}
-                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
-              >
-                Quay lại
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Captured Photo Modal */}
-        {shot && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-4">
-            <div className="flex max-h-[90%] w-full max-w-4xl flex-col gap-3 rounded-2xl border border-[var(--line)] bg-white p-4 shadow-xl">
+        {/* Recorded Video Preview & Download Modal */}
+        {videoResult && (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+            <div className="flex max-h-[92%] w-full max-w-3xl flex-col gap-3 rounded-2xl border border-[var(--line)] bg-white p-4 shadow-xl">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-baseline gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Video className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                   <h4 className="font-display text-sm font-semibold text-[var(--ink)]">
-                    Ảnh chân thực của góc đang xem
+                    Video 3D đã quay
                   </h4>
                   <span className="tabular-nums text-[11px] text-[var(--mute)]">
-                    {shot.width}×{shot.height} px · {shot.format.toUpperCase()}
+                    {formatDuration(videoResult.durationMs)} · {formatFileSize(videoResult.sizeBytes)} ·{' '}
+                    {videoResult.ext.toUpperCase()}
                   </span>
                 </div>
                 <button
-                  onClick={() => setShot(null)}
+                  type="button"
+                  onClick={closeVideoModal}
+                  aria-label="Đóng xem trước video"
                   className="rounded-lg p-1 text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <img
-                src={shot.url}
-                alt="Ảnh chân thực của góc đang xem"
-                className="min-h-0 flex-1 rounded-lg bg-[#f3f1ed] object-contain"
+              <video
+                controls
+                playsInline
+                autoPlay
+                muted
+                loop
+                src={videoResult.url}
+                className="min-h-0 max-h-[58vh] w-full flex-1 rounded-lg bg-black object-contain"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--mute)]">
-                <span>Bấm chuột phải (hoặc giữ ngón tay) lên ảnh, hoặc bấm tải xuống (tối đa 1920 px).</span>
+                <span>Chỉ ghi hình khung 3D — không dính giao diện điều khiển.</span>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() => {
-                      const jpg = shot.format === 'jpeg' ? shot : engineRef.current?.capturePhoto('jpeg');
-                      if (!jpg) return;
-                      setShot(jpg);
-                      const a = document.createElement('a');
-                      a.href = jpg.url;
-                      a.download = 'can-ho-3d.jpg';
-                      a.click();
-                    }}
+                  <a
+                    href={videoResult.url}
+                    download={`can-ho-3d.${videoResult.ext}`}
                     className="flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
                   >
-                    <Download className="h-3.5 w-3.5" /> Tải JPG
-                  </button>
+                    <Download className="h-3.5 w-3.5" /> Tải video
+                  </a>
                   <button
-                    onClick={() => {
-                      const png = shot.format === 'png' ? shot : engineRef.current?.capturePhoto('png');
-                      if (!png) return;
-                      setShot(png);
-                      const a = document.createElement('a');
-                      a.href = png.url;
-                      a.download = 'can-ho-3d.png';
-                      a.click();
-                    }}
+                    type="button"
+                    onClick={startRecording}
                     className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                   >
-                    <Download className="h-3.5 w-3.5" /> Tải PNG
+                    <Video className="h-3.5 w-3.5 text-red-600" /> Quay mới
                   </button>
                   <button
-                    onClick={() => setShot(null)}
+                    type="button"
+                    onClick={closeVideoModal}
                     className="rounded-lg border border-[var(--line)] px-3 py-1.5 font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
                   >
                     Đóng

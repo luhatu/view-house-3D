@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  Camera,
   ChevronLeft,
   ChevronRight,
   DoorOpen,
@@ -292,7 +291,6 @@ export default function App() {
   const [walkLevel, setWalkLevel] = useState(0);
   const [orbitView, setOrbitView] = useState<OrbitView>('all');
   const [resetOverviewSignal, setResetOverviewSignal] = useState(0);
-  const [photoActive, setPhotoActive] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -716,7 +714,6 @@ export default function App() {
     setGearOpen(false);
     setDoorsMenuOpen(false);
     setNotesPopoverOpen(false);
-    if (photoActive) viewportRef.current?.stopPhoto();
     if (m !== 'walk') viewportRef.current?.stopPlayback();
     setMode(m);
     if (m === 'route') {
@@ -753,34 +750,17 @@ export default function App() {
     }
 
     if (step === 'edit') {
-      if (photoActive) viewportRef.current?.stopPhoto();
       viewportRef.current?.stopPlayback();
       setEditSubMode('plan');
       setMode('edit');
       setResetViewSignal((n) => n + 1);
     } else if (step === 'route') {
-      if (photoActive) viewportRef.current?.stopPhoto();
       viewportRef.current?.stopPlayback();
       setRouteDrawMode('tap');
       setRouteLvIdx(walkLevel);
       setMode('route');
     } else if (mode === 'edit' || mode === 'route') {
       setMode('orbit');
-    }
-  };
-
-  const handleTopPhotoClick = () => {
-    setGearOpen(false);
-    setDoorsMenuOpen(false);
-    setNotesPopoverOpen(false);
-    if (mode === 'walk') {
-      viewportRef.current?.startPhoto();
-    } else {
-      setMode('walk');
-      setDrawerOpen(false);
-      setMobileSheetOpen(false);
-      setActiveStep(null);
-      showToast('Đã chuyển sang Đi bộ — chọn góc rồi bấm Chụp ảnh');
     }
   };
 
@@ -1530,12 +1510,12 @@ export default function App() {
     ) : activeStep === 'export' ? (
       <ExportPanel
         planName={plan.name || 'Căn hộ & Nhà 3D'}
-        onGoToPhotoAngle={() => {
+        onGoToVideo={() => {
           setMode('walk');
           setActiveStep(null);
           setDrawerOpen(false);
           setMobileSheetOpen(false);
-          showToast('Đã chuyển sang Đi bộ — chọn góc rồi bấm Chụp ảnh');
+          showToast('Đã chuyển sang Đi bộ — bấm nút Quay bên phải để bắt đầu quay');
         }}
         onDownloadJson={handleDownloadJson}
       />
@@ -1547,7 +1527,7 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Top Bar: Left = Project name + 5 tabs | Right = Đi bộ · Chụp ảnh · Cửa · Ngày/Đêm · Lưu ý (! popover) · Hoàn tác · Lưu · Gear */}
+      {/* Top Bar: Left = Project name + 5 tabs | Right = Đi bộ · Cửa · Ngày/Đêm · Lưu ý (! popover) · Hoàn tác · Lưu · Gear */}
       <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-white px-2.5 sm:h-13 sm:gap-2.5 sm:px-3.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5 md:flex-none lg:gap-3.5">
           <span
@@ -1585,13 +1565,11 @@ export default function App() {
         {/* Right Actions */}
         <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5">
           {/* Desktop quick tools (moved from 3D viewport to prevent arrow clipping) */}
-          {!photoActive && (
-            <div className="hidden items-center gap-1 pr-1 md:flex md:border-r md:border-[var(--line)] md:pr-2">
+          <div className="hidden items-center gap-1 pr-1 md:flex md:border-r md:border-[var(--line)] md:pr-2">
               <button
                 type="button"
                 onClick={() => {
                   const next: AppMode = mode === 'walk' ? 'orbit' : 'walk';
-                  if (photoActive) viewportRef.current?.stopPhoto();
                   setMode(next);
                   if (next === 'walk' && (activeStep === 'edit' || activeStep === 'route')) {
                     setActiveStep(null);
@@ -1608,17 +1586,6 @@ export default function App() {
               >
                 <Footprints className="h-3.5 w-3.5" />
                 <span className="hidden lg:inline">Đi bộ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleTopPhotoClick}
-                title="Chụp ảnh chân thực góc đang xem"
-                aria-label="Chụp ảnh"
-                className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--line)] bg-white px-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
-              >
-                <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span className="hidden xl:inline">Chụp ảnh</span>
               </button>
 
               <div ref={doorsMenuRef} className="relative">
@@ -1676,7 +1643,6 @@ export default function App() {
                 )}
               </button>
             </div>
-          )}
 
           {/* Inline Notes Popover Button (replaces Notes card inside Xem) */}
           {unifiedNotes.length > 0 && (
@@ -1855,7 +1821,7 @@ export default function App() {
         {/* Viewport container shrinks cleanly when desktop drawer is open so renderer auto-resizes to full visible width */}
         <div
           className={`h-full w-full transition-[padding] duration-150 ${
-            !photoActive && drawerOpen ? 'md:pr-[304px]' : ''
+            drawerOpen ? 'md:pr-[304px]' : ''
           }`}
         >
           <Viewport3D
@@ -1880,7 +1846,6 @@ export default function App() {
             onToggleNight={() => setNight((v) => !v)}
             onToggleFold={() => setFoldOpen((v) => !v)}
             onToggleSlide={() => setSlideOpen((v) => !v)}
-            onPhotoStateChange={setPhotoActive}
             onOpenEdit={() => handleStepClick('edit')}
           />
 
@@ -1924,8 +1889,7 @@ export default function App() {
         </div>
 
         {/* Single Desktop Right Inspector Drawer + edge arrow toggle neatly below top bar */}
-        {!photoActive && (
-          <div
+        <div
             className={`absolute top-0 right-0 bottom-0 z-20 hidden transition-transform duration-150 md:flex ${
               drawerOpen ? 'translate-x-0' : 'translate-x-[304px]'
             }`}
@@ -1970,10 +1934,9 @@ export default function App() {
               </div>
             </aside>
           </div>
-        )}
 
         {/* Mobile Bottom Sheet (fixed expanded for Project/Style/Export, compact for Route — close button returns to 3D from Route) */}
-        {!photoActive && mobileSheetOpen && (
+        {mobileSheetOpen && (
           <aside
             className={`absolute right-0 bottom-0 left-0 z-30 flex flex-col rounded-t-2xl border-t border-[var(--line)] bg-[var(--panel)] shadow-[0_-8px_28px_rgba(0,0,0,0.12)] md:hidden ${
               activeStep === 'project' || activeStep === 'style' || activeStep === 'export'
@@ -2026,8 +1989,7 @@ export default function App() {
       </main>
 
       {/* Mobile 5-step Bottom Navigation Bar */}
-      {!photoActive && (
-        <nav
+      <nav
           aria-label="Điều hướng chính"
           className="z-30 grid h-14 shrink-0 grid-cols-5 border-t border-[var(--line)] bg-white md:hidden"
         >
@@ -2048,7 +2010,6 @@ export default function App() {
             );
           })}
         </nav>
-      )}
 
       <ImportModal
         open={importModalOpen}
