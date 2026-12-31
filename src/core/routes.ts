@@ -1022,22 +1022,65 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     }
     const fy = levelFloorY(a.lvIdx, plan);
     const len = Math.hypot(b.x - a.x, b.z - a.z);
-    const isStationaryPan = len < 0.05 && Boolean(a.lookAt && b.lookAt);
-    const n = isStationaryPan ? 8 : Math.max(1, Math.ceil(len / 0.18));
+    let aLookEff = a.lookAt;
+    if (!aLookEff && b.lookAt && len < 0.05 && rawPts.length >= 2) {
+      const pPrev = rawPts[rawPts.length - 2];
+      const pLast = rawPts[rawPts.length - 1];
+      let hdx = pLast.x - pPrev.x;
+      let hdz = pLast.z - pPrev.z;
+      const hLen = Math.hypot(hdx, hdz);
+      if (hLen < 0.04 && pPrev.lookAt) {
+        hdx = pPrev.lookAt[0] - pLast.x;
+        hdz = pPrev.lookAt[2] - pLast.z;
+      }
+      const nLen = Math.hypot(hdx, hdz);
+      if (nLen > 0.04) {
+        aLookEff = [
+          a.x + (hdx / nLen) * 2.2,
+          b.lookAt[1],
+          a.z + (hdz / nLen) * 2.2,
+        ];
+      }
+    }
+    const isStationaryPan = len < 0.05 && Boolean(aLookEff && b.lookAt);
+    const n = isStationaryPan ? 10 : Math.max(1, Math.ceil(len / 0.18));
     const aSp = a.speedScale ?? 1;
     const bSp = b.speedScale ?? 1;
+    const panY0 =
+      isStationaryPan && aLookEff
+        ? Math.atan2(-(aLookEff[0] - a.x), -(aLookEff[2] - a.z))
+        : 0;
+    const panY1 =
+      isStationaryPan && b.lookAt
+        ? Math.atan2(-(b.lookAt[0] - a.x), -(b.lookAt[2] - a.z))
+        : 0;
+    const panDy = isStationaryPan
+      ? Math.atan2(Math.sin(panY1 - panY0), Math.cos(panY1 - panY0))
+      : 0;
+    const panR0 =
+      isStationaryPan && aLookEff ? Math.hypot(aLookEff[0] - a.x, aLookEff[2] - a.z) : 0;
+    const panR1 =
+      isStationaryPan && b.lookAt ? Math.hypot(b.lookAt[0] - a.x, b.lookAt[2] - a.z) : 0;
     for (let k = 0; k <= n; k++) {
       const t = k / n;
       const eT = isStationaryPan ? t * t * (3 - 2 * t) : t;
       let lookAt: [number, number, number] | undefined;
-      if (a.lookAt && b.lookAt) {
+      if (isStationaryPan && aLookEff && b.lookAt) {
+        const y = panY0 + panDy * eT;
+        const rad = Math.max(0.5, panR0 + (panR1 - panR0) * eT);
         lookAt = [
-          a.lookAt[0] + (b.lookAt[0] - a.lookAt[0]) * eT,
-          a.lookAt[1] + (b.lookAt[1] - a.lookAt[1]) * eT,
-          a.lookAt[2] + (b.lookAt[2] - a.lookAt[2]) * eT,
+          a.x - Math.sin(y) * rad,
+          aLookEff[1] + (b.lookAt[1] - aLookEff[1]) * eT,
+          a.z - Math.cos(y) * rad,
         ];
-      } else if (a.lookAt && k < n) {
-        lookAt = a.lookAt;
+      } else if (aLookEff && b.lookAt) {
+        lookAt = [
+          aLookEff[0] + (b.lookAt[0] - aLookEff[0]) * eT,
+          aLookEff[1] + (b.lookAt[1] - aLookEff[1]) * eT,
+          aLookEff[2] + (b.lookAt[2] - aLookEff[2]) * eT,
+        ];
+      } else if (aLookEff && k < n) {
+        lookAt = aLookEff;
       } else if (b.lookAt && k > 0) {
         lookAt = b.lookAt;
       }
@@ -1625,8 +1668,15 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     const w = room.x1 - room.x0;
     const d = room.z1 - room.z0;
     const rUse = useOf(room);
-    const isWc = rUse === 'wc';
-    const isCompact = isWc || (room.floor !== 'out' && (area <= 5.8 || Math.min(w, d) <= 2.05));
+    const isWc = rUse === 'wc' || /\b(wc|toilet|vệ sinh|nhà tắm|phòng tắm)\b/i.test(room.name);
+    // Never treat hallways, stair landings, stairwells, balconies, or open-plan living/dining/kitchen as enclosed compact rooms to peek into
+    const isTransitOrOpen =
+      room.floor === 'out' ||
+      rUse === 'hall' ||
+      rUse === 'entry' ||
+      rUse === 'balcony' ||
+      /\b(hành lang|sảnh|cầu thang|thang|tum|phòng ăn|ăn|khách|bếp)\b/i.test(room.name);
+    const isCompact = isWc || (!isTransitOrOpen && area <= 5.5);
     if (!isCompact) return undefined;
 
     const rcx = (room.x0 + room.x1) / 2;
@@ -1634,15 +1684,35 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     const passable = lv.openings.filter(
       (o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold',
     );
-    let bestDoor: { ox: number; oz: number; ix: number; iz: number; depth: number } | null = null;
-    let bestDist = Infinity;
+    const primaryGrid = grids[lvIdx];
+    const isFree = (x: number, z: number, clr = OBSTACLE_CLR): boolean => {
+      const g = clr === OBSTACLE_CLR ? primaryGrid : buildWalkGrid(lvIdx, plan, GRID_RES, clr);
+      const c = Math.floor((x - g.x0) / g.res);
+      const r = Math.floor((z - g.z0) / g.res);
+      return c >= 0 && r >= 0 && c < g.cols && r < g.rows && !g.blocked[r * g.cols + c];
+    };
+    const roomAt = (x: number, z: number) =>
+      lv.rooms.find(
+        (rm) => rm !== room && x >= rm.x0 && x <= rm.x1 && z >= rm.z0 && z <= rm.z1,
+      );
+
+    let bestDoor: {
+      ox: number;
+      oz: number;
+      ix: number;
+      iz: number;
+      depth: number;
+      outside: [number, number];
+      score: number;
+    } | null = null;
+
     for (const o of passable) {
       const ox = (o.x0 + o.x1) / 2;
       const oz = (o.z0 + o.z1) / 2;
       const dx = ox - Math.max(room.x0, Math.min(ox, room.x1));
       const dz = oz - Math.max(room.z0, Math.min(oz, room.z1));
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.42 || dist >= bestDist) continue;
+      if (dist > 0.42) continue;
       // Inward normal pointing from door edge into the room
       const dLeft = Math.abs(ox - room.x0);
       const dRight = Math.abs(ox - room.x1);
@@ -1656,44 +1726,59 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       else if (m === dRight) { ix = -1; depth = w; }
       else if (m === dTop) { iz = 1; depth = d; }
       else { iz = -1; depth = d; }
-      bestDist = dist;
-      bestDoor = { ox, oz, ix, iz, depth };
+
+      // Probe immediately outside the door to verify we are stepping into a larger/circulation space, never into another WC or smaller room
+      const adj = roomAt(ox - ix * 0.45, oz - iz * 0.45);
+      if (adj) {
+        const adjUse = useOf(adj);
+        const adjArea = (adj.x1 - adj.x0) * (adj.z1 - adj.z0);
+        const adjIsWc = adjUse === 'wc' || /\b(wc|toilet|vệ sinh|nhà tắm|phòng tắm)\b/i.test(adj.name);
+        if (adjIsWc) continue;
+        if (adjUse !== 'hall' && adjUse !== 'entry' && adjArea < area * 0.85) continue;
+      }
+
+      // Compute safe outside establishing viewpoint ~0.9–1.4 m back from the doorway, staying inside the adjacent room
+      let outside: [number, number] | null = null;
+      const tryOffsets = (offs: number[], clr: number) => {
+        for (const off of offs) {
+          const tx = ox - ix * off;
+          const tz = oz - iz * off;
+          if (adj) {
+            // Keep outside point strictly inside adj room with margin from its far wall so we never back into an opposite door
+            const margin = 0.22;
+            if (
+              tx < adj.x0 + margin ||
+              tx > adj.x1 - margin ||
+              tz < adj.z0 + margin ||
+              tz > adj.z1 - margin
+            ) {
+              continue;
+            }
+          }
+          if (isFree(tx, tz, clr) && !segmentBlocked(lvIdx, plan, tx, tz, ox, oz, clr)) {
+            outside = [+tx.toFixed(2), +tz.toFixed(2)];
+            return;
+          }
+        }
+      };
+      tryOffsets([1.35, 1.12, 0.92, 0.74, 0.58], OBSTACLE_CLR);
+      if (!outside) tryOffsets([1.05, 0.85, 0.65, 0.5], 0.14);
+      if (!outside) continue;
+
+      const adjBonus =
+        adj && (useOf(adj) === 'hall' || useOf(adj) === 'entry')
+          ? 2
+          : adj
+            ? 1
+            : 0;
+      const score = adjBonus * 10 - dist * 4;
+      if (!bestDoor || score > bestDoor.score) {
+        bestDoor = { ox, oz, ix, iz, depth, outside, score };
+      }
     }
     if (!bestDoor) return undefined;
 
-    const { ox, oz, ix, iz, depth } = bestDoor;
-    const primaryGrid = grids[lvIdx];
-    const isFree = (x: number, z: number, clr = OBSTACLE_CLR): boolean => {
-      const g = clr === OBSTACLE_CLR ? primaryGrid : buildWalkGrid(lvIdx, plan, GRID_RES, clr);
-      const c = Math.floor((x - g.x0) / g.res);
-      const r = Math.floor((z - g.z0) / g.res);
-      return c >= 0 && r >= 0 && c < g.cols && r < g.rows && !g.blocked[r * g.cols + c];
-    };
-
-    // Outside establishing viewpoint ~1.0–1.4 m back from the doorway so full room frame is visible before entering
-    let outside: [number, number] | null = null;
-    for (const off of [1.4, 1.18, 0.96, 0.78, 0.62]) {
-      const tx = ox - ix * off;
-      const tz = oz - iz * off;
-      if (
-        isFree(tx, tz, OBSTACLE_CLR) &&
-        !segmentBlocked(lvIdx, plan, tx, tz, ox, oz, OBSTACLE_CLR)
-      ) {
-        outside = [+tx.toFixed(2), +tz.toFixed(2)];
-        break;
-      }
-    }
-    if (!outside) {
-      for (const off of [1.05, 0.85, 0.65]) {
-        const tx = ox - ix * off;
-        const tz = oz - iz * off;
-        if (isFree(tx, tz, 0.14) && !segmentBlocked(lvIdx, plan, tx, tz, ox, oz, 0.14)) {
-          outside = [+tx.toFixed(2), +tz.toFixed(2)];
-          break;
-        }
-      }
-    }
-    if (!outside) return undefined;
+    const { ox, oz, ix, iz, depth, outside } = bestDoor;
 
     // Shallow inside spot (at most 36% of room depth, never deep into the back wall)
     const maxShallow = Math.min(0.62, Math.max(0.32, depth * 0.36));
@@ -1755,7 +1840,13 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       // so the camera views from afar first → steps shallowly inside → pans left/right → backs out!
       const peek = findCompactRoomPeek(lvIdx, r, area);
       if (peek) {
-        if (!out.some((w) => Math.hypot(w.x - peek.outside[0], w.z - peek.outside[1]) < 0.35)) {
+        if (
+          !out.some(
+            (w) =>
+              w.peek &&
+              Math.hypot(w.peek.door[0] - peek.door[0], w.peek.door[1] - peek.door[1]) < 0.45,
+          )
+        ) {
           out.push({
             x: peek.outside[0],
             z: peek.outside[1],
