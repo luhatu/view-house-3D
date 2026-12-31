@@ -118,10 +118,10 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   const tuningBlock = (
     <div className="space-y-3 pb-1.5">
       <div>
-        <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
+        <h4 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">
           Tông màu
         </h4>
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+        <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--surface-muted)] p-1">
           {(
             [
               ['light', 'Sáng'],
@@ -133,7 +133,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
               key={k}
               type="button"
               onClick={() => onUiChange({ tone: k })}
-              className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+              className={`min-h-[44px] rounded-md text-xs font-medium transition-colors md:min-h-[34px] ${
                 ui.tone === k
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -146,7 +146,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       </div>
 
       <div className="flex items-center justify-between gap-3">
-        <h4 className="text-[11px] font-semibold text-[var(--mute)]">
+        <h4 className="text-xs font-semibold text-[var(--mute)]">
           Màu nhấn
         </h4>
         <div className="flex items-center gap-2">
@@ -159,7 +159,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                 onClick={() => onUiChange({ accentIdx: i })}
                 title={`Màu nhấn ${i + 1}`}
                 aria-label={`Màu nhấn ${i + 1}`}
-                className={`h-7 w-7 rounded-full border transition-transform ${
+                className={`h-8 w-8 rounded-full border transition-transform md:h-7 md:w-7 ${
                   isActive
                     ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
                     : 'border-black/20 hover:scale-105'
@@ -172,10 +172,10 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       </div>
 
       <div>
-        <h4 className="mb-1.5 text-[11px] font-semibold text-[var(--mute)]">
+        <h4 className="mb-1.5 text-xs font-semibold text-[var(--mute)]">
           Mật độ đồ
         </h4>
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+        <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--surface-muted)] p-1">
           {(
             [
               ['it', 'Ít'],
@@ -187,7 +187,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
               key={k}
               type="button"
               onClick={() => onUiChange({ density: k })}
-              className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+              className={`min-h-[44px] rounded-md text-xs font-medium transition-colors md:min-h-[34px] ${
                 ui.density === k
                   ? 'bg-white text-[var(--ink)] shadow-xs'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
@@ -201,8 +201,8 @@ export const StylePanel: React.FC<StylePanelProps> = ({
 
       <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
         <div>
-          <div className="text-xs font-medium text-[var(--ink)]">Trang trí tự động</div>
-          <div className="text-[11px] text-[var(--mute)]">
+          <div className="text-[13px] font-medium text-[var(--ink)]">Trang trí tự động</div>
+          <div className="text-xs text-[var(--mute)]">
             {isImportedPlan
               ? 'Tắt tự động cho bản vẽ JSON nhập vào'
               : 'Thêm cây xanh/vách lá tránh cửa ≥ 0,9 m'}
@@ -213,14 +213,14 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           checked={Boolean(ui.autoDecor && !isImportedPlan)}
           disabled={Boolean(isImportedPlan)}
           onChange={(e) => onUiChange({ autoDecor: e.target.checked })}
-          className="mt-0.5 h-4 w-4 accent-[var(--accent)] disabled:opacity-40"
+          className="mt-0.5 h-5 w-5 accent-[var(--accent)] disabled:opacity-40 md:h-4 md:w-4"
         />
       </label>
 
       <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--line)] bg-white px-2.5 py-2">
         <div>
-          <div className="text-xs font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
-          <div className="text-[11px] text-[var(--mute)]">
+          <div className="text-[13px] font-medium text-[var(--ink)]">Tiết kiệm diện tích</div>
+          <div className="text-xs text-[var(--mute)]">
             Giường gấp âm tủ, kệ đèn LED, sofa giường
           </div>
         </div>
@@ -228,13 +228,13 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           type="checkbox"
           checked={Boolean(ui.spaceSaving)}
           onChange={(e) => onUiChange({ spaceSaving: e.target.checked })}
-          className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+          className="mt-0.5 h-5 w-5 accent-[var(--accent)] md:h-4 md:w-4"
         />
       </label>
 
       {hasCar && (
         <div className="space-y-1.5">
-          <h4 className="text-[11px] font-semibold text-[var(--mute)]">Màu ô tô</h4>
+          <h4 className="text-xs font-semibold text-[var(--mute)]">Màu ô tô</h4>
           <div className="flex flex-wrap items-center gap-2">
             {[
               ['#d6dde5', 'Bạc'],
@@ -252,7 +252,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                   onClick={() => onUiChange({ carColor: hex })}
                   title={label}
                   aria-label={`Màu xe ${label}`}
-                  className={`h-6 w-6 rounded-full border transition-transform ${
+                  className={`h-7 w-7 rounded-full border transition-transform md:h-6 md:w-6 ${
                     activeCar
                       ? 'scale-105 border-[var(--ink)] ring-2 ring-white ring-inset'
                       : 'border-black/20 hover:scale-105'
@@ -276,7 +276,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
         ).map(([k, lbl, val]) => (
           <label
             key={k}
-            className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)]"
+            className="flex min-h-[44px] items-center justify-between rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs text-[var(--ink)] md:min-h-[36px]"
           >
             <span>{lbl}</span>
             <input
@@ -291,7 +291,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       <button
         type="button"
         onClick={onResetColors}
-        className="min-h-[38px] w-full rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+        className="min-h-[44px] w-full rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[36px]"
       >
         Về màu gốc của phong cách
       </button>
@@ -302,7 +302,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
     <div className="space-y-2.5 md:space-y-3">
       <div className="hidden items-baseline justify-between gap-2 md:flex">
         <h3 className="text-xs font-semibold text-[var(--mute)]">Thư viện phong cách</h3>
-        <span className="tabular-nums text-[10px] font-semibold text-[var(--mute)]">
+        <span className="tabular-nums text-xs font-semibold text-[var(--mute)]">
           {styles.length} mẫu
         </span>
       </div>
@@ -339,7 +339,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                   )}
                 </div>
                 <div className="space-y-1 px-2 py-1.5">
-                  <div className="truncate text-[11px] font-semibold text-[var(--ink)]">{s.name}</div>
+                  <div className="truncate text-xs font-semibold text-[var(--ink)]">{s.name}</div>
                   <div className="flex items-center gap-0.5">
                     {[s.colors.wall, s.colors.wood, s.colors.sofa, s.colors.accent].map((hex, i) => (
                       <i
@@ -355,12 +355,12 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           })}
         </div>
 
-        <div className="mt-1.5 rounded-xl border border-[var(--line)] bg-white px-2.5 py-1">
+        <div className="mt-2 rounded-xl border border-[var(--line)] bg-white px-2.5 py-1">
           <button
             type="button"
             onClick={() => setTuneOpen((v) => !v)}
             aria-expanded={tuneOpen}
-            className="flex min-h-[36px] w-full items-center justify-between text-xs font-semibold text-[var(--ink)]"
+            className="flex min-h-[44px] w-full items-center justify-between text-xs font-semibold text-[var(--ink)]"
           >
             <span>Tinh chỉnh màu &amp; đồ ({activeStyle.name})</span>
             <ChevronDown
@@ -377,7 +377,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       <div className="hidden space-y-3 md:block">
         {groupedSections.map((sec) => (
           <div key={sec.id}>
-            <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+            <div className="mb-1.5 text-xs font-bold tracking-wide text-[var(--mute)] uppercase">
               {sec.title}
             </div>
             <div className="grid grid-cols-1 gap-2">
@@ -418,7 +418,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                       </div>
                       <div className="space-y-0.5 px-2.5 py-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-[var(--ink)]">
+                          <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
                             {s.name}
                           </span>
                           <span className="flex shrink-0 items-center gap-0.5">
@@ -433,7 +433,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                             )}
                           </span>
                         </div>
-                        <p className="line-clamp-2 text-[11px] leading-snug text-[var(--mute)]">
+                        <p className="line-clamp-2 text-xs leading-snug text-[var(--mute)]">
                           {s.desc}
                         </p>
                       </div>
@@ -443,7 +443,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                     {active && (
                       <div className="border-t border-[var(--accent)]/20 bg-white/90 px-2.5 py-1.5">
                         {notes.length > 0 && (
-                          <ul className="mb-1.5 list-disc space-y-0.5 rounded-lg bg-[var(--surface-muted)]/60 py-1.5 pr-2 pl-5 text-[10px] leading-relaxed text-[var(--mute)]">
+                          <ul className="mb-1.5 list-disc space-y-0.5 rounded-lg bg-[var(--surface-muted)]/60 py-1.5 pr-2 pl-5 text-xs leading-relaxed text-[var(--mute)]">
                             {notes.map((n, idx) => (
                               <li key={idx}>{n}</li>
                             ))}
@@ -454,7 +454,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
                           type="button"
                           onClick={() => setTuneOpen((v) => !v)}
                           aria-expanded={tuneOpen}
-                          className="flex min-h-[38px] w-full items-center justify-between py-1 text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
+                          className="flex min-h-[36px] w-full items-center justify-between py-1 text-xs font-semibold text-[var(--ink)] hover:text-[var(--accent)]"
                         >
                           <span>Tinh chỉnh màu &amp; đồ</span>
                           <ChevronDown
@@ -488,14 +488,14 @@ export const StylePanel: React.FC<StylePanelProps> = ({
             e.target.value = '';
           }}
         />
-        <div className="mb-1.5 text-[10px] font-bold tracking-wide text-[var(--mute)] uppercase">
+        <div className="mb-2 text-xs font-bold tracking-wide text-[var(--mute)] uppercase">
           Nguồn phong cách (JSON)
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => styleFileRef.current?.click()}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-[10px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+            className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[44px]"
           >
             <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
             <span className="whitespace-nowrap">Nạp JSON</span>
@@ -503,7 +503,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           <button
             type="button"
             onClick={onReloadBuiltIn}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-[10px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+            className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[44px]"
           >
             <RefreshCw className="h-3.5 w-3.5 text-[var(--mute)]" />
             <span className="whitespace-nowrap">Đọc lại</span>
@@ -511,7 +511,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           <button
             type="button"
             onClick={onResetLibrary}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-[10px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+            className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[44px]"
           >
             <RotateCcw className="h-3.5 w-3.5 text-[var(--mute)]" />
             <span className="whitespace-nowrap">Gốc</span>
@@ -519,7 +519,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
         </div>
         {styleStatus.message && (
           <p
-            className={`mt-1.5 whitespace-pre-line text-[10px] leading-relaxed ${
+            className={`mt-2 whitespace-pre-line text-xs leading-relaxed ${
               styleStatus.isError ? 'text-[#b42318]' : 'text-[var(--accent)]'
             }`}
           >

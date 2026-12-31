@@ -37,6 +37,7 @@ interface EditPanelProps {
   chosenOption: number;
   optionNote: string;
   goal: string;
+  hideSubTabs?: boolean;
   onSubModeChange: (sub: 'plan' | 'layout') => void;
   onSelectLevel: (idx: number) => void;
   onAddLevel: () => void;
@@ -127,6 +128,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   chosenOption,
   optionNote,
   goal,
+  hideSubTabs = false,
   onSubModeChange,
   onSelectLevel,
   onAddLevel,
@@ -178,78 +180,80 @@ export const EditPanel: React.FC<EditPanelProps> = ({
         <button
           type="button"
           onClick={onDoneTo3D}
-          className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] py-2 text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)] md:min-h-[40px]"
         >
           <CheckCircle2 className="h-4 w-4" /> Xong, về 3D
         </button>
 
         {/* Sub-tabs merging Sửa mặt bằng (2D) & Bố trí đồ (3D auto-layout) */}
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
-          <button
-            type="button"
-            onClick={() => onSubModeChange('plan')}
-            className={`min-h-[36px] whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors ${
-              subMode === 'plan'
-                ? 'bg-white text-[var(--ink)] shadow-xs'
-                : 'text-[var(--mute)] hover:text-[var(--ink)]'
-            }`}
-          >
-            Sửa mặt bằng
-          </button>
-          <button
-            type="button"
-            onClick={() => onSubModeChange('layout')}
-            className={`min-h-[36px] whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors ${
-              subMode === 'layout'
-                ? 'bg-white text-[var(--ink)] shadow-xs'
-                : 'text-[var(--mute)] hover:text-[var(--ink)]'
-            }`}
-          >
-            Bố trí đồ
-          </button>
-        </div>
+        {!hideSubTabs && (
+          <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-muted)] p-1">
+            <button
+              type="button"
+              onClick={() => onSubModeChange('plan')}
+              className={`min-h-[44px] whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors md:min-h-[34px] ${
+                subMode === 'plan'
+                  ? 'bg-white text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Sửa mặt bằng
+            </button>
+            <button
+              type="button"
+              onClick={() => onSubModeChange('layout')}
+              className={`min-h-[44px] whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors md:min-h-[34px] ${
+                subMode === 'layout'
+                  ? 'bg-white text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Bố trí đồ
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Scrollable body */}
       {subMode === 'plan' ? (
         <div className="clean-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
           {/* Quick Edit Toolbar */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--line)] bg-white p-1.5">
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--line)] bg-white p-2">
             <button
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
-              className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40"
+              className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40 md:min-h-[34px]"
             >
-              <Undo2 className="h-3 w-3" /> Hoàn tác
+              <Undo2 className="h-3.5 w-3.5 shrink-0" /> Hoàn tác
             </button>
             <button
               type="button"
               onClick={onRotateSelected}
               disabled={selected?.kind !== 'items'}
-              className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40"
+              className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40 md:min-h-[34px]"
             >
-              <RotateCw className="h-3 w-3" /> Xoay 90°
+              <RotateCw className="h-3.5 w-3.5 shrink-0" /> Xoay 90°
             </button>
             <button
               type="button"
               onClick={onDeleteSelected}
               disabled={!selected}
-              className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40"
+              className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white px-1.5 py-1.5 text-xs font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40 md:min-h-[34px]"
             >
-              <Trash2 className="h-3 w-3" /> Xóa
+              <Trash2 className="h-3.5 w-3.5 shrink-0" /> Xóa
             </button>
           </div>
 
           {/* Compact 1-row Level Selector */}
           <div className="rounded-xl border border-[var(--line)] bg-white p-2.5">
-            <div className="flex items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 shrink-0 text-[var(--accent)]" />
               <select
                 value={act}
                 onChange={(e) => onSelectLevel(Number(e.target.value))}
                 aria-label="Chọn tầng"
-                className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--accent)]"
+                className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-[13px] font-semibold outline-none focus:border-[var(--accent)] md:min-h-[34px]"
               >
                 {ls.map((l, i) => (
                   <option key={i} value={i}>
@@ -262,7 +266,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                 onClick={onAddLevel}
                 title="Thêm tầng"
                 aria-label="Thêm tầng"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]"
+                className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] md:h-[34px] md:w-[34px]"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -272,13 +276,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                 title="Tùy chọn tầng"
                 aria-label="Tùy chọn tầng"
                 aria-expanded={levelOptsOpen}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                className={`flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border transition-colors md:h-[34px] md:w-[34px] ${
                   levelOptsOpen
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
                 }`}
               >
-                <Settings className="h-3.5 w-3.5" />
+                <Settings className="h-4 w-4" />
               </button>
             </div>
 
@@ -286,7 +290,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               <div className="mt-2 space-y-2 border-t border-[var(--line)] pt-2">
                 {renaming ? (
                   <form
-                    className="flex gap-1.5"
+                    className="flex gap-2"
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (renameVal.trim()) onRenameLevel(renameVal.trim());
@@ -298,31 +302,31 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                       value={renameVal}
                       onChange={(e) => setRenameVal(e.target.value)}
                       autoFocus
-                      className="min-w-0 flex-1 rounded-lg border border-[var(--accent)] px-2 py-1 text-xs outline-none"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--accent)] px-2.5 py-1 text-[13px] outline-none md:min-h-[34px]"
                     />
                     <button
                       type="submit"
-                      className="rounded-lg bg-[var(--accent)] px-2 py-1 text-xs text-white"
+                      className="min-h-[44px] rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white md:min-h-[34px]"
                     >
                       Lưu
                     </button>
                     <button
                       type="button"
                       onClick={() => setRenaming(false)}
-                      className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                      className="min-h-[44px] rounded-lg border border-[var(--line)] px-3 py-1 text-xs font-medium md:min-h-[34px]"
                     >
                       Hủy
                     </button>
                   </form>
                 ) : (
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setRenameVal(lv.name || `Tầng ${act + 1}`);
                         setRenaming(true);
                       }}
-                      className="min-h-[34px] rounded-lg border border-[var(--line)] bg-white py-1 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+                      className="min-h-[44px] rounded-lg border border-[var(--line)] bg-white py-1 text-xs font-medium hover:bg-[var(--surface-muted)] md:min-h-[34px]"
                     >
                       Đổi tên
                     </button>
@@ -330,7 +334,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                       type="button"
                       onClick={onCopyLowerLevel}
                       disabled={act === 0}
-                      className="min-h-[34px] rounded-lg border border-[var(--line)] bg-white py-1 text-[11px] font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40"
+                      className="min-h-[44px] rounded-lg border border-[var(--line)] bg-white py-1 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40 md:min-h-[34px]"
                     >
                       Chép dưới
                     </button>
@@ -338,15 +342,15 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                       type="button"
                       onClick={onDeleteLevel}
                       disabled={ls.length <= 1}
-                      className="min-h-[34px] rounded-lg border border-[var(--line)] bg-white py-1 text-[11px] font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40"
+                      className="min-h-[44px] rounded-lg border border-[var(--line)] bg-white py-1 text-xs font-medium text-[#b42318] hover:bg-red-50 disabled:opacity-40 md:min-h-[34px]"
                     >
                       Xóa tầng
                     </button>
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="block text-[11px] text-[var(--mute)]">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-xs text-[var(--mute)]">
                     Cao tầng (m)
                     <input
                       type="number"
@@ -358,10 +362,10 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                         const v = Number(e.target.value);
                         if (v >= 2.4 && v <= 6) onFloorHeightChange(v);
                       }}
-                      className="tabular-nums mt-0.5 w-full rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-right text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      className="tabular-nums mt-1 min-h-[44px] w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-1 text-right text-[13px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] md:min-h-[34px]"
                     />
                   </label>
-                  <label className="block text-[11px] text-[var(--mute)]">
+                  <label className="block text-xs text-[var(--mute)]">
                     Cao trần (m)
                     <input
                       type="number"
@@ -373,7 +377,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                         const v = Number(e.target.value);
                         if (v >= 2.2 && v <= 5.5) onCeilChange(v);
                       }}
-                      className="tabular-nums mt-0.5 w-full rounded-lg border border-[var(--line)] bg-white px-2 py-1 text-right text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      className="tabular-nums mt-1 min-h-[44px] w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-1 text-right text-[13px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] md:min-h-[34px]"
                     />
                   </label>
                 </div>
@@ -398,13 +402,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             </button>
             {openGroups.struct && (
               <div className="space-y-2 border-t border-[var(--line)] p-2.5">
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {TOOLS.map(([k, lbl]) => (
                     <button
                       key={k}
                       type="button"
                       onClick={() => onToolChange(k)}
-                      className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      className={`min-h-[44px] rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors md:min-h-[34px] ${
                         tool === k
                           ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
                           : 'border-[var(--line)] bg-white text-[var(--ink)] hover:bg-[var(--surface-muted)]'
@@ -418,7 +422,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                   <button
                     type="button"
                     onClick={onCycleStairType}
-                    className="min-h-[36px] w-full rounded-lg border border-[#a85f1c]/40 bg-[#fdf3e7] py-1.5 text-xs font-medium text-[#8a4b10] hover:bg-[#fae8d0]"
+                    className="min-h-[44px] w-full rounded-lg border border-[#a85f1c]/40 bg-[#fdf3e7] py-1.5 text-xs font-medium text-[#8a4b10] hover:bg-[#fae8d0] md:min-h-[36px]"
                   >
                     Đổi kiểu thang (hiện tại:{' '}
                     {selItem?.dir === 'l' ? 'Chữ L' : selItem?.dir === 'u' ? 'Chữ U' : 'Thẳng'})
@@ -434,7 +438,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               type="button"
               onClick={() => toggleGroup('furn')}
               aria-expanded={openGroups.furn}
-              className="flex min-h-[40px] w-full items-center justify-between px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]/60"
+              className="flex min-h-[44px] w-full items-center justify-between px-3 py-2 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]/60 md:min-h-[38px]"
             >
               <span>Đặt / xoay / xóa đồ</span>
               <ChevronDown
@@ -445,11 +449,11 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             </button>
             {openGroups.furn && (
               <div className="space-y-2 border-t border-[var(--line)] p-2.5">
-                <div className="flex gap-1.5">
+                <div className="flex gap-2">
                   <select
                     value={furnType}
                     onChange={(e) => onFurnTypeChange(e.target.value as FurnitureType)}
-                    className="min-h-[36px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+                    className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-[var(--accent)] md:min-h-[36px]"
                   >
                     {(Object.entries(FNAMES) as [FurnitureType, [string, number, number]][]).map(
                       ([k, [lbl]]) => (
@@ -462,7 +466,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onToolChange('furn')}
-                    className={`min-h-[36px] whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                    className={`min-h-[44px] whitespace-nowrap rounded-lg border px-3.5 py-1.5 text-xs font-semibold md:min-h-[36px] ${
                       tool === 'furn'
                         ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
                         : 'border-[var(--line)] bg-white hover:bg-[var(--surface-muted)]'
@@ -471,7 +475,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                     Đặt
                   </button>
                 </div>
-                <p className="text-[11px] leading-relaxed text-[var(--mute)]">
+                <p className="text-xs leading-relaxed text-[var(--mute)]">
                   Chọn món đồ rồi bấm lên mặt bằng để đặt. Phím R xoay 90°, Delete xóa.
                 </p>
               </div>
@@ -484,7 +488,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               type="button"
               onClick={() => toggleGroup('bg')}
               aria-expanded={openGroups.bg}
-              className="flex min-h-[40px] w-full items-center justify-between px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]/60"
+              className="flex min-h-[44px] w-full items-center justify-between px-3 py-2 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]/60 md:min-h-[38px]"
             >
               <span>Bản vẽ nền &amp; tỷ lệ</span>
               <ChevronDown
@@ -506,19 +510,19 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                     e.target.value = '';
                   }}
                 />
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => bgFileRef.current?.click()}
-                    className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)]"
+                    className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium hover:bg-[var(--surface-muted)] md:min-h-[34px]"
                   >
-                    <Upload className="h-3 w-3 text-[var(--accent)]" />
+                    <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                     Tải ảnh
                   </button>
                   <button
                     type="button"
                     onClick={() => onToolChange('scale')}
-                    className={`min-h-[36px] rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
+                    className={`min-h-[44px] rounded-lg border py-1.5 text-xs font-medium transition-colors md:min-h-[34px] ${
                       tool === 'scale'
                         ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
                         : 'border-[var(--line)] bg-white hover:bg-[var(--surface-muted)]'
@@ -530,13 +534,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                     type="button"
                     onClick={onRotateBg}
                     disabled={!bg}
-                    className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-[11px] font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40"
+                    className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--line)] bg-white py-1.5 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-40 md:min-h-[34px]"
                   >
-                    <RotateCw className="h-3 w-3" /> Xoay
+                    <RotateCw className="h-3.5 w-3.5 shrink-0" /> Xoay
                   </button>
                 </div>
                 {bg && (
-                  <label className="flex items-center gap-2 text-[11px] text-[var(--mute)]">
+                  <label className="flex items-center gap-2 text-xs text-[var(--mute)]">
                     <span className="whitespace-nowrap">Độ mờ</span>
                     <input
                       type="range"
@@ -547,7 +551,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                       onChange={(e) => onBgAlphaChange(Number(e.target.value))}
                       className="flex-1"
                     />
-                    <span className="tabular-nums w-8 text-right">
+                    <span className="tabular-nums w-9 text-right">
                       {Math.round(bgAlpha * 100)}%
                     </span>
                   </label>
@@ -557,7 +561,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
           </div>
 
           {message && (
-            <p className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--accent)]">
+            <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-[13px] leading-relaxed text-[var(--accent)]">
               {message}
             </p>
           )}
@@ -569,7 +573,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <select
               value={goal}
               onChange={(e) => onGoalChange(e.target.value)}
-              className="min-h-[40px] w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-2 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+              className="min-h-[44px] w-full rounded-lg border border-[var(--line)] bg-white px-2.5 py-2 text-[13px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] md:min-h-[38px]"
             >
               <option value="std">Cân bằng</option>
               <option value="open">Thoáng rộng</option>
@@ -580,9 +584,9 @@ export const EditPanel: React.FC<EditPanelProps> = ({
             <button
               type="button"
               onClick={onGenerateOptions}
-              className="mt-2 flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] md:min-h-[40px]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-4 w-4" />
               {options.length ? 'Tạo thêm phương án' : 'Tạo phương án bố trí'}
             </button>
           </div>
@@ -594,7 +598,7 @@ export const EditPanel: React.FC<EditPanelProps> = ({
                   key={opt.seed}
                   type="button"
                   onClick={() => onApplyOption(idx)}
-                  className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 text-[11px] font-medium transition-colors ${
+                  className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-xs font-medium transition-colors ${
                     chosenOption === idx
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]'
                       : 'border-[var(--line)] bg-white text-[var(--mute)] hover:bg-[var(--surface-muted)]'
@@ -608,13 +612,13 @@ export const EditPanel: React.FC<EditPanelProps> = ({
           )}
 
           {optionNote && (
-            <p className="text-xs leading-relaxed text-[var(--mute)]">{optionNote}</p>
+            <p className="text-[13px] leading-relaxed text-[var(--mute)]">{optionNote}</p>
           )}
 
           <button
             type="button"
             onClick={onRestoreOriginal}
-            className="min-h-[40px] w-full rounded-lg border border-[var(--line)] bg-white py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+            className="min-h-[44px] w-full rounded-lg border border-[var(--line)] bg-white py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)] md:min-h-[36px]"
           >
             Về bố trí ban đầu
           </button>
