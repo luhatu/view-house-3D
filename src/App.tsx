@@ -36,6 +36,7 @@ import {
   curLevel,
   formatSchemaIssues,
   isMulti,
+  levelFloorY,
   levelsOf,
   normalizeToV2,
   sampleC16,
@@ -44,7 +45,13 @@ import {
   validatePlanSchema,
 } from './core/plan';
 import { runPlanChecks, type PlanCheckIssue } from './core/planChecks';
-import { analyzeRoute, applyDetoursToRoute, buildAutoTourRoute } from './core/routes';
+import {
+  analyzeRoute,
+  applyDetoursToRoute,
+  buildAutoTourRoute,
+  isPointExteriorToPlan,
+  PLAYBACK_EYE_Y,
+} from './core/routes';
 import { sampleHouseA } from './core/sampleHouseA';
 import {
   deleteSavedPlan,
@@ -1197,6 +1204,8 @@ export default function App() {
       }
     }
 
+    const isExt = isPointExteriorToPlan(plan, routeLvIdx, wx, wz, 0.08);
+    const extEyeY = isExt ? +(levelFloorY(routeLvIdx, plan) + PLAYBACK_EYE_Y).toFixed(2) : undefined;
     setRoutePoints((prev) => {
       const last = prev[prev.length - 1];
       if (
@@ -1206,7 +1215,17 @@ export default function App() {
       ) {
         return prev;
       }
-      return [...prev, { lvIdx: routeLvIdx, x: +wx.toFixed(2), z: +wz.toFixed(2) }];
+      if (isExt && !prev.some((p) => p.exterior)) {
+        setRouteNote(
+          `Đã thêm điểm ngoài nhà (độ cao ${extEyeY} m) — lộ trình sẽ tự dẫn vòng ngoài và đi qua cửa chính khi vào trong nhà.`,
+        );
+      }
+      const nextPt: RoutePoint = { lvIdx: routeLvIdx, x: +wx.toFixed(2), z: +wz.toFixed(2) };
+      if (isExt) {
+        nextPt.exterior = true;
+        nextPt.eyeY = extEyeY;
+      }
+      return [...prev, nextPt];
     });
   };
 

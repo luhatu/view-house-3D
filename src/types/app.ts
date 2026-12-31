@@ -248,6 +248,16 @@ export interface RoutePoint {
   x: number;
   z: number;
   stairId?: string;
+  /** True when the waypoint lies outside the building footprint (skips indoor wall A* detours). */
+  exterior?: boolean;
+  /** Optional explicit camera elevation (world meters) for exterior/aerial viewpoints. */
+  eyeY?: number;
+  /** Optional explicit camera look-at target (world meters) for exterior orbital/spiral views. */
+  lookAt?: [number, number, number];
+  /** Optional speed multiplier relative to normal indoor walk speed. */
+  speedScale?: number;
+  /** Optional camera FOV (degrees) at this point for smooth exterior-to-interior lens transition. */
+  fov?: number;
 }
 
 export interface SavedRoute {

@@ -54,9 +54,12 @@ import {
 } from './shell3d';
 import {
   compileRoutePlayback,
+  findFrontDoorInfo,
   samplePlaybackAt,
   type CompiledPlayback,
+  type FrontDoorInfo,
 } from './routes';
+export { findFrontDoorInfo, type FrontDoorInfo };
 import { computeRoomDoorView } from './roomView';
 import {
   buildCompiledStairMesh,
@@ -271,109 +274,6 @@ function createSafeWebGLRenderer(canvas: HTMLCanvasElement): {
   throw new Error(
     'Trình duyệt không thể cấp phát ngữ cảnh đồ họa WebGL2 (thường gặp trên iOS Safari khi mở nhiều tab 3D hoặc thiếu bộ nhớ GPU). Hãy đóng bớt tab rồi bấm Thử lại hoặc tải lại trang.',
   );
-}
-
-export interface FrontDoorInfo {
-  found: boolean;
-  frontTh: number;
-  outwardX: number;
-  outwardZ: number;
-  doorCenterX: number;
-  doorCenterZ: number;
-}
-
-/**
- * Finds the ground-floor exterior main door so default Toàn cảnh / Góc chéo and
- * walk-in views always reveal the front entrance regardless of plan orientation.
- */
-export function findFrontDoorInfo(plan: Plan): FrontDoorInfo {
-  const ls = levelsOf(plan);
-  const lv0 = ls[0] || curLevel(plan);
-  const b = bounds(plan, lv0);
-  const cx = (b.x0 + b.x1) / 2;
-  const cz = (b.z0 + b.z1) / 2;
-
-  const isDoorType = (t: string) => t === 'door' || t === 'fold' || t === 'slidedoor';
-  let bestScore = -Infinity;
-  let best: FrontDoorInfo | null = null;
-
-  for (const o of lv0.openings) {
-    if (!isDoorType(o.type)) continue;
-    const dZ0 = Math.abs(o.z0 - b.z0);
-    const dZ1 = Math.abs(o.z1 - b.z1);
-    const dX0 = Math.abs(o.x0 - b.x0);
-    const dX1 = Math.abs(o.x1 - b.x1);
-    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
-    if (minDist > 0.35) continue;
-
-    let nx = 0;
-    let nz = 0;
-    if (minDist === dZ1) nz = 1;
-    else if (minDist === dZ0) nz = -1;
-    else if (minDist === dX0) nx = -1;
-    else nx = 1;
-
-    const len = Math.max(o.x1 - o.x0, o.z1 - o.z0);
-    const ocx = (o.x0 + o.x1) / 2;
-    const ocz = (o.z0 + o.z1) / 2;
-    const touchesEntry = lv0.rooms.some((r) => {
-      if (useOf(r) !== 'entry') return false;
-      const dx = ocx - Math.max(r.x0, Math.min(ocx, r.x1));
-      const dz = ocz - Math.max(r.z0, Math.min(ocz, r.z1));
-      return Math.hypot(dx, dz) < 0.45;
-    });
-    const score =
-      len * 2 +
-      (o.kind === 'rolling' ? 3 : 0) +
-      (touchesEntry ? 2.5 : 0) +
-      (o.type === 'door' ? 1 : 0) -
-      minDist * 4;
-    if (score > bestScore) {
-      bestScore = score;
-      best = {
-        found: true,
-        frontTh: Math.atan2(nx, nz),
-        outwardX: nx,
-        outwardZ: nz,
-        doorCenterX: ocx,
-        doorCenterZ: ocz,
-      };
-    }
-  }
-
-  if (best) return best;
-
-  const entryRoom = lv0.rooms.find((r) => useOf(r) === 'entry');
-  if (entryRoom) {
-    const dZ0 = Math.abs(entryRoom.z0 - b.z0);
-    const dZ1 = Math.abs(entryRoom.z1 - b.z1);
-    const dX0 = Math.abs(entryRoom.x0 - b.x0);
-    const dX1 = Math.abs(entryRoom.x1 - b.x1);
-    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
-    let nx = 0;
-    let nz = 1;
-    if (minDist === dZ1) { nx = 0; nz = 1; }
-    else if (minDist === dZ0) { nx = 0; nz = -1; }
-    else if (minDist === dX0) { nx = -1; nz = 0; }
-    else { nx = 1; nz = 0; }
-    return {
-      found: false,
-      frontTh: Math.atan2(nx, nz),
-      outwardX: nx,
-      outwardZ: nz,
-      doorCenterX: (entryRoom.x0 + entryRoom.x1) / 2,
-      doorCenterZ: (entryRoom.z0 + entryRoom.z1) / 2,
-    };
-  }
-
-  return {
-    found: false,
-    frontTh: 0,
-    outwardX: 0,
-    outwardZ: 1,
-    doorCenterX: cx,
-    doorCenterZ: cz,
-  };
 }
 
 export class Engine3D {
@@ -925,6 +825,8 @@ export class Engine3D {
     this.eye.z = start.z;
     this.eye.yaw = start.yaw;
     this.eye.pitch = start.slopePitch;
+    this.camera.position.set(start.x, start.eyeY, start.z);
+    this.camera.rotation.set(this.eye.pitch, this.eye.yaw, 0, 'YXZ');
     this.camera.fov = start.fov;
     this.camera.updateProjectionMatrix();
     if (start.lvIdx !== this.config.walkLevel) {
@@ -2702,11 +2604,13 @@ export class Engine3D {
         );
         if (!pb.paused) {
           pb.elapsed += dt;
-          // Smooth 1.2s ease-in at tour start + gentle slow-down during sharper turns
+          // Smooth 1.2s ease-in at tour start + gentle slow-down during sharper indoor turns
           const u = Math.min(1, pb.elapsed / 1.2);
           const ramp = u * u * (3 - 2 * u);
-          const turnEase = 1 - 0.5 * Math.min(1, Math.abs(turnDelta) / 0.65);
-          const moveSpeed = 0.54 * pb.speed * ramp * turnEase;
+          const turnEase = previewSp.exterior
+            ? 1 - 0.15 * Math.min(1, Math.abs(turnDelta) / 0.85)
+            : 1 - 0.5 * Math.min(1, Math.abs(turnDelta) / 0.65);
+          const moveSpeed = 0.54 * pb.speed * ramp * turnEase * previewSp.speedScale;
           pb.dist = Math.min(pb.data.totalLen, pb.dist + moveSpeed * dt);
           if (pb.dist >= pb.data.totalLen - 0.01) pb.paused = true;
         }
@@ -2714,22 +2618,23 @@ export class Engine3D {
         this.eye.x = sp.x;
         this.eye.z = sp.z;
 
-        // Hard-capped steady gimbal turn rate (max ~19.5°/s at 1×, never whips or jerks)
+        // Exterior aerial orbit uses responsive center-tracking gimbal; interior keeps calm steady rate
         const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
-        const maxYawRate = 0.34 * pb.speed;
-        const yawStep = Math.min(Math.abs(dYaw) * 1.15, maxYawRate) * dt;
+        const maxYawRate = (sp.exterior ? 0.85 : 0.34) * pb.speed;
+        const yawGain = sp.exterior ? 2.4 : 1.15;
+        const yawStep = Math.min(Math.abs(dYaw) * yawGain, maxYawRate) * dt;
         pb.smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
 
-        // Steady gentle pitch slew (max ~8°/s at 1×)
+        // Gentle pitch slew
         const dPitch = sp.slopePitch - pb.smoothPitch;
-        const maxPitchRate = 0.14 * pb.speed;
-        const pitchStep = Math.min(Math.abs(dPitch) * 1.4, maxPitchRate) * dt;
+        const maxPitchRate = (sp.exterior ? 0.38 : 0.14) * pb.speed;
+        const pitchStep = Math.min(Math.abs(dPitch) * (sp.exterior ? 2.2 : 1.4), maxPitchRate) * dt;
         pb.smoothPitch += Math.sign(dPitch) * Math.min(Math.abs(dPitch), pitchStep);
 
-        // Slow, even breathing zoom in/out (max 1.4°/s at 1×)
+        // Smooth lens transition between crisp exterior FOV (~68°) and ultra-wide interior (~99°)
         const dFov = sp.fov - pb.smoothFov;
-        const maxFovRate = 1.4 * pb.speed;
-        const fovStep = Math.min(Math.abs(dFov) * 1.0, maxFovRate) * dt;
+        const maxFovRate = (sp.exterior ? 22 : 1.4) * pb.speed;
+        const fovStep = Math.min(Math.abs(dFov) * (sp.exterior ? 2.4 : 1.0), maxFovRate) * dt;
         pb.smoothFov += Math.sign(dFov) * Math.min(Math.abs(dFov), fovStep);
         if (Math.abs(this.camera.fov - pb.smoothFov) > 0.01) {
           this.camera.fov = pb.smoothFov;

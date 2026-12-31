@@ -24,10 +24,171 @@ export interface RouteSegmentAnalysis {
   detour: [number, number][] | null;
 }
 
+export interface FrontDoorInfo {
+  found: boolean;
+  frontTh: number;
+  outwardX: number;
+  outwardZ: number;
+  doorCenterX: number;
+  doorCenterZ: number;
+}
+
+export interface BuildingEnvelope {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  totalH: number;
+  levelsCount: number;
+}
+
+/**
+ * Finds the ground-floor exterior main door so default Toàn cảnh / Góc chéo and
+ * walk-in views always reveal the front entrance regardless of plan orientation.
+ */
+export function findFrontDoorInfo(plan: Plan): FrontDoorInfo {
+  const ls = levelsOf(plan);
+  const lv0 = ls[0];
+  if (!lv0) {
+    return { found: false, frontTh: 0, outwardX: 0, outwardZ: 1, doorCenterX: 0, doorCenterZ: 0 };
+  }
+  const b = bounds(plan, lv0);
+  const cx = (b.x0 + b.x1) / 2;
+  const cz = (b.z0 + b.z1) / 2;
+
+  const isDoorType = (t: string) => t === 'door' || t === 'fold' || t === 'slidedoor';
+  let bestScore = -Infinity;
+  let best: FrontDoorInfo | null = null;
+
+  for (const o of lv0.openings) {
+    if (!isDoorType(o.type)) continue;
+    const dZ0 = Math.abs(o.z0 - b.z0);
+    const dZ1 = Math.abs(o.z1 - b.z1);
+    const dX0 = Math.abs(o.x0 - b.x0);
+    const dX1 = Math.abs(o.x1 - b.x1);
+    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
+    if (minDist > 0.35) continue;
+
+    let nx = 0;
+    let nz = 0;
+    if (minDist === dZ1) nz = 1;
+    else if (minDist === dZ0) nz = -1;
+    else if (minDist === dX0) nx = -1;
+    else nx = 1;
+
+    const len = Math.max(o.x1 - o.x0, o.z1 - o.z0);
+    const ocx = (o.x0 + o.x1) / 2;
+    const ocz = (o.z0 + o.z1) / 2;
+    const touchesEntry = lv0.rooms.some((r) => {
+      if (useOf(r) !== 'entry') return false;
+      const dx = ocx - Math.max(r.x0, Math.min(ocx, r.x1));
+      const dz = ocz - Math.max(r.z0, Math.min(ocz, r.z1));
+      return Math.hypot(dx, dz) < 0.45;
+    });
+    const score =
+      len * 2 +
+      (o.kind === 'rolling' ? 3 : 0) +
+      (touchesEntry ? 2.5 : 0) +
+      (o.type === 'door' ? 1 : 0) -
+      minDist * 4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        found: true,
+        frontTh: Math.atan2(nx, nz),
+        outwardX: nx,
+        outwardZ: nz,
+        doorCenterX: ocx,
+        doorCenterZ: ocz,
+      };
+    }
+  }
+
+  if (best) return best;
+
+  const entryRoom = lv0.rooms.find((r) => useOf(r) === 'entry');
+  if (entryRoom) {
+    const dZ0 = Math.abs(entryRoom.z0 - b.z0);
+    const dZ1 = Math.abs(entryRoom.z1 - b.z1);
+    const dX0 = Math.abs(entryRoom.x0 - b.x0);
+    const dX1 = Math.abs(entryRoom.x1 - b.x1);
+    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
+    let nx = 0;
+    let nz = 1;
+    if (minDist === dZ1) { nx = 0; nz = 1; }
+    else if (minDist === dZ0) { nx = 0; nz = -1; }
+    else if (minDist === dX0) { nx = -1; nz = 0; }
+    else { nx = 1; nz = 0; }
+    return {
+      found: false,
+      frontTh: Math.atan2(nx, nz),
+      outwardX: nx,
+      outwardZ: nz,
+      doorCenterX: (entryRoom.x0 + entryRoom.x1) / 2,
+      doorCenterZ: (entryRoom.z0 + entryRoom.z1) / 2,
+    };
+  }
+
+  return {
+    found: false,
+    frontTh: 0,
+    outwardX: 0,
+    outwardZ: 1,
+    doorCenterX: cx,
+    doorCenterZ: cz,
+  };
+}
+
+/**
+ * Returns the overall XZ footprint and approximate top elevation across all levels of a plan.
+ */
+export function getBuildingEnvelope(plan: Plan): BuildingEnvelope {
+  const ls = levelsOf(plan);
+  const b = bounds(plan);
+  const topLv = ls[ls.length - 1];
+  const topY = ls.length
+    ? levelFloorY(ls.length - 1, plan) + (topLv?.ceil || 3) + 0.55
+    : 3.55;
+  return {
+    x0: b.x0,
+    z0: b.z0,
+    x1: b.x1,
+    z1: b.z1,
+    cx: (b.x0 + b.x1) / 2,
+    cz: (b.z0 + b.z1) / 2,
+    halfW: Math.max(1.5, (b.x1 - b.x0) / 2),
+    halfD: Math.max(1.5, (b.z1 - b.z0) / 2),
+    totalH: Math.max(3.2, topY),
+    levelsCount: Math.max(1, ls.length),
+  };
+}
+
+/**
+ * Returns true when `(x, z)` lies outside the bounding box of level `lvIdx` (exterior point).
+ */
+export function isPointExteriorToPlan(
+  plan: Plan,
+  lvIdx: number,
+  x: number,
+  z: number,
+  margin = 0.08,
+): boolean {
+  const ls = levelsOf(plan);
+  const lv = ls[lvIdx] || ls[0];
+  if (!lv) return false;
+  const b = bounds(plan, lv);
+  return x < b.x0 - margin || x > b.x1 + margin || z < b.z0 - margin || z > b.z1 + margin;
+}
+
 export interface PlaybackSample {
   x: number;
   z: number;
   floorY: number;
+  eyeY: number;
   lvIdx: number;
   s: number;
   tx: number;
@@ -36,6 +197,8 @@ export interface PlaybackSample {
   fov: number;
   onStair: boolean;
   slopePitch: number;
+  exterior: boolean;
+  speedScale: number;
 }
 
 export interface CompiledPlayback {
@@ -386,9 +549,198 @@ function findSafeDetour(
   return null;
 }
 
+function segIntersectsRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  r: { x0: number; z0: number; x1: number; z1: number },
+): boolean {
+  const steps = Math.max(4, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const x = ax + (bx - ax) * t;
+    const z = az + (bz - az) * t;
+    if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
+  }
+  return false;
+}
+
+/**
+ * Routes between two exterior points around the outside of the building box
+ * (always picking the shorter perimeter side) when a straight line would pierce the walls.
+ */
+function routeAroundExteriorRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  env: BuildingEnvelope,
+  pad = 1.4,
+): [number, number][] {
+  const box = { x0: env.x0 - pad, z0: env.z0 - pad, x1: env.x1 + pad, z1: env.z1 + pad };
+  if (!segIntersectsRect(ax, az, bx, bz, { x0: env.x0 - 0.15, z0: env.z0 - 0.15, x1: env.x1 + 0.15, z1: env.z1 + 0.15 })) {
+    return [[ax, az], [bx, bz]];
+  }
+  const corners: [number, number][] = [
+    [box.x0, box.z0],
+    [box.x1, box.z0],
+    [box.x1, box.z1],
+    [box.x0, box.z1],
+  ];
+  // Simple shortest 0/1/2-corner path around the padded rectangle using BFS/Dijkstra on 6 nodes
+  const nodes: [number, number][] = [[ax, az], [bx, bz], ...corners];
+  const n = nodes.length;
+  const dist = new Array<number>(n).fill(Infinity);
+  const prev = new Array<number>(n).fill(-1);
+  const used = new Array<boolean>(n).fill(false);
+  dist[0] = 0;
+  for (let step = 0; step < n; step++) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!used[i] && dist[i] < best) {
+        best = dist[i];
+        u = i;
+      }
+    }
+    if (u < 0 || u === 1) break;
+    used[u] = true;
+    for (let v = 0; v < n; v++) {
+      if (used[v] || u === v) continue;
+      if (segIntersectsRect(nodes[u][0], nodes[u][1], nodes[v][0], nodes[v][1], { x0: env.x0 - 0.1, z0: env.z0 - 0.1, x1: env.x1 + 0.1, z1: env.z1 + 0.1 })) {
+        continue;
+      }
+      const nd = dist[u] + Math.hypot(nodes[v][0] - nodes[u][0], nodes[v][1] - nodes[u][1]);
+      if (nd < dist[v]) {
+        dist[v] = nd;
+        prev[v] = u;
+      }
+    }
+  }
+  if (!Number.isFinite(dist[1])) return [[ax, az], [bx, bz]];
+  const out: [number, number][] = [];
+  for (let cur = 1; cur !== -1; cur = prev[cur]) out.push(nodes[cur]);
+  out.reverse();
+  return out;
+}
+
+function nearestWalkableInsideDoor(
+  plan: Plan,
+  door: FrontDoorInfo,
+  primaryGrid?: WalkGrid,
+): [number, number] {
+  const g = primaryGrid || buildWalkGrid(0, plan, GRID_RES);
+  const offsets = [0.65, 0.9, 0.45, 1.2, 1.5];
+  for (const off of offsets) {
+    const tx = door.doorCenterX - door.outwardX * off;
+    const tz = door.doorCenterZ - door.outwardZ * off;
+    const c = Math.floor((tx - g.x0) / g.res);
+    const r = Math.floor((tz - g.z0) / g.res);
+    if (c >= 0 && r >= 0 && c < g.cols && r < g.rows && !g.blocked[r * g.cols + c]) {
+      return [+(g.x0 + (c + 0.5) * g.res).toFixed(2), +(g.z0 + (r + 0.5) * g.res).toFixed(2)];
+    }
+  }
+  const fallbackC = Math.floor((door.doorCenterX - door.outwardX * 0.7 - g.x0) / g.res);
+  const fallbackR = Math.floor((door.doorCenterZ - door.outwardZ * 0.7 - g.z0) / g.res);
+  const cell = nearestFreeCell(g, fallbackC, fallbackR, 12);
+  if (cell) {
+    return [+(g.x0 + (cell[0] + 0.5) * g.res).toFixed(2), +(g.z0 + (cell[1] + 0.5) * g.res).toFixed(2)];
+  }
+  return [+(door.doorCenterX - door.outwardX * 0.7).toFixed(2), +(door.doorCenterZ - door.outwardZ * 0.7).toFixed(2)];
+}
+
+/**
+ * Builds a clean multi-point transition between an exterior waypoint and an indoor waypoint
+ * on level 0 (or any floor via front door) by skirting the building exterior to the main door.
+ */
+function buildExteriorDoorBridge(
+  extPt: RoutePoint,
+  inPt: RoutePoint,
+  plan: Plan,
+  extToIn: boolean,
+  primaryGrid?: WalkGrid,
+): RoutePoint[] {
+  const env = getBuildingEnvelope(plan);
+  const door = findFrontDoorInfo(plan);
+  const approachDist = 2.6;
+  const ax = +(door.doorCenterX + door.outwardX * approachDist).toFixed(2);
+  const az = +(door.doorCenterZ + door.outwardZ * approachDist).toFixed(2);
+  const ox = +(door.doorCenterX + door.outwardX * 0.75).toFixed(2);
+  const oz = +(door.doorCenterZ + door.outwardZ * 0.75).toFixed(2);
+  const doorIn = nearestWalkableInsideDoor(plan, door, primaryGrid);
+  const inFloorLv = inPt.lvIdx;
+  const extY = extPt.eyeY ?? levelFloorY(extPt.lvIdx, plan) + PLAYBACK_EYE_Y;
+
+  const perim = routeAroundExteriorRect(extPt.x, extPt.z, ax, az, env, 1.45);
+  const extChain: RoutePoint[] = perim.map(([px, pz], idx) => {
+    const t = perim.length > 1 ? idx / (perim.length - 1) : 1;
+    return {
+      lvIdx: 0,
+      x: +px.toFixed(2),
+      z: +pz.toFixed(2),
+      exterior: true,
+      eyeY: +(extY + (PLAYBACK_EYE_Y - extY) * t).toFixed(2),
+      speedScale: idx === perim.length - 1 ? 1.5 : 2.2,
+      fov: idx === perim.length - 1 ? 82 : 70,
+    };
+  });
+
+  const doorChain: RoutePoint[] = [
+    {
+      lvIdx: 0,
+      x: ox,
+      z: oz,
+      exterior: true,
+      eyeY: PLAYBACK_EYE_Y,
+      lookAt: [doorIn[0], PLAYBACK_EYE_Y, doorIn[1]],
+      speedScale: 1.15,
+      fov: 92,
+    },
+    {
+      lvIdx: 0,
+      x: +door.doorCenterX.toFixed(2),
+      z: +door.doorCenterZ.toFixed(2),
+      exterior: true,
+      eyeY: PLAYBACK_EYE_Y,
+      lookAt: [doorIn[0], PLAYBACK_EYE_Y, doorIn[1]],
+      speedScale: 1.0,
+      fov: 97,
+    },
+    { lvIdx: 0, x: doorIn[0], z: doorIn[1], fov: 99 },
+  ];
+
+  // Connect inside from doorIn -> inPt if on ground floor
+  let insideSeg: RoutePoint[] = [];
+  if (inFloorLv === 0) {
+    const safe = findSafeDetour(0, plan, doorIn[0], doorIn[1], inPt.x, inPt.z, primaryGrid);
+    if (safe && safe.path.length >= 2) {
+      insideSeg = safe.path.slice(1).map(([px, pz]) => ({ lvIdx: 0, x: +px.toFixed(2), z: +pz.toFixed(2) }));
+    } else {
+      insideSeg = [{ lvIdx: 0, x: inPt.x, z: inPt.z }];
+    }
+  } else {
+    insideSeg = [{ lvIdx: inFloorLv, x: inPt.x, z: inPt.z }];
+  }
+  if (insideSeg.length && inPt.stairId) {
+    insideSeg[insideSeg.length - 1].stairId = inPt.stairId;
+  }
+
+  const full = [...extChain, ...doorChain, ...insideSeg];
+  if (extToIn) return full;
+  // Reverse cleanly for interior → exterior
+  const rev = [...full].reverse().map((pt) => {
+    const copy: RoutePoint = { ...pt };
+    delete copy.lookAt;
+    return copy;
+  });
+  return rev;
+}
+
 /**
  * Analyzes every consecutive pair of points in a route, flagging segments that cross
  * walls or furniture and computing A* detours (`0.1 m` grid) for those segments.
+ * Exterior-to-exterior segments skip indoor wall checks; exterior↔interior transitions bridge through the main door.
  */
 export function analyzeRoute(points: RoutePoint[], plan: Plan): RouteSegmentAnalysis[] {
   const out: RouteSegmentAnalysis[] = [];
@@ -405,6 +757,24 @@ export function analyzeRoute(points: RoutePoint[], plan: Plan): RouteSegmentAnal
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
+    if (a.exterior && b.exterior) {
+      out.push({ from: a, to: b, lvIdx: a.lvIdx, isStair: false, blocked: false, detour: null });
+      continue;
+    }
+    if (a.exterior !== b.exterior) {
+      const bridge = a.exterior
+        ? buildExteriorDoorBridge(a, b, plan, true, gridFor(0))
+        : buildExteriorDoorBridge(b, a, plan, false, gridFor(0));
+      out.push({
+        from: a,
+        to: b,
+        lvIdx: a.lvIdx,
+        isStair: false,
+        blocked: false,
+        detour: bridge.map((p) => [p.x, p.z]),
+      });
+      continue;
+    }
     if (a.lvIdx !== b.lvIdx) {
       out.push({ from: a, to: b, lvIdx: a.lvIdx, isStair: true, blocked: false, detour: null });
       continue;
@@ -417,49 +787,184 @@ export function analyzeRoute(points: RoutePoint[], plan: Plan): RouteSegmentAnal
 }
 
 /**
- * Applies computed A* detours to produce a clean obstacle-free route.
+ * Applies computed A* detours and exterior-to-door bridges to produce a clean obstacle-free route,
+ * preserving exterior elevation, look-at, speed, and FOV metadata.
  */
 export function applyDetoursToRoute(points: RoutePoint[], plan: Plan): RoutePoint[] {
   if (points.length < 2) return points;
-  const segs = analyzeRoute(points, plan);
-  const out: RoutePoint[] = [points[0]];
-  for (const seg of segs) {
-    if (seg.detour && seg.detour.length >= 2) {
-      for (let i = 1; i < seg.detour.length; i++) {
-        const pt: RoutePoint = {
-          lvIdx: seg.lvIdx,
-          x: seg.detour[i][0],
-          z: seg.detour[i][1],
-        };
-        if (i === seg.detour.length - 1 && seg.to.stairId) pt.stairId = seg.to.stairId;
-        out.push(pt);
-      }
-    } else {
-      out.push(seg.to);
+  const grids = new Map<number, WalkGrid>();
+  const gridFor = (lvIdx: number) => {
+    let gr = grids.get(lvIdx);
+    if (!gr) {
+      gr = buildWalkGrid(lvIdx, plan, GRID_RES);
+      grids.set(lvIdx, gr);
     }
+    return gr;
+  };
+  const env = getBuildingEnvelope(plan);
+  const out: RoutePoint[] = [{ ...points[0] }];
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+
+    if (a.exterior && b.exterior) {
+      const ay = a.eyeY ?? levelFloorY(a.lvIdx, plan) + PLAYBACK_EYE_Y;
+      const by = b.eyeY ?? levelFloorY(b.lvIdx, plan) + PLAYBACK_EYE_Y;
+      // Only skirt around the building box when both endpoints stay below roofline AND have no explicit spiral lookAt
+      const needSkirt = !a.lookAt && !b.lookAt && Math.min(ay, by) < env.totalH - 0.1;
+      if (needSkirt) {
+        const perim = routeAroundExteriorRect(a.x, a.z, b.x, b.z, env, 1.45);
+        for (let k = 1; k < perim.length; k++) {
+          const isLast = k === perim.length - 1;
+          const t = perim.length > 1 ? k / (perim.length - 1) : 1;
+          if (isLast) {
+            out.push({ ...b });
+          } else {
+            out.push({
+              lvIdx: a.lvIdx,
+              x: +perim[k][0].toFixed(2),
+              z: +perim[k][1].toFixed(2),
+              exterior: true,
+              eyeY: +(ay + (by - ay) * t).toFixed(2),
+              speedScale: a.speedScale ?? 2.2,
+              fov: a.fov ?? 70,
+            });
+          }
+        }
+      } else {
+        out.push({ ...b });
+      }
+      continue;
+    }
+
+    if (a.exterior !== b.exterior) {
+      const bridge = a.exterior
+        ? buildExteriorDoorBridge(a, b, plan, true, gridFor(0))
+        : buildExteriorDoorBridge(b, a, plan, false, gridFor(0));
+      for (let k = 1; k < bridge.length; k++) {
+        out.push(bridge[k]);
+      }
+      continue;
+    }
+
+    if (a.lvIdx !== b.lvIdx) {
+      out.push({ ...b });
+      continue;
+    }
+
+    const blk = segmentBlocked(a.lvIdx, plan, a.x, a.z, b.x, b.z, OBSTACLE_CLR);
+    if (blk) {
+      const safe = findSafeDetour(a.lvIdx, plan, a.x, a.z, b.x, b.z, gridFor(a.lvIdx));
+      if (safe && safe.path.length >= 2) {
+        for (let k = 1; k < safe.path.length; k++) {
+          const pt: RoutePoint = {
+            lvIdx: a.lvIdx,
+            x: safe.path[k][0],
+            z: safe.path[k][1],
+          };
+          if (k === safe.path.length - 1 && b.stairId) pt.stairId = b.stairId;
+          out.push(pt);
+        }
+        continue;
+      }
+    }
+    out.push({ ...b });
   }
   return out;
 }
 
 /**
  * Compiles a `SavedRoute` into dense arc-length parameterized 3D playback samples,
- * automatically interpolating smoothly along `stairs[].path` across floor transitions.
+ * supporting both exterior aerial/spiral fly-ins (custom eyeY, lookAt, FOV, speedScale)
+ * and smooth indoor multi-level traversal along `stairs[].path`.
  */
 export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPlayback | null {
   if (!route.points || route.points.length < 2) return null;
   const stairs = resolvePlanStairs(plan);
+  const env = getBuildingEnvelope(plan);
   const cleaned = applyDetoursToRoute(route.points, plan);
-  const rawPts: { x: number; z: number; floorY: number; lvIdx: number; onStair: boolean; slopePitch: number }[] = [];
 
-  const pushPt = (x: number, z: number, floorY: number, lvIdx: number, onStair: boolean, slopePitch: number) => {
+  interface RawSample {
+    x: number;
+    z: number;
+    floorY: number;
+    eyeY: number;
+    lvIdx: number;
+    onStair: boolean;
+    slopePitch: number;
+    exterior: boolean;
+    lookAt?: [number, number, number];
+    speedScale: number;
+    explicitFov?: number;
+  }
+
+  const rawPts: RawSample[] = [];
+  const pushPt = (pt: RawSample) => {
     const prev = rawPts[rawPts.length - 1];
-    if (prev && Math.hypot(x - prev.x, z - prev.z) < 0.01 && Math.abs(floorY - prev.floorY) < 0.01) return;
-    rawPts.push({ x, z, floorY, lvIdx, onStair, slopePitch });
+    if (
+      prev &&
+      Math.hypot(pt.x - prev.x, pt.z - prev.z) < 0.01 &&
+      Math.abs(pt.eyeY - prev.eyeY) < 0.01
+    ) {
+      return;
+    }
+    rawPts.push(pt);
   };
 
   for (let i = 0; i < cleaned.length - 1; i++) {
     const a = cleaned[i];
     const b = cleaned[i + 1];
+
+    if (a.exterior || b.exterior) {
+      const aFy = levelFloorY(a.lvIdx, plan);
+      const bFy = levelFloorY(b.lvIdx, plan);
+      const aEy = a.eyeY ?? aFy + PLAYBACK_EYE_Y;
+      const bEy = b.eyeY ?? bFy + PLAYBACK_EYE_Y;
+      const len3 = Math.hypot(b.x - a.x, b.z - a.z, bEy - aEy);
+      const n = Math.max(1, Math.ceil(len3 / 0.35));
+      const aSp = a.speedScale ?? (a.exterior ? 2.2 : 1.0);
+      const bSp = b.speedScale ?? (b.exterior ? 2.2 : 1.0);
+      const aFov = a.fov;
+      const bFov = b.fov;
+      for (let k = 0; k <= n; k++) {
+        const t = k / n;
+        let lookAt: [number, number, number] | undefined;
+        if (a.lookAt && b.lookAt) {
+          lookAt = [
+            a.lookAt[0] + (b.lookAt[0] - a.lookAt[0]) * t,
+            a.lookAt[1] + (b.lookAt[1] - a.lookAt[1]) * t,
+            a.lookAt[2] + (b.lookAt[2] - a.lookAt[2]) * t,
+          ];
+        } else if (a.lookAt || b.lookAt) {
+          lookAt = a.lookAt || b.lookAt;
+        }
+        const explicitFov =
+          aFov !== undefined && bFov !== undefined
+            ? aFov + (bFov - aFov) * t
+            : aFov !== undefined
+              ? aFov + (99 - aFov) * t
+              : bFov !== undefined
+                ? 99 + (bFov - 99) * t
+                : undefined;
+        const isExt = k < n ? Boolean(a.exterior) : Boolean(b.exterior);
+        pushPt({
+          x: a.x + (b.x - a.x) * t,
+          z: a.z + (b.z - a.z) * t,
+          floorY: aFy + (bFy - aFy) * t,
+          eyeY: aEy + (bEy - aEy) * t,
+          lvIdx: k < n ? a.lvIdx : b.lvIdx,
+          onStair: false,
+          slopePitch: 0,
+          exterior: isExt,
+          lookAt,
+          speedScale: aSp + (bSp - aSp) * t,
+          explicitFov,
+        });
+      }
+      continue;
+    }
+
     if (a.lvIdx !== b.lvIdx) {
       const st = stairs.find(
         (s) =>
@@ -474,7 +979,17 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
         for (let k = 0; k <= steps; k++) {
           const s = up ? (st.totalLen * k) / steps : st.totalLen * (1 - k / steps);
           const sp = sampleStairAt(st, s);
-          pushPt(sp.x, sp.z, sp.y, k < steps ? a.lvIdx : b.lvIdx, k > 0 && k < steps, slopePitch);
+          pushPt({
+            x: sp.x,
+            z: sp.z,
+            floorY: sp.y,
+            eyeY: sp.y + PLAYBACK_EYE_Y,
+            lvIdx: k < steps ? a.lvIdx : b.lvIdx,
+            onStair: k > 0 && k < steps,
+            slopePitch,
+            exterior: false,
+            speedScale: 1,
+          });
         }
         continue;
       }
@@ -484,30 +999,62 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     const n = Math.max(1, Math.ceil(len / 0.18));
     for (let k = 0; k <= n; k++) {
       const t = k / n;
-      pushPt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, fy, a.lvIdx, false, 0);
+      pushPt({
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t,
+        floorY: fy,
+        eyeY: fy + PLAYBACK_EYE_Y,
+        lvIdx: a.lvIdx,
+        onStair: false,
+        slopePitch: 0,
+        exterior: false,
+        speedScale: 1,
+      });
     }
   }
 
   if (rawPts.length < 2) return null;
 
-  // Build cumulative arc length first
+  // Build cumulative arc length first (3D distance so aerial descent paces evenly)
   const arcS: number[] = [0];
   for (let i = 1; i < rawPts.length; i++) {
     const cur = rawPts[i];
     const prev = rawPts[i - 1];
-    arcS.push(arcS[i - 1] + Math.hypot(cur.x - prev.x, cur.z - prev.z, cur.floorY - prev.floorY));
+    arcS.push(arcS[i - 1] + Math.hypot(cur.x - prev.x, cur.z - prev.z, cur.eyeY - prev.eyeY));
   }
   const totalLen = arcS[arcS.length - 1];
 
-  // Wide arc-length look-ahead tangents (ignores tiny A* zigzags & hairpin reversals)
+  // Raw yaw & pitch: explicit lookAt for exterior fly-in, smooth center-facing for manual exterior,
+  // and wide arc-length look-ahead tangents for indoor corridors.
   const rawYaws: number[] = [];
   const rawPitches: number[] = [];
   let lastValidYaw = 0;
   if (rawPts.length >= 2) {
-    const k0 = Math.min(rawPts.length - 1, 3);
-    lastValidYaw = Math.atan2(-(rawPts[k0].x - rawPts[0].x), -(rawPts[k0].z - rawPts[0].z));
+    const first = rawPts[0];
+    if (first.lookAt) {
+      lastValidYaw = Math.atan2(-(first.lookAt[0] - first.x), -(first.lookAt[2] - first.z));
+    } else {
+      const k0 = Math.min(rawPts.length - 1, 3);
+      lastValidYaw = Math.atan2(-(rawPts[k0].x - first.x), -(rawPts[k0].z - first.z));
+    }
   }
+
+  const defaultExtTargetY = env.totalH * 0.36;
   for (let i = 0; i < rawPts.length; i++) {
+    const cur = rawPts[i];
+    if (cur.exterior && cur.lookAt) {
+      const dx = cur.lookAt[0] - cur.x;
+      const dy = cur.lookAt[1] - cur.eyeY;
+      const dz = cur.lookAt[2] - cur.z;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz > 0.15) {
+        lastValidYaw = Math.atan2(-dx, -dz);
+      }
+      rawYaws.push(lastValidYaw);
+      rawPitches.push(horiz > 0.15 ? Math.max(-0.85, Math.min(0.45, Math.atan2(dy, horiz))) : 0);
+      continue;
+    }
+
     const si = arcS[i];
     let back = i;
     while (back > 0 && si - arcS[back] < 0.95) back--;
@@ -523,8 +1070,23 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     if (segLen >= 0.35) {
       lastValidYaw = Math.atan2(-dx, -dz);
     }
+
+    if (cur.exterior) {
+      // Manual exterior points gently face the building center so user orbits look cinematic automatically
+      const cxDx = env.cx - cur.x;
+      const cxDz = env.cz - cur.z;
+      const horiz = Math.hypot(cxDx, cxDz);
+      if (horiz > 0.5) {
+        const lookYaw = Math.atan2(-cxDx, -cxDz);
+        lastValidYaw = lookYaw;
+        rawYaws.push(lookYaw);
+        rawPitches.push(Math.max(-0.75, Math.min(0.35, Math.atan2(defaultExtTargetY - cur.eyeY, horiz))));
+        continue;
+      }
+    }
+
     rawYaws.push(lastValidYaw);
-    rawPitches.push(rawPts[i].slopePitch);
+    rawPitches.push(cur.slopePitch);
   }
 
   // Unwrap angles continuously so ±π never causes a sudden spin jump
@@ -563,8 +1125,8 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     return out;
   };
 
-  let yawProfile = smoothByArc(unwrappedYaw, 1.75);
-  // Forward-backward curvature limiter so no corner ever exceeds ~0.46 rad/m (~14°/s @ 0.54 m/s)
+  let yawProfile = smoothByArc(unwrappedYaw, 1.55);
+  // Forward-backward curvature limiter so indoor corners stay silky calm (~14°/s @ 0.54 m/s)
   const maxRadPerM = 0.46;
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 1; i < yawProfile.length; i++) {
@@ -580,41 +1142,45 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
       if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i + 1] + Math.sign(d) * lim;
     }
   }
-  yawProfile = smoothByArc(yawProfile, 0.9);
+  yawProfile = smoothByArc(yawProfile, 0.85);
   const pitchProfile = smoothByArc(rawPitches, 1.15);
+  const speedProfile = smoothByArc(
+    rawPts.map((p) => p.speedScale),
+    1.5,
+  );
 
-  const samples: PlaybackSample[] = rawPts.map((cur, i) => {
+  const rawFovs = rawPts.map((cur, i) => {
+    if (cur.explicitFov !== undefined) return cur.explicitFov;
     const s = arcS[i];
-    const yaw = yawProfile[i];
-    const tx = -Math.sin(yaw);
-    const tz = -Math.cos(yaw);
-    // Ultra-wide architectural breathing FOV centered around 100° (96° → 102°),
-    // gently widening slightly around turns while keeping perspective smooth and steady
     const curRate =
       i > 0
         ? Math.abs(yawProfile[i] - yawProfile[i - 1]) / Math.max(0.05, s - arcS[i - 1])
         : 0;
     const turnWiden = Math.min(1, curRate / maxRadPerM) * 2.0;
     const breath = 99.0 + Math.sin(s * 0.45) * 1.8 + turnWiden;
-    const fov = Math.max(96, Math.min(102, breath));
-    return {
-      ...cur,
-      s,
-      tx,
-      tz,
-      yaw,
-      fov,
-      slopePitch: pitchProfile[i],
-    };
+    return Math.max(96, Math.min(102, breath));
   });
+  const fovSmooth = smoothByArc(rawFovs, 1.6);
 
-  // Final gentle pass on FOV so zoom transitions are always silky smooth
-  const fovSmooth = smoothByArc(
-    samples.map((sp) => sp.fov),
-    1.4,
-  );
-  samples.forEach((sp, i) => {
-    sp.fov = fovSmooth[i];
+  const samples: PlaybackSample[] = rawPts.map((cur, i) => {
+    const s = arcS[i];
+    const yaw = yawProfile[i];
+    return {
+      x: cur.x,
+      z: cur.z,
+      floorY: cur.floorY,
+      eyeY: cur.eyeY,
+      lvIdx: cur.lvIdx,
+      s,
+      tx: -Math.sin(yaw),
+      tz: -Math.cos(yaw),
+      yaw,
+      fov: fovSmooth[i],
+      onStair: cur.onStair,
+      slopePitch: pitchProfile[i],
+      exterior: cur.exterior,
+      speedScale: Math.max(0.8, speedProfile[i]),
+    };
   });
 
   return { name: route.name, samples, totalLen };
@@ -637,6 +1203,8 @@ export function samplePlaybackAt(
   fov: number;
   lvIdx: number;
   progress: number;
+  exterior: boolean;
+  speedScale: number;
 } {
   const s = Math.max(0, Math.min(pb.totalLen, dist));
   const arr = pb.samples;
@@ -651,23 +1219,18 @@ export function samplePlaybackAt(
   const b = arr[hi];
   const span = Math.max(1e-5, b.s - a.s);
   const t = Math.max(0, Math.min(1, (s - a.s) / span));
-  const x = a.x + (b.x - a.x) * t;
-  const z = a.z + (b.z - a.z) * t;
-  const floorY = a.floorY + (b.floorY - a.floorY) * t;
-  // yaw is already unwrapped continuously along arc length
-  const yaw = a.yaw + (b.yaw - a.yaw) * t;
-  const slopePitch = a.slopePitch + (b.slopePitch - a.slopePitch) * t;
-  const fov = a.fov + (b.fov - a.fov) * t;
   return {
-    x,
-    z,
-    floorY,
-    eyeY: floorY + PLAYBACK_EYE_Y,
-    yaw,
-    slopePitch,
-    fov,
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    floorY: a.floorY + (b.floorY - a.floorY) * t,
+    eyeY: a.eyeY + (b.eyeY - a.eyeY) * t,
+    yaw: a.yaw + (b.yaw - a.yaw) * t,
+    slopePitch: a.slopePitch + (b.slopePitch - a.slopePitch) * t,
+    fov: a.fov + (b.fov - a.fov) * t,
     lvIdx: t < 0.5 ? a.lvIdx : b.lvIdx,
     progress: pb.totalLen > 1e-4 ? s / pb.totalLen : 0,
+    exterior: t < 0.5 ? a.exterior : b.exterior,
+    speedScale: a.speedScale + (b.speedScale - a.speedScale) * t,
   };
 }
 
@@ -834,17 +1397,141 @@ function smoothAndResampleFlat(
 }
 
 /**
+ * Builds the descending counter-clockwise (when viewed from above +Y) exterior spiral fly-in
+ * wrapping around the entire building envelope before entering straight through the open front door.
+ * In Three.js (+X right, +Z south/front), `x = cx + rx*sin(θ), z = cz + rz*cos(θ)` with increasing θ
+ * orbits strictly counter-clockwise: Front(+Z) → Right(+X) → Back(-Z) → Left(-X) → Front(+Z).
+ */
+export function buildExteriorSpiralPoints(
+  plan: Plan,
+  door: FrontDoorInfo,
+  doorInside: [number, number],
+): RoutePoint[] {
+  const env = getBuildingEnvelope(plan);
+  // 1F: 1.0 turn, 2F: 1.5 turns, 3F: 2.0 turns, 4+F: up to 2.6 turns
+  const turns = Math.min(2.6, 1.0 + Math.max(0, env.levelsCount - 1) * 0.5);
+  const baseClear = Math.max(4.5, Math.min(8.5, Math.max(env.halfW, env.halfD) * 0.72 + 2.8));
+  const rx = env.halfW + baseClear;
+  const rz = env.halfD + baseClear;
+  const approachDist = Math.min(3.5, Math.max(2.5, baseClear * 0.55));
+  const approachX = door.doorCenterX + door.outwardX * approachDist;
+  const approachZ = door.doorCenterZ + door.outwardZ * approachDist;
+
+  // Finish the CCW spiral aligned right in front of the main door axis
+  const endAngle = Math.atan2(approachX - env.cx, approachZ - env.cz);
+  const startAngle = endAngle - turns * Math.PI * 2;
+  const steps = Math.max(36, Math.round(turns * 36));
+  const startY = Math.max(env.totalH * 1.28, 6.0);
+  const endY = PLAYBACK_EYE_Y;
+  const outerSpeedScale = Math.min(5.2, Math.max(3.4, Math.max(rx, rz) * 0.42));
+
+  const out: RoutePoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const theta = startAngle + (endAngle - startAngle) * t;
+    // Slight wide pull-out near the top that curves smoothly into the front walkway at t ∈ [0.80, 1.0]
+    const topExpand = 1 + 0.16 * Math.pow(1 - t, 1.3);
+    let px = env.cx + rx * topExpand * Math.sin(theta);
+    let pz = env.cz + rz * topExpand * Math.cos(theta);
+    if (t > 0.8) {
+      const u = (t - 0.8) / 0.2;
+      const s = u * u * (3 - 2 * u);
+      px = px + (approachX - px) * s;
+      pz = pz + (approachZ - pz) * s;
+    }
+
+    // Smooth monotonic descent from above roofline down to human eye level (1.55 m)
+    const descT = Math.pow(t, 0.92);
+    const eyeY = startY + (endY - startY) * descT;
+
+    // Look at building center while orbiting, blending smoothly toward the open front door on final approach
+    const centerTargetY = env.totalH * (0.48 - 0.18 * t);
+    let lx = env.cx;
+    let ly = centerTargetY;
+    let lz = env.cz;
+    if (t > 0.72) {
+      const u = (t - 0.72) / 0.28;
+      const s = u * u * (3 - 2 * u);
+      lx = lx + (door.doorCenterX - lx) * s;
+      ly = ly + (PLAYBACK_EYE_Y - ly) * s;
+      lz = lz + (door.doorCenterZ - lz) * s;
+    }
+
+    // Higher speed on outer aerial arc, gracefully slowing toward walk pace at the door
+    let speedScale = outerSpeedScale;
+    if (t > 0.78) {
+      const u = (t - 0.78) / 0.22;
+      const s = u * u * (3 - 2 * u);
+      speedScale = outerSpeedScale + (1.55 - outerSpeedScale) * s;
+    }
+
+    // Crisp architectural exterior lens (~68°), easing gently wider as we line up with the doorway
+    let fov = 68;
+    if (t > 0.82) {
+      const u = (t - 0.82) / 0.18;
+      fov = 68 + (80 - 68) * (u * u * (3 - 2 * u));
+    }
+
+    out.push({
+      lvIdx: 0,
+      x: +px.toFixed(2),
+      z: +pz.toFixed(2),
+      exterior: true,
+      eyeY: +eyeY.toFixed(2),
+      lookAt: [+lx.toFixed(2), +ly.toFixed(2), +lz.toFixed(2)],
+      speedScale: +speedScale.toFixed(2),
+      fov: +fov.toFixed(1),
+    });
+  }
+
+  // Straight smooth entry right through the open main door (doors rest >95% open)
+  const ox = door.doorCenterX + door.outwardX * 0.85;
+  const oz = door.doorCenterZ + door.outwardZ * 0.85;
+  out.push(
+    {
+      lvIdx: 0,
+      x: +ox.toFixed(2),
+      z: +oz.toFixed(2),
+      exterior: true,
+      eyeY: PLAYBACK_EYE_Y,
+      lookAt: [doorInside[0], PLAYBACK_EYE_Y, doorInside[1]],
+      speedScale: 1.2,
+      fov: 90,
+    },
+    {
+      lvIdx: 0,
+      x: +door.doorCenterX.toFixed(2),
+      z: +door.doorCenterZ.toFixed(2),
+      exterior: true,
+      eyeY: PLAYBACK_EYE_Y,
+      lookAt: [doorInside[0], PLAYBACK_EYE_Y, doorInside[1]],
+      speedScale: 1.0,
+      fov: 96,
+    },
+    {
+      lvIdx: 0,
+      x: doorInside[0],
+      z: doorInside[1],
+      fov: 99,
+    },
+  );
+
+  return out;
+}
+
+/**
  * Generates a universal, deterministic, smooth multi-level tour route for ANY floorplan:
- * - Collects the cleanest walkable center point of each reachable room (skipping voids/skylights/shafts).
- * - Orders waypoints on each floor by real A* walking distance (nearest-neighbor + 2-opt refinement).
- * - Connects multiple floors seamlessly along the nearest compiled staircase endpoints.
- * - Smooths turns safely without clipping walls and resamples evenly for steady playback speed.
+ * - Starts outside with a descending counter-clockwise orbital spiral (1+ turns for tall buildings).
+ * - Flies down straight in front of the main door and enters through the open doorway.
+ * - Visits the cleanest walkable center point of every reachable room across all floors via A* & stairs.
  */
 export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
   const ls = levelsOf(plan);
   if (!ls.length) return [];
   const stairs = resolvePlanStairs(plan);
   const grids = ls.map((_, i) => buildWalkGrid(i, plan, GRID_RES));
+  const door = findFrontDoorInfo(plan);
+  const doorInside = nearestWalkableInsideDoor(plan, door, grids[0]);
 
   const collectRoomWaypoints = (lvIdx: number): { x: number; z: number; isEntry: boolean; area: number }[] => {
     const lv = ls[lvIdx];
@@ -973,16 +1660,29 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     return route;
   };
 
-  const result: RoutePoint[] = [];
+  // Phase 1: Exterior descending CCW spiral around the whole building → straight into front door
+  const spiralPts = buildExteriorSpiralPoints(plan, door, doorInside);
+  const indoorResult: RoutePoint[] = [];
   const visitedLevels = new Set<number>();
   let curLv = 0;
-  let arrivalPt: [number, number] | null = null;
+  let arrivalPt: [number, number] | null = doorInside;
   let arrivalStairId: string | undefined;
+
+  // Verify doorInside actually connects to at least one room on floor 0; otherwise fall back to entry room center
+  const lv0Cache = new Map<string, [number, number][] | null>();
+  const lv0Wps = collectRoomWaypoints(0);
+  if (
+    lv0Wps.length &&
+    !lv0Wps.some((w) => Number.isFinite(pairDist(0, doorInside, [w.x, w.z], lv0Cache).dist))
+  ) {
+    const entry = lv0Wps.find((w) => w.isEntry) || lv0Wps[0];
+    if (entry) arrivalPt = [entry.x, entry.z];
+  }
 
   while (curLv >= 0 && curLv < ls.length && !visitedLevels.has(curLv)) {
     visitedLevels.add(curLv);
-    const cache = new Map<string, [number, number][] | null>();
-    const wps = collectRoomWaypoints(curLv);
+    const cache = curLv === 0 ? lv0Cache : new Map<string, [number, number][] | null>();
+    const wps = curLv === 0 ? lv0Wps : collectRoomWaypoints(curLv);
 
     let startPt: [number, number] | null = arrivalPt;
     if (!startPt) {
@@ -1034,7 +1734,7 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
         const rp: RoutePoint = { lvIdx: curLv, x: p[0], z: p[1] };
         if (idx === 0 && arrivalStairId) rp.stairId = arrivalStairId;
         if (idx === smoothPts.length - 1 && nextStair) rp.stairId = nextStair.id;
-        result.push(rp);
+        indoorResult.push(rp);
       });
 
       if (nextStair && nextArrival && nextLv >= 0) {
@@ -1047,5 +1747,13 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     break;
   }
 
-  return result;
+  if (!indoorResult.length) return spiralPts;
+  // Avoid duplicating the exact doorInside junction vertex
+  const skipFirst =
+    spiralPts.length > 0 &&
+    Math.hypot(
+      indoorResult[0].x - spiralPts[spiralPts.length - 1].x,
+      indoorResult[0].z - spiralPts[spiralPts.length - 1].z,
+    ) < 0.08;
+  return [...spiralPts, ...(skipFirst ? indoorResult.slice(1) : indoorResult)];
 }

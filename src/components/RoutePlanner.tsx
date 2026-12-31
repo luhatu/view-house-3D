@@ -124,12 +124,13 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
 
       const lv = ls[lvIdx] || ls[0];
       const b = bounds(plan, lv);
-      const pad = 42;
+      const extMargin = 6;
+      const pad = 28;
       const baseS = Math.max(
-        18,
+        10,
         Math.min(
-          (W - pad * 2) / Math.max(1, b.x1 - b.x0 + 0.6),
-          (H - pad * 2) / Math.max(1, b.z1 - b.z0 + 0.6),
+          (W - pad * 2) / Math.max(1, b.x1 - b.x0 + extMargin * 1.55),
+          (H - pad * 2) / Math.max(1, b.z1 - b.z0 + extMargin * 1.55),
         ),
       );
       const cx = (b.x0 + b.x1) / 2;
@@ -143,21 +144,42 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
       const px = (x: number) => ox + x * s;
       const pz = (z: number) => oz + z * s;
 
-      // Subtle 1m grid covering current plan bounds
-      g.strokeStyle = 'rgba(0,0,0,0.05)';
+      // Subtle shaded exterior clickable zone surrounding the building footprint
+      g.fillStyle = 'rgba(2, 132, 199, 0.045)';
+      g.fillRect(
+        px(b.x0 - extMargin),
+        pz(b.z0 - extMargin),
+        (b.x1 - b.x0 + extMargin * 2) * s,
+        (b.z1 - b.z0 + extMargin * 2) * s,
+      );
+
+      // Subtle 1m grid covering building + 6m exterior yard/fly-in zone
+      g.strokeStyle = 'rgba(0,0,0,0.055)';
       g.lineWidth = 1;
-      for (let x = Math.floor(b.x0) - 2; x <= Math.ceil(b.x1) + 2; x++) {
+      for (let x = Math.floor(b.x0) - extMargin; x <= Math.ceil(b.x1) + extMargin; x++) {
         g.beginPath();
-        g.moveTo(px(x), pz(b.z0 - 2));
-        g.lineTo(px(x), pz(b.z1 + 2));
+        g.moveTo(px(x), pz(b.z0 - extMargin));
+        g.lineTo(px(x), pz(b.z1 + extMargin));
         g.stroke();
       }
-      for (let z = Math.floor(b.z0) - 2; z <= Math.ceil(b.z1) + 2; z++) {
+      for (let z = Math.floor(b.z0) - extMargin; z <= Math.ceil(b.z1) + extMargin; z++) {
         g.beginPath();
-        g.moveTo(px(b.x0 - 2), pz(z));
-        g.lineTo(px(b.x1 + 2), pz(z));
+        g.moveTo(px(b.x0 - extMargin), pz(z));
+        g.lineTo(px(b.x1 + extMargin), pz(z));
         g.stroke();
       }
+
+      // Dashed building footprint boundary so users clearly distinguish inside vs outside picks
+      g.save();
+      g.strokeStyle = 'rgba(2, 132, 199, 0.35)';
+      g.lineWidth = 1.2;
+      g.setLineDash([6, 4]);
+      g.strokeRect(px(b.x0), pz(b.z0), (b.x1 - b.x0) * s, (b.z1 - b.z0) * s);
+      g.restore();
+      g.fillStyle = 'rgba(2, 132, 199, 0.72)';
+      g.font = '600 10px Inter, sans-serif';
+      g.textAlign = 'left';
+      g.fillText('Vùng chọn ngoài nhà', px(b.x0 - extMargin) + 6, pz(b.z0 - extMargin) + 14);
 
       // Rooms
       for (const r of lv.rooms) {
@@ -253,10 +275,45 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
         g.fillText(isUp ? `Lên ${targetName}` : `Xuống ${targetName}`, px(pt[0]), pz(pt[1]) + 22);
       }
 
-      // Draw route segments on this floor
+      // Draw route segments on this floor (including exterior spiral & door bridge)
       for (const seg of segs) {
-        if (seg.isStair || seg.lvIdx !== lvIdx) continue;
-        if (seg.blocked) {
+        if (seg.isStair) continue;
+        const onThisLv = seg.lvIdx === lvIdx || (seg.from.exterior && seg.to.exterior && lvIdx === 0);
+        if (!onThisLv) continue;
+        if (seg.from.exterior && seg.to.exterior) {
+          g.save();
+          g.strokeStyle = '#0284c7';
+          g.lineWidth = 2.5;
+          g.setLineDash([5, 4]);
+          g.beginPath();
+          g.moveTo(px(seg.from.x), pz(seg.from.z));
+          g.lineTo(px(seg.to.x), pz(seg.to.z));
+          g.stroke();
+          g.restore();
+        } else if (seg.detour && seg.detour.length >= 2) {
+          if (seg.blocked) {
+            g.save();
+            g.strokeStyle = '#c92a2a';
+            g.lineWidth = 3;
+            g.setLineDash([7, 5]);
+            g.beginPath();
+            g.moveTo(px(seg.from.x), pz(seg.from.z));
+            g.lineTo(px(seg.to.x), pz(seg.to.z));
+            g.stroke();
+            g.restore();
+          }
+          g.save();
+          g.strokeStyle = seg.from.exterior !== seg.to.exterior ? '#0284c7' : '#1b5e4e';
+          g.lineWidth = 3;
+          g.setLineDash([4, 3]);
+          g.beginPath();
+          seg.detour.forEach(([dx, dz], idx) => {
+            if (idx === 0) g.moveTo(px(dx), pz(dz));
+            else g.lineTo(px(dx), pz(dz));
+          });
+          g.stroke();
+          g.restore();
+        } else if (seg.blocked) {
           g.save();
           g.strokeStyle = '#c92a2a';
           g.lineWidth = 3;
@@ -266,19 +323,6 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
           g.lineTo(px(seg.to.x), pz(seg.to.z));
           g.stroke();
           g.restore();
-          if (seg.detour && seg.detour.length >= 2) {
-            g.save();
-            g.strokeStyle = '#1b5e4e';
-            g.lineWidth = 3;
-            g.setLineDash([4, 3]);
-            g.beginPath();
-            seg.detour.forEach(([dx, dz], idx) => {
-              if (idx === 0) g.moveTo(px(dx), pz(dz));
-              else g.lineTo(px(dx), pz(dz));
-            });
-            g.stroke();
-            g.restore();
-          }
         } else {
           g.strokeStyle = '#1b5e4e';
           g.lineWidth = 3;
@@ -294,6 +338,17 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
         if (p.lvIdx !== lvIdx) return;
         const isFirst = idx === 0;
         const isLast = idx === points.length - 1;
+        if (p.exterior) {
+          const r = isFirst || isLast ? 6.5 : 4.2;
+          g.fillStyle = isFirst ? '#0284c7' : isLast ? '#d9480f' : '#e0f2fe';
+          g.strokeStyle = isLast ? '#d9480f' : '#0284c7';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(px(p.x), pz(p.z), r, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+          return;
+        }
         g.fillStyle = isFirst ? '#1b5e4e' : isLast ? '#d9480f' : '#ffffff';
         g.strokeStyle = isLast ? '#d9480f' : '#1b5e4e';
         g.lineWidth = 2.5;
@@ -484,7 +539,10 @@ export const RoutePlannerCanvas: React.FC<RoutePlannerCanvasProps> = ({
       {/* Compact legend */}
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2.5 rounded-lg border border-[var(--line)] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[var(--mute)] shadow-xs">
         <span className="flex items-center gap-1">
-          <i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Hợp lệ / Tự né
+          <i className="inline-block h-1.5 w-3 rounded bg-[#1b5e4e]" /> Trong nhà
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-1.5 w-3 rounded bg-[#0284c7]" /> Ngoài nhà
         </span>
         <span className="flex items-center gap-1">
           <i className="inline-block h-1.5 w-3 rounded bg-[#c92a2a]" /> Xuyên tường
