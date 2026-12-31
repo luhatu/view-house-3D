@@ -2620,15 +2620,15 @@ export class Engine3D {
 
         // Exterior aerial orbit uses responsive center-tracking gimbal; interior keeps calm steady rate
         const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
-        const maxYawRate = (sp.exterior ? 0.85 : 0.34) * pb.speed;
-        const yawGain = sp.exterior ? 2.4 : 1.15;
+        const maxYawRate = (sp.exterior ? 1.05 : 0.42) * pb.speed;
+        const yawGain = sp.exterior ? 2.6 : 1.35;
         const yawStep = Math.min(Math.abs(dYaw) * yawGain, maxYawRate) * dt;
         pb.smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
 
         // Gentle pitch slew
         const dPitch = sp.slopePitch - pb.smoothPitch;
-        const maxPitchRate = (sp.exterior ? 0.38 : 0.14) * pb.speed;
-        const pitchStep = Math.min(Math.abs(dPitch) * (sp.exterior ? 2.2 : 1.4), maxPitchRate) * dt;
+        const maxPitchRate = (sp.exterior ? 0.42 : 0.16) * pb.speed;
+        const pitchStep = Math.min(Math.abs(dPitch) * (sp.exterior ? 2.4 : 1.4), maxPitchRate) * dt;
         pb.smoothPitch += Math.sign(dPitch) * Math.min(Math.abs(dPitch), pitchStep);
 
         // Smooth lens transition between crisp exterior FOV (~68°) and ultra-wide interior (~99°)
