@@ -47,6 +47,8 @@ interface EditPanelProps {
   onToolChange: (tool: EditTool) => void;
   onFurnTypeChange: (ft: FurnitureType) => void;
   onRotateSelected: () => void;
+  onFlipDoorHinge?: () => void;
+  onFlipDoorSwing?: () => void;
   onCycleStairType: () => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
@@ -138,6 +140,8 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   onToolChange,
   onFurnTypeChange,
   onRotateSelected,
+  onFlipDoorHinge,
+  onFlipDoorSwing,
   onCycleStairType,
   onDeleteSelected,
   onUndo,
@@ -172,6 +176,15 @@ export const EditPanel: React.FC<EditPanelProps> = ({
   const selItem =
     selected?.kind === 'items' ? (lv.items[selected.index] as FurnitureItem | undefined) : undefined;
   const isStairSelected = selItem?.type === 'stair';
+  const selOpening = selected?.kind === 'openings' ? lv.openings[selected.index] : undefined;
+  const isEditableDoor =
+    Boolean(selOpening) &&
+    (selOpening!.type === 'door' || selOpening!.type === 'slidedoor' || selOpening!.type === 'fold') &&
+    selOpening!.kind !== 'rolling';
+  const canFlipHinge =
+    Boolean(selOpening) &&
+    (selOpening!.type === 'door' || selOpening!.type === 'fold') &&
+    selOpening!.kind !== 'rolling';
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5">
@@ -244,6 +257,39 @@ export const EditPanel: React.FC<EditPanelProps> = ({
               <Trash2 className="h-3.5 w-3.5 shrink-0" /> Xóa
             </button>
           </div>
+
+          {isEditableDoor && selOpening && (onFlipDoorHinge || onFlipDoorSwing) && (
+            <div className="space-y-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 p-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[var(--accent)]">
+                  {selOpening.id ? `Cửa ${selOpening.id}` : 'Cửa đang chọn'}
+                </span>
+                <span className="tabular-nums text-[var(--mute)]">
+                  {[selOpening.hinge, selOpening.opensTo].filter(Boolean).join(' → ') || 'mặc định'}
+                </span>
+              </div>
+              <div className={`grid gap-2 ${canFlipHinge ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {canFlipHinge && onFlipDoorHinge && (
+                  <button
+                    type="button"
+                    onClick={onFlipDoorHinge}
+                    className="min-h-[44px] rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] md:min-h-[34px]"
+                  >
+                    Đổi đầu bản lề
+                  </button>
+                )}
+                {onFlipDoorSwing && (
+                  <button
+                    type="button"
+                    onClick={onFlipDoorSwing}
+                    className="min-h-[44px] rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] md:min-h-[34px]"
+                  >
+                    Đổi hướng mở
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Compact 1-row Level Selector */}
           <div className="rounded-xl border border-[var(--line)] bg-white p-2.5">

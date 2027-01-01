@@ -9,6 +9,7 @@ import {
   rectOf,
   USES,
 } from '../core/plan';
+import { resolveDoorMeta } from '../core/shell3d';
 import type {
   BgImage,
   EditTool,
@@ -312,6 +313,43 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
       }
     }
 
+    // Equipment (`indoor_ac`, `shaft`, `other`)
+    if (lv.equipment?.length) {
+      for (const eq of lv.equipment) {
+        const [ex0, ez0] = sc(eq.x0, eq.z0);
+        const ew = (eq.x1 - eq.x0) * v.s;
+        const ed = (eq.z1 - eq.z0) * v.s;
+        const [ecx, ecz] = sc((eq.x0 + eq.x1) / 2, (eq.z0 + eq.z1) / 2);
+        if (eq.type === 'indoor_ac') {
+          cx.save();
+          cx.setLineDash([4, 2]);
+          rr(eq, 'rgba(25,113,194,0.14)', '#1971c2');
+          cx.setLineDash([]);
+          cx.fillStyle = '#1864ab';
+          cx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
+          cx.fillText('ML', ecx, ecz);
+          cx.restore();
+        } else if (eq.type === 'shaft') {
+          rr(eq, 'rgba(73,80,87,0.22)', '#212529');
+          cx.strokeStyle = '#495057';
+          cx.beginPath();
+          cx.moveTo(ex0, ez0);
+          cx.lineTo(ex0 + ew, ez0 + ed);
+          cx.moveTo(ex0 + ew, ez0);
+          cx.lineTo(ex0, ez0 + ed);
+          cx.stroke();
+          cx.fillStyle = '#212529';
+          cx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
+          cx.fillText(eq.name || 'gen', ecx, ecz);
+        } else {
+          rr(eq, 'rgba(134,142,150,0.2)', '#495057');
+          cx.fillStyle = '#343a40';
+          cx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
+          cx.fillText(eq.name || 'TB', ecx, ecz);
+        }
+      }
+    }
+
     // Openings
     const col: Record<Opening['type'], string> = {
       door: '#d9480f',
@@ -320,7 +358,114 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
       rail: '#868e96',
       fold: '#9c36b5',
     };
-    for (const o of lv.openings) rr(o, col[o.type], null);
+    for (const o of lv.openings) {
+      rr(o, col[o.type], null);
+      if (o.type === 'window' || o.type === 'rail') continue;
+
+      const meta = resolveDoorMeta(o);
+      const len = meta.hor ? o.x1 - o.x0 : o.z1 - o.z0;
+      const px = len * v.s;
+      const [ocx, ocz] = sc((o.x0 + o.x1) / 2, (o.z0 + o.z1) / 2);
+
+      cx.save();
+      cx.translate(ocx, ocz);
+      // Local +x maps to world +x (hor) or world +z (!hor); local +z maps to world +z (hor) or world -x (!hor)
+      if (!meta.hor) cx.rotate(Math.PI / 2);
+
+      if (o.kind === 'rolling') {
+        cx.setLineDash([4, 3]);
+        cx.strokeStyle = '#1971c2';
+        cx.lineWidth = 1.6;
+        cx.beginPath();
+        cx.moveTo(-px / 2, 0);
+        cx.lineTo(px / 2, 0);
+        cx.stroke();
+        cx.setLineDash([]);
+      } else if (o.type === 'door') {
+        const drawSwingLeaf = (hSide: -1 | 1, r: number) => {
+          const hx = hSide * (px / 2);
+          const lDir = -hSide;
+          const oDir = meta.localOpensSign;
+          // Open leaf line
+          cx.strokeStyle = '#1971c2';
+          cx.lineWidth = 1.6;
+          cx.beginPath();
+          cx.moveTo(hx, 0);
+          cx.lineTo(hx, oDir * r);
+          cx.stroke();
+          // Swing quarter-arc
+          cx.strokeStyle = 'rgba(25,113,194,0.68)';
+          cx.lineWidth = 1.2;
+          cx.beginPath();
+          const aClosed = lDir > 0 ? 0 : Math.PI;
+          const aOpen = oDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          const ccw = (lDir > 0 && oDir < 0) || (lDir < 0 && oDir > 0);
+          cx.arc(hx, 0, r, aClosed, aOpen, ccw);
+          cx.stroke();
+          // Hinge dot
+          cx.fillStyle = '#c92a2a';
+          cx.beginPath();
+          cx.arc(hx, 0, 3.6, 0, Math.PI * 2);
+          cx.fill();
+        };
+        if (meta.leaves >= 2) {
+          drawSwingLeaf(-1, px / 2);
+          drawSwingLeaf(1, px / 2);
+        } else {
+          drawSwingLeaf(meta.hingeSide, px);
+        }
+      } else if (o.type === 'slidedoor') {
+        const dir = meta.slideDir;
+        const off = 9;
+        cx.strokeStyle = '#c92a2a';
+        cx.lineWidth = 1.8;
+        if (meta.leaves >= 2) {
+          // Fixed leaf at destination end
+          cx.strokeStyle = '#495057';
+          cx.beginPath();
+          cx.moveTo(dir * (px / 2), -2);
+          cx.lineTo(0, -2);
+          cx.stroke();
+          // Sliding leaf arrow toward `dir`
+          cx.strokeStyle = '#c92a2a';
+          cx.beginPath();
+          cx.moveTo(-dir * (px * 0.42), off);
+          cx.lineTo(dir * (px * 0.42), off);
+          cx.lineTo(dir * (px * 0.42 - 6), off - 4);
+          cx.moveTo(dir * (px * 0.42), off);
+          cx.lineTo(dir * (px * 0.42 - 6), off + 4);
+          cx.stroke();
+        } else {
+          cx.beginPath();
+          cx.moveTo(-dir * (px * 0.35), off);
+          cx.lineTo(dir * (px * 0.52), off);
+          cx.lineTo(dir * (px * 0.52 - 6), off - 4);
+          cx.moveTo(dir * (px * 0.52), off);
+          cx.lineTo(dir * (px * 0.52 - 6), off + 4);
+          cx.stroke();
+        }
+      } else if (o.type === 'fold') {
+        const n = Math.max(2, meta.leaves);
+        const step = px / n;
+        const xEdge = meta.hingeSide * (px / 2);
+        const dirFrom = -meta.hingeSide;
+        const amp = Math.min(18, step * 0.55) * meta.localOpensSign;
+        cx.strokeStyle = '#9c36b5';
+        cx.lineWidth = 1.8;
+        cx.beginPath();
+        cx.moveTo(xEdge, 0);
+        for (let i = 1; i <= n; i++) {
+          cx.lineTo(xEdge + dirFrom * step * i, i % 2 === 1 ? amp : 0);
+        }
+        cx.stroke();
+        // Hinge / stack anchor dot
+        cx.fillStyle = '#c92a2a';
+        cx.beginPath();
+        cx.arc(xEdge, 0, 3.6, 0, Math.PI * 2);
+        cx.fill();
+      }
+      cx.restore();
+    }
 
     // Highlight active review issue rect + visible pin marker at its center
     if (focusRect) {

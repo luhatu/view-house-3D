@@ -60,6 +60,7 @@ import {
   savePlanToLibrary,
   type SavedPlanEntry,
 } from './core/savedPlans';
+import { resolveDoorMeta } from './core/shell3d';
 import { resolvePlanStairs } from './core/stairs';
 import {
   BUILTIN_STYLES,
@@ -856,6 +857,63 @@ export default function App() {
     });
   };
 
+  const handleFlipDoorHinge = () => {
+    if (!selected || selected.kind !== 'openings') return;
+    mutatePlan((draft) => {
+      const o = curLevel(draft).openings[selected.index];
+      if (!o || (o.type !== 'door' && o.type !== 'fold') || o.kind === 'rolling') return;
+      const meta = resolveDoorMeta(o);
+      const nextHingeSide: -1 | 1 = meta.hingeSide === -1 ? 1 : -1;
+      o.hinge = meta.hor
+        ? nextHingeSide === -1
+          ? 'x0'
+          : 'x1'
+        : nextHingeSide === -1
+          ? 'z0'
+          : 'z1';
+      if (o.type === 'door') {
+        o.swing = (nextHingeSide * meta.localOpensSign) as -1 | 1;
+      }
+      setEditMessage(
+        `${o.id ? `Cửa ${o.id}` : 'Cửa'}: bản lề đầu ${o.hinge}${o.opensTo ? `, mở về ${o.opensTo}` : ''}.`,
+      );
+    });
+  };
+
+  const handleFlipDoorSwing = () => {
+    if (!selected || selected.kind !== 'openings') return;
+    mutatePlan((draft) => {
+      const o = curLevel(draft).openings[selected.index];
+      if (
+        !o ||
+        (o.type !== 'door' && o.type !== 'slidedoor' && o.type !== 'fold') ||
+        o.kind === 'rolling'
+      ) {
+        return;
+      }
+      const meta = resolveDoorMeta(o);
+      if (o.type === 'slidedoor') {
+        const nextSlide: -1 | 1 = meta.slideDir === -1 ? 1 : -1;
+        o.opensTo = meta.hor ? (nextSlide === -1 ? 'x-' : 'x+') : nextSlide === -1 ? 'z-' : 'z+';
+      } else {
+        const nextLocalSign: -1 | 1 = meta.localOpensSign === -1 ? 1 : -1;
+        o.opensTo = meta.hor
+          ? nextLocalSign === -1
+            ? 'z-'
+            : 'z+'
+          : nextLocalSign === -1
+            ? 'x+'
+            : 'x-';
+        if (o.type === 'door') {
+          o.swing = (meta.hingeSide * nextLocalSign) as -1 | 1;
+        }
+      }
+      setEditMessage(
+        `${o.id ? `Cửa ${o.id}` : 'Cửa'}: mở về ${o.opensTo}${o.hinge ? ` (bản lề ${o.hinge})` : ''}.`,
+      );
+    });
+  };
+
   const handleCycleStairType = () => {
     if (!selected || selected.kind !== 'items') return;
     mutatePlan((draft) => {
@@ -1567,6 +1625,8 @@ export default function App() {
         }}
         onFurnTypeChange={setFurnType}
         onRotateSelected={handleRotateSelected}
+        onFlipDoorHinge={handleFlipDoorHinge}
+        onFlipDoorSwing={handleFlipDoorSwing}
         onCycleStairType={handleCycleStairType}
         onDeleteSelected={handleDeleteSelected}
         onUndo={handleUndo}

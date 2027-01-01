@@ -28,13 +28,15 @@ const dist = (a: Rect, b: Rect): number => {
   return Math.hypot(ax - bx, az - bz);
 };
 
-function outerEnvelope(walls: Rect[]): Rect | null {
-  if (!walls.length) return null;
+function outerEnvelope(lv: LevelPlan): Rect | null {
+  const rails = lv.openings.filter((o) => o.type === 'rail');
+  const all: Rect[] = [...lv.walls, ...(lv.columns || []), ...rails];
+  if (!all.length) return null;
   return {
-    x0: Math.min(...walls.map((w) => w.x0)),
-    z0: Math.min(...walls.map((w) => w.z0)),
-    x1: Math.max(...walls.map((w) => w.x1)),
-    z1: Math.max(...walls.map((w) => w.z1)),
+    x0: Math.min(...all.map((w) => w.x0)),
+    z0: Math.min(...all.map((w) => w.z0)),
+    x1: Math.max(...all.map((w) => w.x1)),
+    z1: Math.max(...all.map((w) => w.z1)),
   };
 }
 
@@ -69,7 +71,7 @@ export function runPlanChecks(plan: Plan): PlanCheckIssue[] {
   for (let li = 0; li < ls.length; li++) {
     const lv = ls[li];
     const lvName = lv.name || `Tầng ${li + 1}`;
-    const env = outerEnvelope(lv.walls);
+    const env = outerEnvelope(lv);
 
     // 1. Total component (rooms) span vs outer wall envelope
     if (env && lv.rooms.length > 0) {
@@ -85,7 +87,7 @@ export function runPlanChecks(plan: Plan): PlanCheckIssue[] {
           severity: 'warning',
           levelIdx: li,
           levelName: lvName,
-          message: `Tổng kích thước phòng (${(rx1 - rx0).toFixed(2)}×${(rz1 - rz0).toFixed(2)} m) lệch phủ bì tường (${(env.x1 - env.x0).toFixed(2)}×${(env.z1 - env.z0).toFixed(2)} m).`,
+          message: `Tổng kích thước phòng (${(rx1 - rx0).toFixed(2)}×${(rz1 - rz0).toFixed(2)} m) lệch phủ bì tường/cột/lan can (${(env.x1 - env.x0).toFixed(2)}×${(env.z1 - env.z0).toFixed(2)} m).`,
           rect: { x0: rx0, z0: rz0, x1: rx1, z1: rz1 },
         });
       }

@@ -123,8 +123,11 @@ export interface Rect {
 
 export type OpeningType = 'door' | 'slidedoor' | 'window' | 'rail' | 'fold';
 export type OpeningKind = 'rolling' | 'swing' | 'slide' | 'fold';
+export type OpeningHinge = 'x0' | 'x1' | 'z0' | 'z1';
+export type OpeningDir = 'x+' | 'x-' | 'z+' | 'z-';
 
 export interface Opening extends Rect {
+  id?: string;
   type: OpeningType;
   kind?: OpeningKind;
   h?: number;
@@ -132,6 +135,10 @@ export interface Opening extends Rect {
   head?: number;
   closed?: boolean;
   swing?: number;
+  hinge?: OpeningHinge;
+  opensTo?: OpeningDir;
+  leaves?: number;
+  desc?: string;
 }
 
 export type RoomUse = 'living' | 'bed' | 'work' | 'entry' | 'kitchen' | 'wc' | 'balcony' | 'hall';
@@ -174,6 +181,15 @@ export interface ExtraProp {
   rot: number;
 }
 
+export type EquipmentType = 'indoor_ac' | 'shaft' | 'other';
+
+export interface EquipmentItem extends Rect {
+  type: EquipmentType;
+  name: string;
+  elevation: number;
+  h?: number;
+}
+
 export interface StairSpec {
   id: string;
   from: string;
@@ -182,6 +198,9 @@ export interface StairSpec {
   risersOnDrawing?: number | null;
   width: number;
   path: [number, number][];
+  winders?: number;
+  tread?: number;
+  flights?: number[];
 }
 
 export type PlanSchemaVersion = 'canho3d/2' | 'canho3d/1';
@@ -241,6 +260,7 @@ export interface LevelPlan {
   voids?: VoidOpening[];
   roofs?: RoofSlab[];
   extras?: ExtraProp[];
+  equipment?: EquipmentItem[];
 }
 
 export interface RoutePoint {

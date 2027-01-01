@@ -1,6 +1,6 @@
 {
  "schema": "canho3d/2",
- "name": "Nhà phố 5x10 - phương án A",
+ "name": "Nhà phố 5x10 - hồ sơ v2",
  "unit": "m",
  "ceil": 3.4,
  "walls": [],
@@ -12,18 +12,18 @@
   {
    "id": "tret",
    "name": "Tầng trệt",
-   "elevation": 0,
+   "elevation": 0.0,
    "floorHeight": 3.55,
    "ceil": 3.4,
    "walls": [
     {
-     "x0": 0,
-     "z0": 0,
-     "x1": 5,
+     "x0": 0.0,
+     "z0": 0.0,
+     "x1": 5.0,
      "z1": 0.1
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 0.1,
      "x1": 0.1,
      "z1": 9.9
@@ -31,25 +31,19 @@
     {
      "x0": 4.9,
      "z0": 0.1,
-     "x1": 5,
+     "x1": 5.0,
      "z1": 9.9
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 9.9,
-     "x1": 5,
-     "z1": 10
+     "x1": 5.0,
+     "z1": 10.0
     },
     {
      "x0": 3.4,
      "z0": 4.9,
      "x1": 4.9,
-     "z1": 5.0
-    },
-    {
-     "x0": 0.1,
-     "z0": 4.9,
-     "x1": 0.2,
      "z1": 5.0
     },
     {
@@ -79,48 +73,65 @@
    ],
    "openings": [
     {
+     "id": "S1",
      "type": "window",
      "x0": 3.4,
      "z0": 0.5,
      "x1": 3.5,
      "z1": 1.4,
      "sill": 0.9,
-     "head": 2.4
+     "head": 2.4,
+     "desc": "Bếp nhìn ra giếng trời"
     },
     {
+     "id": "S2",
      "type": "window",
      "x0": 3.9,
      "z0": 1.6,
      "x1": 4.5,
      "z1": 1.7,
      "sill": 1.4,
-     "head": 2.2
+     "head": 2.2,
+     "desc": "Giếng trời phía thang"
     },
     {
+     "id": "D1",
      "type": "door",
+     "kind": "rolling",
      "x0": 0.2,
      "z0": 9.9,
-     "x1": 3.4,
-     "z1": 10,
-     "kind": "rolling",
+     "x1": 3.35,
+     "z1": 10.0,
      "h": 2.8,
-     "closed": true
+     "closed": true,
+     "desc": "Cổng chính, cuốn lên"
     },
     {
+     "id": "D2",
      "type": "fold",
+     "kind": "fold",
      "x0": 0.2,
      "z0": 4.9,
      "x1": 3.4,
      "z1": 5.0,
-     "h": 2.7
+     "hinge": "x0",
+     "opensTo": "z+",
+     "leaves": 4,
+     "h": 2.7,
+     "desc": "Kính xếp, dồn về trái, gập về phía gara"
     },
     {
-     "type": "door",
+     "id": "D3",
+     "type": "slidedoor",
+     "kind": "slide",
      "x0": 3.4,
      "z0": 5.15,
      "x1": 3.5,
      "z1": 5.85,
-     "h": 2.1
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.1,
+     "desc": "WC trệt, cánh chạy phía ngoài, trượt về phía mặt tiền"
     }
    ],
    "rooms": [
@@ -132,12 +143,7 @@
      "z0": 5.0,
      "x1": 4.9,
      "z1": 9.9,
-     "view": [
-      3.0,
-      9.3,
-      2.0,
-      5.0
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Bếp + ăn",
@@ -147,12 +153,7 @@
      "z0": 0.1,
      "x1": 3.4,
      "z1": 4.9,
-     "view": [
-      2.9,
-      4.4,
-      1.0,
-      1.0
-     ]
+     "autoFurnish": false
     },
     {
      "name": "WC trệt",
@@ -162,12 +163,7 @@
      "z0": 5.0,
      "x1": 4.9,
      "z1": 6.6,
-     "view": [
-      4.2,
-      6.2,
-      4.2,
-      5.0
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Giếng trời",
@@ -177,12 +173,7 @@
      "z0": 0.1,
      "x1": 4.9,
      "z1": 1.6,
-     "view": [
-      4.2,
-      1.2,
-      4.2,
-      0.1
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Cầu thang",
@@ -192,12 +183,7 @@
      "z0": 1.7,
      "x1": 4.9,
      "z1": 4.9,
-     "view": [
-      4.15,
-      4.5,
-      4.15,
-      1.7
-     ]
+     "autoFurnish": false
     }
    ],
    "items": [
@@ -207,7 +193,8 @@
      "z": 0.4,
      "w": 2.4,
      "d": 0.6,
-     "rot": 0
+     "rot": 0,
+     "fixed": true
     },
     {
      "type": "sink",
@@ -215,7 +202,8 @@
      "z": 0.4,
      "w": 0.8,
      "d": 0.46,
-     "rot": 0
+     "rot": 0,
+     "fixed": true
     },
     {
      "type": "fridge",
@@ -223,7 +211,8 @@
      "z": 0.42,
      "w": 0.7,
      "d": 0.62,
-     "rot": 0
+     "rot": 0,
+     "fixed": true
     },
     {
      "type": "counter",
@@ -231,7 +220,8 @@
      "z": 1.9,
      "w": 2.4,
      "d": 0.6,
-     "rot": 90
+     "rot": 90,
+     "fixed": true
     },
     {
      "type": "stove",
@@ -239,7 +229,8 @@
      "z": 1.65,
      "w": 0.6,
      "d": 0.46,
-     "rot": 90
+     "rot": 90,
+     "fixed": true
     },
     {
      "type": "dining",
@@ -247,7 +238,8 @@
      "z": 2.4,
      "w": 1.3,
      "d": 1.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "shoecab",
@@ -255,7 +247,8 @@
      "z": 7.6,
      "w": 2.4,
      "d": 0.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "toilet",
@@ -263,7 +256,8 @@
      "z": 6.25,
      "w": 0.45,
      "d": 0.7,
-     "rot": 270
+     "rot": 270,
+     "fixed": true
     },
     {
      "type": "basin",
@@ -271,7 +265,8 @@
      "z": 6.38,
      "w": 0.6,
      "d": 0.42,
-     "rot": 180
+     "rot": 180,
+     "fixed": true
     },
     {
      "type": "shower",
@@ -279,39 +274,31 @@
      "z": 5.45,
      "w": 0.75,
      "d": 0.8,
-     "rot": 270
-    },
-    {
-     "type": "stair",
-     "x": 4.15,
-     "z": 3.3,
-     "w": 1.5,
-     "d": 3.2,
-     "rot": 0,
-     "dir": "u"
+     "rot": 270,
+     "fixed": true
     }
    ],
    "columns": [
     {
-     "x0": 0,
-     "z0": 0,
+     "x0": 0.0,
+     "z0": 0.0,
      "x1": 0.2,
      "z1": 0.2
     },
     {
      "x0": 3.35,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 3.55,
      "z1": 0.2
     },
     {
      "x0": 4.8,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 5.0,
      "z1": 0.2
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 4.85,
      "x1": 0.2,
      "z1": 5.05
@@ -323,7 +310,7 @@
      "z1": 5.05
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 9.8,
      "x1": 0.2,
      "z1": 10.0
@@ -351,18 +338,8 @@
     }
    ],
    "roofs": [],
-   "extras": [
-    {
-     "type": "car",
-     "model": "Suzuki XL7",
-     "x": 1.71,
-     "z": 7.4,
-     "w": 1.78,
-     "d": 4.45,
-     "h": 1.71,
-     "rot": 0
-    }
-   ]
+   "extras": [],
+   "equipment": []
   },
   {
    "id": "lau1",
@@ -372,13 +349,13 @@
    "ceil": 3.2,
    "walls": [
     {
-     "x0": 0,
-     "z0": 0,
-     "x1": 5,
+     "x0": 0.0,
+     "z0": 0.0,
+     "x1": 5.0,
      "z1": 0.1
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 0.1,
      "x1": 0.1,
      "z1": 9.9
@@ -386,7 +363,7 @@
     {
      "x0": 4.9,
      "z0": 0.1,
-     "x1": 5,
+     "x1": 5.0,
      "z1": 9.9
     },
     {
@@ -444,82 +421,125 @@
      "z1": 9.1
     },
     {
-     "x0": 0,
-     "z0": 9.9,
-     "x1": 0.1,
-     "z1": 10
-    },
-    {
-     "x0": 4.9,
-     "z0": 9.9,
-     "x1": 5,
-     "z1": 10
+     "x0": 3.5,
+     "z0": 9.0,
+     "x1": 4.9,
+     "z1": 9.1
     }
    ],
    "openings": [
     {
+     "id": "S3",
      "type": "window",
      "x0": 3.4,
      "z0": 0.5,
      "x1": 3.5,
      "z1": 1.4,
      "sill": 0.9,
-     "head": 2.4
+     "head": 2.4,
+     "desc": "Phòng ngủ 2 ra giếng trời"
     },
     {
+     "id": "S4",
      "type": "window",
      "x0": 3.9,
      "z0": 1.6,
      "x1": 4.5,
      "z1": 1.7,
      "sill": 1.4,
-     "head": 2.2
+     "head": 2.2,
+     "desc": "Giếng trời phía thang"
     },
     {
+     "id": "D4",
      "type": "door",
+     "kind": "swing",
      "x0": 2.5,
      "z0": 3.6,
      "x1": 3.3,
      "z1": 3.7,
-     "h": 2.2
+     "hinge": "x1",
+     "opensTo": "z-",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": -1,
+     "desc": "Bản lề phải, mở vào phòng ngủ 2"
     },
     {
+     "id": "D5",
      "type": "door",
+     "kind": "swing",
      "x0": 2.2,
-     "z0": 4.15,
+     "z0": 4.2,
      "x1": 2.3,
-     "z1": 4.85,
-     "h": 2.1
+     "z1": 4.9,
+     "hinge": "z0",
+     "opensTo": "x-",
+     "leaves": 1,
+     "h": 2.1,
+     "swing": 1,
+     "desc": "Mở vào WC chung"
     },
     {
+     "id": "D6",
      "type": "door",
+     "kind": "swing",
      "x0": 2.5,
      "z0": 5.3,
      "x1": 3.3,
      "z1": 5.4,
-     "h": 2.2
+     "hinge": "x1",
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": 1,
+     "desc": "Bản lề phải, mở vào master"
     },
     {
+     "id": "D7",
      "type": "slidedoor",
+     "kind": "slide",
      "x0": 0.9,
      "z0": 9.0,
      "x1": 2.5,
      "z1": 9.1,
-     "h": 2.4
+     "opensTo": "x-",
+     "leaves": 2,
+     "h": 2.4,
+     "desc": "2 cánh, cánh phải trượt sang trái"
+    },
+    {
+     "id": "D10",
+     "type": "door",
+     "kind": "swing",
+     "x0": 3.65,
+     "z0": 5.3,
+     "x1": 4.45,
+     "z1": 5.4,
+     "hinge": "x0",
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": 1,
+     "desc": "Bản lề trái, mở vào kho / góc làm việc"
+    },
+    {
+     "id": "S8",
+     "type": "window",
+     "x0": 3.7,
+     "z0": 9.0,
+     "x1": 4.7,
+     "z1": 9.1,
+     "sill": 0.9,
+     "head": 2.4,
+     "desc": "Kho / góc làm việc nhìn ra ban công"
     },
     {
      "type": "rail",
      "x0": 0.1,
      "z0": 9.9,
      "x1": 4.9,
-     "z1": 10
-    },
-    {
-     "type": "rail",
-     "x0": 3.5,
-     "z0": 9.0,
-     "x1": 4.9,
-     "z1": 9.1
+     "z1": 10.0
     }
    ],
    "rooms": [
@@ -531,12 +551,7 @@
      "z0": 0.1,
      "x1": 3.4,
      "z1": 3.6,
-     "view": [
-      2.9,
-      3.2,
-      1.0,
-      1.0
-     ]
+     "autoFurnish": false
     },
     {
      "name": "WC chung",
@@ -546,12 +561,7 @@
      "z0": 3.7,
      "x1": 2.2,
      "z1": 5.3,
-     "view": [
-      1.15,
-      4.9,
-      1.15,
-      3.7
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Sảnh thang lầu 1",
@@ -561,12 +571,7 @@
      "z0": 3.7,
      "x1": 3.5,
      "z1": 5.3,
-     "view": [
-      2.9,
-      4.9,
-      2.9,
-      3.7
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Phòng ngủ master",
@@ -576,27 +581,17 @@
      "z0": 5.4,
      "x1": 3.4,
      "z1": 9.0,
-     "view": [
-      2.9,
-      5.9,
-      1.0,
-      8.2
-     ]
+     "autoFurnish": false
     },
     {
-     "name": "Khoảng trống (chưa rõ)",
-     "use": "hall",
-     "floor": "out",
+     "name": "Kho / góc làm việc",
+     "use": "work",
+     "floor": "wood",
      "x0": 3.5,
      "z0": 5.4,
      "x1": 4.9,
      "z1": 9.0,
-     "view": [
-      4.2,
-      8.6,
-      4.2,
-      5.4
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Ban công",
@@ -606,12 +601,7 @@
      "z0": 9.1,
      "x1": 4.9,
      "z1": 9.9,
-     "view": [
-      4.4,
-      9.5,
-      0.5,
-      9.5
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Giếng trời",
@@ -621,12 +611,7 @@
      "z0": 0.1,
      "x1": 4.9,
      "z1": 1.6,
-     "view": [
-      4.2,
-      1.2,
-      4.2,
-      0.1
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Cầu thang",
@@ -636,12 +621,7 @@
      "z0": 1.7,
      "x1": 4.9,
      "z1": 5.3,
-     "view": [
-      4.2,
-      4.9,
-      4.2,
-      1.7
-     ]
+     "autoFurnish": false
     }
    ],
    "items": [
@@ -651,7 +631,8 @@
      "z": 1.6,
      "w": 1.6,
      "d": 2.0,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "nightstand",
@@ -659,7 +640,8 @@
      "z": 0.55,
      "w": 0.4,
      "d": 0.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "nightstand",
@@ -667,7 +649,8 @@
      "z": 2.65,
      "w": 0.4,
      "d": 0.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "desk",
@@ -675,7 +658,8 @@
      "z": 0.7,
      "w": 1.0,
      "d": 0.5,
-     "rot": 270
+     "rot": 270,
+     "fixed": false
     },
     {
      "type": "tvunit",
@@ -683,23 +667,26 @@
      "z": 2.3,
      "w": 1.0,
      "d": 0.22,
-     "rot": 270
+     "rot": 270,
+     "fixed": false
     },
     {
      "type": "wardrobe",
      "x": 0.96,
-     "z": 3.32,
+     "z": 3.27,
      "w": 1.65,
      "d": 0.55,
-     "rot": 180
+     "rot": 180,
+     "fixed": true
     },
     {
      "type": "shower",
-     "x": 0.55,
+     "x": 0.6,
      "z": 4.2,
      "w": 0.8,
      "d": 1.0,
-     "rot": 90
+     "rot": 90,
+     "fixed": true
     },
     {
      "type": "basin",
@@ -707,23 +694,26 @@
      "z": 3.93,
      "w": 0.6,
      "d": 0.45,
-     "rot": 0
+     "rot": 0,
+     "fixed": true
     },
     {
      "type": "toilet",
-     "x": 1.3,
+     "x": 1.35,
      "z": 4.93,
      "w": 0.45,
      "d": 0.7,
-     "rot": 180
+     "rot": 180,
+     "fixed": true
     },
     {
      "type": "wardrobe",
      "x": 1.05,
-     "z": 5.7,
+     "z": 5.73,
      "w": 1.8,
      "d": 0.55,
-     "rot": 0
+     "rot": 0,
+     "fixed": true
     },
     {
      "type": "bed",
@@ -731,7 +721,8 @@
      "z": 7.55,
      "w": 1.8,
      "d": 2.0,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "nightstand",
@@ -739,7 +730,8 @@
      "z": 6.4,
      "w": 0.4,
      "d": 0.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "nightstand",
@@ -747,7 +739,8 @@
      "z": 8.7,
      "w": 0.4,
      "d": 0.4,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "tvunit",
@@ -755,7 +748,8 @@
      "z": 7.1,
      "w": 1.2,
      "d": 0.22,
-     "rot": 270
+     "rot": 270,
+     "fixed": false
     },
     {
      "type": "desk",
@@ -763,47 +757,40 @@
      "z": 8.4,
      "w": 0.9,
      "d": 0.5,
-     "rot": 270
+     "rot": 270,
+     "fixed": false
     },
     {
      "type": "acunit",
-     "x": 0.28,
+     "x": 0.36,
      "z": 9.5,
      "w": 0.7,
      "d": 0.3,
-     "rot": 90
-    },
-    {
-     "type": "stair",
-     "x": 4.2,
-     "z": 3.5,
-     "w": 1.4,
-     "d": 3.6,
-     "rot": 0,
-     "dir": "u"
+     "rot": 90,
+     "fixed": false
     }
    ],
    "columns": [
     {
-     "x0": 0,
-     "z0": 0,
+     "x0": 0.0,
+     "z0": 0.0,
      "x1": 0.2,
      "z1": 0.2
     },
     {
      "x0": 3.35,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 3.55,
      "z1": 0.2
     },
     {
      "x0": 4.8,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 5.0,
      "z1": 0.2
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 3.55,
      "x1": 0.2,
      "z1": 3.75
@@ -815,7 +802,7 @@
      "z1": 3.75
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 5.25,
      "x1": 0.2,
      "z1": 5.45
@@ -833,7 +820,7 @@
      "z1": 5.45
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 8.95,
      "x1": 0.2,
      "z1": 9.15
@@ -851,7 +838,7 @@
      "z1": 9.15
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 9.8,
      "x1": 0.2,
      "z1": 10.0
@@ -876,11 +863,49 @@
      "x0": 3.5,
      "z0": 1.7,
      "x1": 4.9,
-     "z1": 4.9
+     "z1": 4.15
     }
    ],
    "roofs": [],
-   "extras": []
+   "extras": [],
+   "equipment": [
+    {
+     "type": "indoor_ac",
+     "name": "máy lạnh phòng ngủ 2 (tường sau)",
+     "x0": 1.35,
+     "z0": 0.1,
+     "x1": 2.15,
+     "z1": 0.32,
+     "elevation": 2.4
+    },
+    {
+     "type": "indoor_ac",
+     "name": "máy lạnh master (trên cửa D6)",
+     "x0": 2.5,
+     "z0": 5.4,
+     "x1": 3.3,
+     "z1": 5.62,
+     "elevation": 2.4
+    },
+    {
+     "type": "indoor_ac",
+     "name": "máy lạnh kho / làm việc (tường phải)",
+     "x0": 4.68,
+     "z0": 6.8,
+     "x1": 4.9,
+     "z1": 7.6,
+     "elevation": 2.4
+    },
+    {
+     "type": "shaft",
+     "name": "hộp gen",
+     "x0": 0.1,
+     "z0": 4.9,
+     "x1": 0.5,
+     "z1": 5.3,
+     "elevation": 0.0
+    }
+   ]
   },
   {
    "id": "tum",
@@ -890,13 +915,13 @@
    "ceil": 2.8,
    "walls": [
     {
-     "x0": 0,
-     "z0": 0,
-     "x1": 5,
+     "x0": 0.0,
+     "z0": 0.0,
+     "x1": 5.0,
      "z1": 0.1
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 0.1,
      "x1": 0.1,
      "z1": 5.4
@@ -904,7 +929,7 @@
     {
      "x0": 4.9,
      "z0": 0.1,
-     "x1": 5,
+     "x1": 5.0,
      "z1": 5.4
     },
     {
@@ -936,66 +961,75 @@
      "z0": 5.3,
      "x1": 4.9,
      "z1": 5.4
-    },
-    {
-     "x0": 0,
-     "z0": 9.9,
-     "x1": 0.1,
-     "z1": 10
-    },
-    {
-     "x0": 4.9,
-     "z0": 9.9,
-     "x1": 5,
-     "z1": 10
     }
    ],
    "openings": [
     {
+     "id": "S5",
      "type": "window",
      "x0": 3.4,
      "z0": 0.5,
      "x1": 3.5,
      "z1": 1.4,
      "sill": 0.9,
-     "head": 2.4
+     "head": 2.4,
+     "desc": "Phòng giặt ra giếng trời"
     },
     {
+     "id": "S6",
      "type": "window",
      "x0": 3.9,
      "z0": 1.6,
      "x1": 4.5,
      "z1": 1.7,
      "sill": 1.4,
-     "head": 2.2
+     "head": 2.2,
+     "desc": "Giếng trời phía thang"
     },
     {
+     "id": "S7",
+     "type": "window",
+     "x0": 0.8,
+     "z0": 3.5,
+     "x1": 2.0,
+     "z1": 3.6,
+     "sill": 1.0,
+     "head": 2.2,
+     "desc": "Phòng giặt nhìn ra sân"
+    },
+    {
+     "id": "D8",
      "type": "door",
+     "kind": "swing",
      "x0": 2.4,
      "z0": 3.5,
      "x1": 3.2,
      "z1": 3.6,
-     "h": 2.1
+     "hinge": "x1",
+     "opensTo": "z-",
+     "leaves": 1,
+     "h": 2.1,
+     "swing": -1,
+     "desc": "Từ sân thượng, mở vào phòng giặt (đề xuất)"
     },
     {
+     "id": "D9",
      "type": "door",
+     "kind": "swing",
      "x0": 3.55,
      "z0": 5.3,
      "x1": 4.35,
      "z1": 5.4,
-     "h": 2.2
-    },
-    {
-     "type": "door",
-     "x0": 3.4,
-     "z0": 4.2,
-     "x1": 3.5,
-     "z1": 5.0,
-     "h": 2.1
+     "hinge": "x1",
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": 1,
+     "desc": "Từ tum ra sân thượng"
     },
     {
      "type": "rail",
-     "x0": 0,
+     "x0": 0.0,
      "z0": 5.4,
      "x1": 0.1,
      "z1": 9.9
@@ -1004,32 +1038,27 @@
      "type": "rail",
      "x0": 4.9,
      "z0": 5.4,
-     "x1": 5,
+     "x1": 5.0,
      "z1": 9.9
     },
     {
      "type": "rail",
-     "x0": 0.1,
+     "x0": 0.0,
      "z0": 9.9,
-     "x1": 4.9,
-     "z1": 10
+     "x1": 5.0,
+     "z1": 10.0
     }
    ],
    "rooms": [
     {
      "name": "Phòng giặt",
-     "use": "hall",
+     "use": "balcony",
      "floor": "tile",
      "x0": 0.1,
      "z0": 0.1,
      "x1": 3.4,
      "z1": 3.5,
-     "view": [
-      2.8,
-      3.0,
-      1.0,
-      0.8
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Sân thượng",
@@ -1039,12 +1068,7 @@
      "z0": 3.6,
      "x1": 3.4,
      "z1": 9.9,
-     "view": [
-      2.8,
-      4.2,
-      1.0,
-      9.0
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Sân thượng trước",
@@ -1054,12 +1078,7 @@
      "z0": 5.4,
      "x1": 4.9,
      "z1": 9.9,
-     "view": [
-      4.15,
-      9.5,
-      4.15,
-      5.4
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Giếng trời",
@@ -1069,12 +1088,7 @@
      "z0": 0.1,
      "x1": 4.9,
      "z1": 1.6,
-     "view": [
-      4.2,
-      1.2,
-      4.2,
-      0.1
-     ]
+     "autoFurnish": false
     },
     {
      "name": "Tum thang",
@@ -1084,12 +1098,7 @@
      "z0": 1.7,
      "x1": 4.9,
      "z1": 5.3,
-     "view": [
-      4.2,
-      4.9,
-      4.2,
-      1.7
-     ]
+     "autoFurnish": false
     }
    ],
    "items": [
@@ -1099,7 +1108,8 @@
      "z": 0.7,
      "w": 0.6,
      "d": 0.6,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "washer",
@@ -1107,7 +1117,8 @@
      "z": 2.7,
      "w": 0.6,
      "d": 0.6,
-     "rot": 90
+     "rot": 90,
+     "fixed": false
     },
     {
      "type": "sink",
@@ -1115,7 +1126,8 @@
      "z": 1.7,
      "w": 0.8,
      "d": 0.46,
-     "rot": 90
+     "rot": 90,
+     "fixed": true
     },
     {
      "type": "shelf",
@@ -1123,7 +1135,8 @@
      "z": 1.2,
      "w": 1.4,
      "d": 0.35,
-     "rot": 270
+     "rot": 270,
+     "fixed": false
     },
     {
      "type": "plant",
@@ -1131,7 +1144,8 @@
      "z": 9.45,
      "w": 0.6,
      "d": 0.6,
-     "rot": 0
+     "rot": 0,
+     "fixed": false
     },
     {
      "type": "plant",
@@ -1139,7 +1153,8 @@
      "z": 9.55,
      "w": 0.45,
      "d": 0.45,
-     "rot": 0
+     "rot": 0,
+     "fixed": false
     },
     {
      "type": "plant",
@@ -1147,7 +1162,8 @@
      "z": 9.55,
      "w": 0.45,
      "d": 0.45,
-     "rot": 0
+     "rot": 0,
+     "fixed": false
     },
     {
      "type": "plant",
@@ -1155,7 +1171,8 @@
      "z": 9.4,
      "w": 0.6,
      "d": 0.6,
-     "rot": 0
+     "rot": 0,
+     "fixed": false
     },
     {
      "type": "coffee",
@@ -1163,30 +1180,31 @@
      "z": 7.9,
      "w": 0.7,
      "d": 0.7,
-     "rot": 0
+     "rot": 0,
+     "fixed": false
     }
    ],
    "columns": [
     {
-     "x0": 0,
-     "z0": 0,
+     "x0": 0.0,
+     "z0": 0.0,
      "x1": 0.2,
      "z1": 0.2
     },
     {
      "x0": 3.35,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 3.55,
      "z1": 0.2
     },
     {
      "x0": 4.8,
-     "z0": 0,
+     "z0": 0.0,
      "x1": 5.0,
      "z1": 0.2
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 3.45,
      "x1": 0.2,
      "z1": 3.65
@@ -1198,7 +1216,7 @@
      "z1": 3.65
     },
     {
-     "x0": 0,
+     "x0": 0.0,
      "z0": 5.25,
      "x1": 0.2,
      "z1": 5.45
@@ -1229,33 +1247,41 @@
      "x0": 3.5,
      "z0": 1.7,
      "x1": 4.9,
-     "z1": 4.9
+     "z1": 3.9
     }
    ],
    "roofs": [
     {
      "type": "concrete",
-     "elevation": 9.85,
-     "x0": 0,
-     "z0": 0,
+     "x0": 0.0,
+     "z0": 0.0,
      "x1": 3.5,
-     "z1": 3.6
+     "z1": 3.6,
+     "elevation": 9.85
     },
     {
      "type": "concrete",
-     "elevation": 9.85,
      "x0": 3.4,
      "z0": 1.6,
-     "x1": 5,
-     "z1": 5.4
+     "x1": 5.0,
+     "z1": 5.4,
+     "elevation": 9.85
     },
     {
      "type": "louver",
-     "elevation": 9.7,
-     "x0": 0,
+     "x0": 0.0,
      "z0": 3.6,
      "x1": 3.4,
-     "z1": 6.6
+     "z1": 6.6,
+     "elevation": 9.7
+    },
+    {
+     "type": "louver",
+     "x0": 3.4,
+     "z0": 5.4,
+     "x1": 5.0,
+     "z1": 6.6,
+     "elevation": 9.7
     }
    ],
    "extras": [
@@ -1283,7 +1309,8 @@
      "d": 0.55,
      "rot": 180
     }
-   ]
+   ],
+   "equipment": []
   }
  ],
  "stairs": [
@@ -1292,33 +1319,31 @@
    "from": "tret",
    "to": "lau1",
    "rise": 3.55,
-   "risersOnDrawing": 17,
-   "width": 0.75,
+   "risersOnDrawing": 20,
+   "width": 0.7,
    "path": [
     [
-     3.2,
-     4.55
-    ],
-    [
-     4.5,
-     4.55
-    ],
-    [
-     4.5,
-     2.1
+     3.85,
+     4.4
     ],
     [
      3.85,
-     2.1
+     2.05
     ],
     [
-     3.85,
-     3.55
+     4.55,
+     2.05
     ],
     [
-     3.2,
-     3.9
+     4.55,
+     4.4
     ]
+   ],
+   "winders": 4,
+   "tread": 0.25,
+   "flights": [
+    8,
+    8
    ]
   },
   {
@@ -1326,45 +1351,47 @@
    "from": "lau1",
    "to": "tum",
    "rise": 3.35,
-   "risersOnDrawing": null,
+   "risersOnDrawing": 19,
    "width": 0.7,
    "path": [
     [
-     3.2,
-     4.9
-    ],
-    [
-     4.5,
-     4.9
-    ],
-    [
-     4.5,
-     2.1
+     3.85,
+     4.4
     ],
     [
      3.85,
-     2.1
+     2.05
     ],
     [
-     3.85,
-     4.7
+     4.55,
+     2.05
+    ],
+    [
+     4.55,
+     4.15
     ]
+   ],
+   "winders": 4,
+   "tread": 0.25,
+   "flights": [
+    8,
+    7
    ]
   }
  ],
+ "notes": [],
  "assumptions": [
-  "x từ trái sang phải, z từ phía sau (0) ra cổng (10), nhìn như trên bản vẽ; đơn vị mét.",
-  "Trần trệt 3,4 m hiểu là chiều cao thông thủy; sàn dày 0,15 m nên lầu 1 ở cao độ +3,55.",
-  "Lầu 1 (trần 3,2 m) và tum (trần 2,8 m) là giả định vì bản vẽ không ghi.",
-  "Cửa cuốn cao 2,8 m, cửa đi 2,1–2,2 m, lan can 1,1 m là giả định.",
-  "Tầng tum phỏng theo bản vẽ cũ, lật giếng trời sang phải cho thẳng hàng; chưa có bản vẽ mới."
+  "Mặt tiền hướng Nam; hai hông và phía sau giáp nhà bên.",
+  "Tầng tum là đề xuất, chưa có bản vẽ của người thiết kế.",
+  "Trần trệt 3,4 m là chiều cao thông thủy.",
+  "Thang có 4 bậc xoay ở phía sau; app vẽ gần đúng theo tim thang.",
+  "Cố định: bếp, thiết bị vệ sinh, tủ áo.",
+  "Lan can sát mép lỗ thang ở Lầu 1 (x 3500–3550, z 3700–4150) bỏ vì app tự vẽ.",
+  "Lan can sát mép lỗ thang ở Tum + sân thượng (x 3500–4200, z 3900–3950) bỏ vì app tự vẽ."
  ],
  "conflicts": [
-  "Cầu thang trệt: 17 bậc cho độ cao 3,55 m là khoảng 209 mm mỗi bậc, dốc. Cần khoảng 20–21 bậc hoặc xác nhận 3,4 m là cao độ sàn đến sàn.",
-  "Lầu 1: các đoạn kích thước dọc cộng lại 10,1 m, ghi tổng 10 m. Đã giảm ban công còn 0,8 m.",
-  "WC ghi \"dưới gầm thang\" nhưng vẽ ngoài vùng cầu thang. Đã đặt theo hình vẽ.",
-  "Cột trệt ở z≈4,95 m, cột lầu 1 ở z≈3,65 và 5,35 m: không thẳng trục, cần kỹ sư kết cấu xác nhận.",
-  "Lầu 1: ô x 3,5–4,9, z 5,4–9,0 không ghi công năng.",
-  "Ô tô 4,45 m trong khoảng 4,9 m; bên trái cách tủ giày khoảng 0,3 m, khó mở cửa xe."
+  "Cột không thẳng trục giữa các tầng: cần kỹ sư thiết kế dầm chuyển, móng.",
+  "Cần kỹ sư xác nhận chiều cao thông thủy trên thang sau khi có dầm và kết cấu bậc xoay.",
+  "Cần kỹ sư xác nhận chống thấm WC lầu 1, giếng trời, sân thượng."
  ]
 }

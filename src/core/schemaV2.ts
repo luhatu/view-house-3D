@@ -1,8 +1,12 @@
 import type {
+  EquipmentItem,
+  EquipmentType,
   ExtraProp,
   ExtraPropType,
   FurnitureType,
   LevelPlan,
+  OpeningDir,
+  OpeningHinge,
   OpeningKind,
   OpeningType,
   Plan,
@@ -24,6 +28,9 @@ export const MAX_RISER_HEIGHT = 0.19;
 
 const OPENING_TYPES = new Set<OpeningType>(['door', 'slidedoor', 'window', 'rail', 'fold']);
 const OPENING_KINDS = new Set<OpeningKind>(['rolling', 'swing', 'slide', 'fold']);
+const OPENING_HINGES = new Set<OpeningHinge>(['x0', 'x1', 'z0', 'z1']);
+const OPENING_DIRS = new Set<OpeningDir>(['x+', 'x-', 'z+', 'z-']);
+const EQUIPMENT_TYPES = new Set<EquipmentType>(['indoor_ac', 'shaft', 'other']);
 const ROOM_USES = new Set<RoomUse>(['living', 'bed', 'work', 'entry', 'kitchen', 'wc', 'balcony', 'hall']);
 const ROOM_FLOORS = new Set<RoomFloor>(['wood', 'tile', 'out']);
 const STAIR_DIRS = new Set<StairDir>(['straight', 'l', 'u']);
@@ -87,6 +94,7 @@ export interface PlanV2Summary {
   voidCount: number;
   roofCount: number;
   extraCount: number;
+  equipmentCount: number;
   stairCount: number;
   assumptionCount: number;
   conflictCount: number;
@@ -171,6 +179,90 @@ function checkOpening(
   }
   if (obj.swing !== undefined && !isNum(obj.swing)) {
     errors.push({ path: `${path}.swing`, message: 'phải là số hữu hạn', severity: 'error', levelId });
+  }
+  if (obj.id !== undefined && typeof obj.id !== 'string') {
+    errors.push({ path: `${path}.id`, message: 'phải là chuỗi ký tự', severity: 'error', levelId });
+  }
+  if (obj.desc !== undefined && typeof obj.desc !== 'string') {
+    errors.push({ path: `${path}.desc`, message: 'phải là chuỗi ký tự', severity: 'error', levelId });
+  }
+  if (obj.leaves !== undefined) {
+    if (!isNum(obj.leaves) || !Number.isInteger(obj.leaves) || obj.leaves < 1) {
+      errors.push({ path: `${path}.leaves`, message: 'số cánh (leaves) phải là số nguyên >= 1', severity: 'error', levelId });
+    }
+  }
+  const hor = (obj.x1 as number) - (obj.x0 as number) >= (obj.z1 as number) - (obj.z0 as number);
+  if (obj.hinge !== undefined) {
+    if (!isNonEmptyStr(obj.hinge) || !OPENING_HINGES.has(obj.hinge as OpeningHinge)) {
+      errors.push({
+        path: `${path}.hinge`,
+        message: `giá trị hinge không hợp lệ (${String(obj.hinge)}); chấp nhận: x0, x1, z0, z1`,
+        severity: 'error',
+        levelId,
+      });
+    } else {
+      const hAxisX = obj.hinge === 'x0' || obj.hinge === 'x1';
+      if (hor && !hAxisX) {
+        errors.push({
+          path: `${path}.hinge`,
+          message: `cửa nằm ngang (trục x) nên hinge phải là "x0" hoặc "x1", đang nhận "${obj.hinge}"`,
+          severity: 'error',
+          levelId,
+        });
+      } else if (!hor && hAxisX) {
+        errors.push({
+          path: `${path}.hinge`,
+          message: `cửa nằm dọc (trục z) nên hinge phải là "z0" hoặc "z1", đang nhận "${obj.hinge}"`,
+          severity: 'error',
+          levelId,
+        });
+      }
+    }
+  }
+  if (obj.opensTo !== undefined) {
+    if (!isNonEmptyStr(obj.opensTo) || !OPENING_DIRS.has(obj.opensTo as OpeningDir)) {
+      errors.push({
+        path: `${path}.opensTo`,
+        message: `giá trị opensTo không hợp lệ (${String(obj.opensTo)}); chấp nhận: x+, x-, z+, z-`,
+        severity: 'error',
+        levelId,
+      });
+    } else {
+      const dAxisX = obj.opensTo === 'x+' || obj.opensTo === 'x-';
+      if (obj.type === 'slidedoor') {
+        if (hor && !dAxisX) {
+          errors.push({
+            path: `${path}.opensTo`,
+            message: `cửa lùa ngang trượt theo trục x ("x+"/"x-"), đang nhận "${obj.opensTo}"`,
+            severity: 'error',
+            levelId,
+          });
+        } else if (!hor && dAxisX) {
+          errors.push({
+            path: `${path}.opensTo`,
+            message: `cửa lùa dọc trượt theo trục z ("z+"/"z-"), đang nhận "${obj.opensTo}"`,
+            severity: 'error',
+            levelId,
+          });
+        }
+      } else if (obj.type === 'door' || obj.type === 'fold') {
+        if (hor && dAxisX) {
+          errors.push({
+            path: `${path}.opensTo`,
+            message: `cửa trên tường ngang phải mở/gập theo trục z ("z+"/"z-"), đang nhận "${obj.opensTo}"`,
+            severity: 'error',
+            levelId,
+          });
+        } else if (!hor && !dAxisX) {
+          errors.push({
+            path: `${path}.opensTo`,
+            message: `cửa trên tường dọc phải mở/gập theo trục x ("x+"/"x-"), đang nhận "${obj.opensTo}"`,
+            severity: 'error',
+            levelId,
+          });
+        }
+      }
+    }
   }
 }
 
@@ -263,6 +355,9 @@ function checkItem(
       levelId,
     });
   }
+  if (it.fixed !== undefined && typeof it.fixed !== 'boolean') {
+    errors.push({ path: `${path}.fixed`, message: 'phải là boolean (true/false)', severity: 'error', levelId });
+  }
 }
 
 function checkVoid(v: unknown, path: string, errors: SchemaIssue[], levelId?: string): void {
@@ -323,6 +418,28 @@ function checkExtra(e: unknown, path: string, errors: SchemaIssue[], levelId?: s
   }
   if (e.h !== undefined && !isPosNum(e.h)) {
     errors.push({ path: `${path}.h`, message: 'chiều cao (h) phải > 0', severity: 'error', levelId });
+  }
+}
+
+function checkEquipment(eq: unknown, path: string, errors: SchemaIssue[], levelId?: string): void {
+  if (!checkRect(eq, path, errors, true, levelId)) return;
+  const obj = eq as Record<string, unknown>;
+  if (!isNonEmptyStr(obj.type) || !EQUIPMENT_TYPES.has(obj.type as EquipmentType)) {
+    errors.push({
+      path: `${path}.type`,
+      message: `loại thiết bị không hợp lệ (${String(obj.type)}); chấp nhận: ${[...EQUIPMENT_TYPES].join(', ')}`,
+      severity: 'error',
+      levelId,
+    });
+  }
+  if (!isNonEmptyStr(obj.name)) {
+    errors.push({ path: `${path}.name`, message: 'thiếu tên thiết bị (name)', severity: 'error', levelId });
+  }
+  if (!isNum(obj.elevation) || obj.elevation < 0) {
+    errors.push({ path: `${path}.elevation`, message: 'cao độ đáy thiết bị (elevation) phải là số >= 0', severity: 'error', levelId });
+  }
+  if (obj.h !== undefined && !isPosNum(obj.h)) {
+    errors.push({ path: `${path}.h`, message: 'chiều cao thiết bị (h) phải > 0', severity: 'error', levelId });
   }
 }
 
@@ -427,6 +544,14 @@ function checkLevel(
     }
   } else if (isV2) {
     warnings.push({ path: `${path}.extras`, message: 'thiếu trường extras (sẽ mặc định là [])', severity: 'warning', levelId });
+  }
+
+  if (lv.equipment !== undefined) {
+    if (!Array.isArray(lv.equipment)) {
+      errors.push({ path: `${path}.equipment`, message: 'phải là mảng thiết bị kỹ thuật (equipment)', severity: 'error', levelId });
+    } else {
+      lv.equipment.forEach((eq, i) => checkEquipment(eq, `${path}.equipment[${i}]`, errors, levelId));
+    }
   }
 
   return {
@@ -542,6 +667,35 @@ function checkStairs(
           }
         }
       });
+    }
+
+    if (st.winders !== undefined) {
+      if (!isNum(st.winders) || !Number.isInteger(st.winders) || st.winders < 1) {
+        errors.push({ path: `${path}.winders`, message: 'số bậc xoay (winders) phải là số nguyên >= 1', severity: 'error', levelId: from });
+      }
+    }
+    if (st.tread !== undefined && !isPosNum(st.tread)) {
+      errors.push({ path: `${path}.tread`, message: 'mặt bậc (tread) phải > 0', severity: 'error', levelId: from });
+    }
+    if (st.flights !== undefined) {
+      if (!Array.isArray(st.flights) || !st.flights.length || !st.flights.every((n) => isNum(n) && Number.isInteger(n) && n >= 1)) {
+        errors.push({ path: `${path}.flights`, message: 'flights phải là mảng số nguyên dương (số bậc thẳng mỗi vế)', severity: 'error', levelId: from });
+      } else if (
+        isNum(st.winders) &&
+        Number.isInteger(st.winders) &&
+        isNum(st.risersOnDrawing) &&
+        Number.isInteger(st.risersOnDrawing)
+      ) {
+        const sumSteps = (st.flights as number[]).reduce((a, b) => a + b, 0) + st.winders;
+        if (sumSteps !== st.risersOnDrawing) {
+          warnings.push({
+            path: `${path}.flights`,
+            message: `tổng bậc flights (${(st.flights as number[]).join('+')}) + winders (${st.winders}) = ${sumSteps}, khác risersOnDrawing (${st.risersOnDrawing})`,
+            severity: 'warning',
+            levelId: from,
+          });
+        }
+      }
     }
   });
 }
@@ -710,6 +864,7 @@ export function normalizeToV2(input: Plan): Plan {
             voids: copy.voids,
             roofs: copy.roofs,
             extras: copy.extras,
+            ...(Array.isArray(copy.equipment) ? { equipment: copy.equipment } : {}),
           },
         ];
 
@@ -735,6 +890,7 @@ export function normalizeToV2(input: Plan): Plan {
       voids: Array.isArray(lv.voids) ? lv.voids : ([] as VoidOpening[]),
       roofs: Array.isArray(lv.roofs) ? lv.roofs : ([] as RoofSlab[]),
       extras: Array.isArray(lv.extras) ? lv.extras : ([] as ExtraProp[]),
+      ...(Array.isArray(lv.equipment) ? { equipment: lv.equipment as EquipmentItem[] } : {}),
     };
   });
 
@@ -777,6 +933,7 @@ export function summarizePlanV2(plan: Plan): PlanV2Summary {
     voidCount: ls.reduce((s, l) => s + (l.voids?.length || 0), 0),
     roofCount: ls.reduce((s, l) => s + (l.roofs?.length || 0), 0),
     extraCount: ls.reduce((s, l) => s + (l.extras?.length || 0), 0),
+    equipmentCount: ls.reduce((s, l) => s + (l.equipment?.length || 0), 0),
     stairCount: plan.stairs?.length || 0,
     assumptionCount: plan.assumptions?.length || 0,
     conflictCount: plan.conflicts?.length || 0,

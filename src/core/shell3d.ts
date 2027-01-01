@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  EquipmentItem,
   ExtraProp,
   LevelPlan,
   Opening,
@@ -29,6 +30,84 @@ export const SLIDE_OPEN_RATIO = 0.97;
 export const FOLD_MAX_RAD = 1.52;
 export const DOOR_OPEN_REST_AMT = 0.97;
 
+export interface DoorMeta {
+  hor: boolean;
+  /** -1 = x0/z0 (-len/2), +1 = x1/z1 (+len/2) */
+  hingeSide: -1 | 1;
+  /** +1 = local +Z, -1 = local -Z (for swing/fold perpendicular to wall) */
+  localOpensSign: -1 | 1;
+  /** pivot.rotation.y sign for single-leaf swing door */
+  swingDir: -1 | 1;
+  /** +1 = local +X, -1 = local -X (slide travel direction) */
+  slideDir: -1 | 1;
+  /** leaf count (defaults: swing=2 if len>1.25 else 1, slide=1, fold=6) */
+  leaves: number;
+}
+
+/**
+ * Computes consistent hinge, swing/fold side, slide direction, and leaf count
+ * shared by 3D door builders, animations, 2D floor plan, and minimap.
+ * Priority: `opensTo` > `swing` > legacy default.
+ */
+export function resolveDoorMeta(o: Opening): DoorMeta {
+  const hor = o.x1 - o.x0 >= o.z1 - o.z0;
+  const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
+
+  let hingeSide: -1 | 1;
+  if (o.hinge === 'x0' || o.hinge === 'z0') {
+    hingeSide = -1;
+  } else if (o.hinge === 'x1' || o.hinge === 'z1') {
+    hingeSide = 1;
+  } else {
+    hingeSide = o.type === 'fold' ? -1 : 1;
+  }
+
+  let localOpensSign: -1 | 1 = 1;
+  if (o.opensTo) {
+    if (hor) {
+      localOpensSign = o.opensTo === 'z-' ? -1 : 1;
+    } else {
+      // Vertical wall group rotates -π/2 around Y, so local +Z = world -X
+      localOpensSign = o.opensTo === 'x+' ? -1 : 1;
+    }
+  } else if (o.type === 'door' && typeof o.swing === 'number' && o.swing !== 0) {
+    const sw: -1 | 1 = o.swing < 0 ? -1 : 1;
+    localOpensSign = (hingeSide * sw) as -1 | 1;
+  } else {
+    localOpensSign = 1;
+  }
+
+  const swingDir: -1 | 1 =
+    !o.opensTo && o.type === 'door' && typeof o.swing === 'number' && o.swing !== 0
+      ? o.swing < 0
+        ? -1
+        : 1
+      : ((hingeSide * localOpensSign) as -1 | 1);
+
+  let slideDir: -1 | 1 = 1;
+  if (o.opensTo) {
+    if (hor) {
+      slideDir = o.opensTo === 'x-' ? -1 : 1;
+    } else {
+      // Vertical wall group rotates -π/2 around Y, so local +X = world +Z
+      slideDir = o.opensTo === 'z-' ? -1 : 1;
+    }
+  }
+
+  let leaves: number;
+  if (typeof o.leaves === 'number' && Number.isInteger(o.leaves) && o.leaves >= 1) {
+    leaves = o.leaves;
+  } else if (o.type === 'door') {
+    leaves = len > 1.25 ? 2 : 1;
+  } else if (o.type === 'fold') {
+    leaves = 6;
+  } else {
+    leaves = 1;
+  }
+
+  return { hor, hingeSide, localOpensSign, swingDir, slideDir, leaves };
+}
+
 export interface DoorAnimEntry {
   kind: 'swing' | 'slide' | 'fold' | 'rolling';
   rect: Rect;
@@ -41,12 +120,53 @@ export interface DoorAnimEntry {
   targetAmt: number;
   baseOpen: boolean;
   swingDir: number;
+  hingeSide: -1 | 1;
+  localOpensSign: -1 | 1;
+  slideDir: -1 | 1;
+  slideBaseX?: number;
+  slideTravel?: number;
   pivot?: THREE.Group;
   pivot2?: THREE.Group;
   slideGroup?: THREE.Group;
   foldPanels?: { group: THREE.Group; index: number; pw: number }[];
   rollerCurtain?: THREE.Group;
   rollerMaxH?: number;
+}
+
+/**
+ * Applies the current `d.openAmt` pose to a door's 3D pivots/panels/curtain.
+ * Shared by initial build, walk-mode proximity animation, and tour playback.
+ */
+export function applyDoorPose(d: DoorAnimEntry): void {
+  if (d.kind === 'swing' && d.pivot) {
+    if (d.pivot2) {
+      const mag = d.openAmt * SWING_MAX_RAD * d.localOpensSign;
+      d.pivot.rotation.y = mag;
+      d.pivot2.rotation.y = -mag;
+    } else {
+      d.pivot.rotation.y = d.openAmt * SWING_MAX_RAD * d.swingDir;
+    }
+  } else if (d.kind === 'slide' && d.slideGroup) {
+    const base = d.slideBaseX ?? 0;
+    const travel = d.slideTravel ?? d.len * SLIDE_OPEN_RATIO;
+    d.slideGroup.position.x = base + d.slideDir * d.openAmt * travel;
+  } else if (d.kind === 'fold' && d.foldPanels?.length) {
+    const n = d.foldPanels.length;
+    const a = d.openAmt * FOLD_MAX_RAD;
+    const pw = d.len / n;
+    const run = pw * Math.cos(a);
+    const dirFromStack = -d.hingeSide;
+    const xEdge = d.hingeSide * (d.len / 2);
+    const zOff = d.localOpensSign * (pw * 0.5) * Math.sin(a);
+    for (const fp of d.foldPanels) {
+      fp.group.position.x = xEdge + dirFromStack * run * (fp.index + 0.5);
+      fp.group.position.z = zOff;
+      fp.group.rotation.y = (fp.index % 2 === 0 ? -1 : 1) * dirFromStack * d.localOpensSign * a;
+    }
+  } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
+    d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.06);
+    d.rollerCurtain.scale.y = Math.max(0.03, 1 - d.openAmt * 0.97);
+  }
 }
 
 export interface ShellAuditResult {
@@ -784,35 +904,43 @@ export function buildDoorAssembly(
     curtain.position.y = initAmt * (usableH - 0.06);
     curtain.scale.y = Math.max(0.03, 1 - initAmt * 0.97);
 
+    const entry: DoorAnimEntry = {
+      kind: 'rolling',
+      rect: o,
+      lvIdx,
+      worldX,
+      worldZ,
+      len,
+      dh,
+      openAmt: initAmt,
+      targetAmt: initAmt,
+      baseOpen,
+      swingDir: 1,
+      hingeSide: 1,
+      localOpensSign: 1,
+      slideDir: 1,
+      rollerCurtain: curtain,
+      rollerMaxH: usableH,
+    };
+    applyDoorPose(entry);
+
     return {
-      entry: {
-        kind: 'rolling',
-        rect: o,
-        lvIdx,
-        worldX,
-        worldZ,
-        len,
-        dh,
-        openAmt: initAmt,
-        targetAmt: initAmt,
-        baseOpen,
-        swingDir: 1,
-        rollerCurtain: curtain,
-        rollerMaxH: usableH,
-      },
+      entry,
       blocksInitially: !baseOpen,
     };
   }
 
+  const meta = resolveDoorMeta(o);
+
   if (o.type === 'door') {
-    const swingDir = o.swing || 1;
+    const { hingeSide, localOpensSign, swingDir, leaves } = meta;
     // Keep swing doors opened >95% by default so tours glide smoothly without flapping
     const baseOpen = true;
     const initAmt = SWING_REST_OPEN_AMT;
     const accentMat = pool.mat('#7d6956', { roughness: 0.78 });
 
-    if (len > 1.25) {
-      // Wide doorways (>1.25m) use double-leaf doors so each leaf protrudes half as far
+    if (leaves >= 2) {
+      // Double-leaf doorway
       const leafW = Math.max(0.25, (len - 0.11) / 2);
       const pivR = new THREE.Group();
       pivR.position.set(len / 2 - 0.045, 0, 0);
@@ -821,7 +949,6 @@ export function buildDoorAssembly(
       box(pivR, leafW * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, -leafW / 2, 0.22);
       box(pivR, leafW * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, -leafW / 2, dh * 0.52);
       box(pivR, 0.12, 0.025, 0.11, frameMat, -leafW + 0.09, 0.98);
-      pivR.rotation.y = initAmt * SWING_MAX_RAD * swingDir;
 
       const pivL = new THREE.Group();
       pivL.position.set(-len / 2 + 0.045, 0, 0);
@@ -830,41 +957,8 @@ export function buildDoorAssembly(
       box(pivL, leafW * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, leafW / 2, 0.22);
       box(pivL, leafW * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, leafW / 2, dh * 0.52);
       box(pivL, 0.12, 0.025, 0.11, frameMat, leafW - 0.09, 0.98);
-      pivL.rotation.y = -initAmt * SWING_MAX_RAD * swingDir;
 
-      return {
-        entry: {
-          kind: 'swing',
-          rect: o,
-          lvIdx,
-          worldX,
-          worldZ,
-          len,
-          dh,
-          openAmt: initAmt,
-          targetAmt: initAmt,
-          baseOpen,
-          swingDir,
-          pivot: pivR,
-          pivot2: pivL,
-        },
-        blocksInitially: !baseOpen,
-      };
-    }
-
-    const piv = new THREE.Group();
-    piv.position.set(len / 2 - 0.045, 0, 0);
-    g.add(piv);
-    const lw = Math.max(0.2, len - 0.09);
-    // Solid leaf + recessed panel accent + lever handle on both sides
-    box(piv, lw, dh - 0.06, 0.045, woodMat, -lw / 2, 0.01);
-    box(piv, lw * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, -lw / 2, 0.22);
-    box(piv, lw * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, -lw / 2, dh * 0.52);
-    box(piv, 0.13, 0.025, 0.11, frameMat, -lw + 0.11, 0.98);
-    piv.rotation.y = initAmt * SWING_MAX_RAD * swingDir;
-
-    return {
-      entry: {
+      const entry: DoorAnimEntry = {
         kind: 'swing',
         rect: o,
         lvIdx,
@@ -876,28 +970,92 @@ export function buildDoorAssembly(
         targetAmt: initAmt,
         baseOpen,
         swingDir,
-        pivot: piv,
-      },
+        hingeSide: 1,
+        localOpensSign,
+        slideDir: 1,
+        pivot: pivR,
+        pivot2: pivL,
+      };
+      applyDoorPose(entry);
+
+      return {
+        entry,
+        blocksInitially: !baseOpen,
+      };
+    }
+
+    const piv = new THREE.Group();
+    piv.position.set(hingeSide * (len / 2 - 0.045), 0, 0);
+    g.add(piv);
+    const lw = Math.max(0.2, len - 0.09);
+    const leafSign = -hingeSide; // extends away from hinge into doorway
+    // Solid leaf + recessed panel accent + lever handle on both sides
+    box(piv, lw, dh - 0.06, 0.045, woodMat, (leafSign * lw) / 2, 0.01);
+    box(piv, lw * 0.72, (dh - 0.36) * 0.45, 0.05, accentMat, (leafSign * lw) / 2, 0.22);
+    box(piv, lw * 0.72, (dh - 0.36) * 0.38, 0.05, accentMat, (leafSign * lw) / 2, dh * 0.52);
+    box(piv, 0.13, 0.025, 0.11, frameMat, leafSign * (lw - 0.11), 0.98);
+
+    const entry: DoorAnimEntry = {
+      kind: 'swing',
+      rect: o,
+      lvIdx,
+      worldX,
+      worldZ,
+      len,
+      dh,
+      openAmt: initAmt,
+      targetAmt: initAmt,
+      baseOpen,
+      swingDir,
+      hingeSide,
+      localOpensSign,
+      slideDir: 1,
+      pivot: piv,
+    };
+    applyDoorPose(entry);
+
+    return {
+      entry,
       blocksInitially: !baseOpen,
     };
   }
 
   if (o.type === 'slidedoor') {
-    // Fixed rail track at top & bottom
+    const { slideDir, leaves } = meta;
+    // Fixed rail track at top
     box(g, len, 0.03, th + 0.04, frameMat, 0, dh - 0.03);
-    const p = new THREE.Group();
     const baseOpen = slideOpen;
     const initAmt = baseOpen ? DOOR_OPEN_REST_AMT : 0;
-    p.position.set(initAmt * len * SLIDE_OPEN_RATIO, 0, th / 2 + 0.035);
-    g.add(p);
-    const pane = box(p, len, dh - 0.05, 0.012, glassMat, 0, 0.02);
-    pane.castShadow = false;
-    pane.userData.pane = true;
-    for (const i of [-1, 0, 1]) box(p, 0.038, dh - 0.05, 0.034, frameMat, i * (len / 2 - 0.019), 0.02);
-    for (const y of [0.02, dh - 0.07]) box(p, len, 0.04, 0.034, frameMat, 0, y);
 
-    return {
-      entry: {
+    const buildSlideLeaf = (parent: THREE.Group, w: number) => {
+      const pane = box(parent, w, dh - 0.05, 0.012, glassMat, 0, 0.02);
+      pane.castShadow = false;
+      pane.userData.pane = true;
+      for (const i of [-1, 0, 1]) {
+        box(parent, 0.038, dh - 0.05, 0.034, frameMat, i * (w / 2 - 0.019), 0.02);
+      }
+      for (const y of [0.02, dh - 0.07]) {
+        box(parent, w, 0.04, 0.034, frameMat, 0, y);
+      }
+    };
+
+    if (leaves >= 2) {
+      // 2-leaf slider: fixed leaf sits at the destination end (`slideDir`),
+      // sliding leaf starts at the opposite end and slides over it toward `slideDir`.
+      const leafW = len / 2 + 0.02;
+      const fixedGrp = new THREE.Group();
+      fixedGrp.position.set(slideDir * (len / 2 - leafW / 2), 0, th / 2 - 0.008);
+      g.add(fixedGrp);
+      buildSlideLeaf(fixedGrp, leafW);
+
+      const slideBaseX = -slideDir * (len / 2 - leafW / 2);
+      const slideTravel = Math.max(0.1, len - leafW);
+      const p = new THREE.Group();
+      p.position.set(slideBaseX, 0, th / 2 + 0.035);
+      g.add(p);
+      buildSlideLeaf(p, leafW);
+
+      const entry: DoorAnimEntry = {
         kind: 'slide',
         rect: o,
         lvIdx,
@@ -909,35 +1067,29 @@ export function buildDoorAssembly(
         targetAmt: initAmt,
         baseOpen,
         swingDir: 1,
+        hingeSide: slideDir < 0 ? -1 : 1,
+        localOpensSign: 1,
+        slideDir,
+        slideBaseX,
+        slideTravel,
         slideGroup: p,
-      },
-      blocksInitially: !baseOpen,
-    };
-  }
+      };
+      applyDoorPose(entry);
 
-  // Bi-fold glass/wood door (`type === 'fold'`)
-  const n = 6;
-  const pw = len / n;
-  const baseOpen = foldOpen;
-  const initAmt = baseOpen ? DOOR_OPEN_REST_AMT : 0;
-  const a = initAmt * FOLD_MAX_RAD;
-  const foldPanels: { group: THREE.Group; index: number; pw: number }[] = [];
-  const frostedMat = pool.mat('#edf0ea', { transparent: true, opacity: 0.62, roughness: 0.14, depthWrite: false });
-  for (let i = 0; i < n; i++) {
-    const pan = new THREE.Group();
-    const run = pw * Math.cos(a);
-    pan.position.set(-len / 2 + run * (i + 0.5), 0, 0);
-    pan.rotation.y = (i % 2 ? 1 : -1) * a;
-    g.add(pan);
-    box(pan, pw - 0.012, dh - 0.06, 0.03, frameMat, 0, 0.01);
-    const gl = box(pan, pw * 0.72, dh * 0.78, 0.034, frostedMat, 0, dh * 0.12);
-    gl.castShadow = false;
-    gl.userData.pane = true;
-    foldPanels.push({ group: pan, index: i, pw });
-  }
-  return {
-    entry: {
-      kind: 'fold',
+      return {
+        entry,
+        blocksInitially: !baseOpen,
+      };
+    }
+
+    // 1-leaf slider running outside the wall face toward `slideDir`
+    const p = new THREE.Group();
+    p.position.set(0, 0, th / 2 + 0.035);
+    g.add(p);
+    buildSlideLeaf(p, len);
+
+    const entry: DoorAnimEntry = {
+      kind: 'slide',
       rect: o,
       lvIdx,
       worldX,
@@ -948,10 +1100,194 @@ export function buildDoorAssembly(
       targetAmt: initAmt,
       baseOpen,
       swingDir: 1,
-      foldPanels,
-    },
+      hingeSide: slideDir < 0 ? -1 : 1,
+      localOpensSign: 1,
+      slideDir,
+      slideBaseX: 0,
+      slideTravel: len * SLIDE_OPEN_RATIO,
+      slideGroup: p,
+    };
+    applyDoorPose(entry);
+
+    return {
+      entry,
+      blocksInitially: !baseOpen,
+    };
+  }
+
+  // Bi-fold glass/wood door (`type === 'fold'`)
+  const { hingeSide, localOpensSign } = meta;
+  const n = Math.max(2, meta.leaves);
+  const pw = len / n;
+  const baseOpen = foldOpen;
+  const initAmt = baseOpen ? DOOR_OPEN_REST_AMT : 0;
+  const foldPanels: { group: THREE.Group; index: number; pw: number }[] = [];
+  const frostedMat = pool.mat('#edf0ea', { transparent: true, opacity: 0.62, roughness: 0.14, depthWrite: false });
+  for (let i = 0; i < n; i++) {
+    const pan = new THREE.Group();
+    g.add(pan);
+    box(pan, pw - 0.012, dh - 0.06, 0.03, frameMat, 0, 0.01);
+    const gl = box(pan, pw * 0.72, dh * 0.78, 0.034, frostedMat, 0, dh * 0.12);
+    gl.castShadow = false;
+    gl.userData.pane = true;
+    foldPanels.push({ group: pan, index: i, pw });
+  }
+  const entry: DoorAnimEntry = {
+    kind: 'fold',
+    rect: o,
+    lvIdx,
+    worldX,
+    worldZ,
+    len,
+    dh,
+    openAmt: initAmt,
+    targetAmt: initAmt,
+    baseOpen,
+    swingDir: 1,
+    hingeSide,
+    localOpensSign,
+    slideDir: 1,
+    foldPanels,
+  };
+  applyDoorPose(entry);
+  return {
+    entry,
     blocksInitially: !baseOpen,
   };
+}
+
+/**
+ * Builds mounted equipment & technical shafts from `levels[].equipment[]`:
+ * - `indoor_ac`: wall-mounted split AC indoor unit facing into the room (does NOT block walking).
+ * - `shaft`: floor-to-ceiling vertical technical enclosure (blocks walking).
+ * - `other`: simple labeled box (blocks walking when elevation < 1.8 m).
+ */
+export function buildEquipmentAssembly(
+  parent: THREE.Group,
+  pool: MaterialPool,
+  eq: EquipmentItem,
+  lv: LevelPlan,
+  wallMat: THREE.Material,
+  frameMat: THREE.Material,
+): { blocksWalk: boolean } {
+  const w = Math.max(0.05, eq.x1 - eq.x0);
+  const d = Math.max(0.05, eq.z1 - eq.z0);
+  const cx = (eq.x0 + eq.x1) / 2;
+  const cz = (eq.z0 + eq.z1) / 2;
+  const H = lv.ceil || 3;
+
+  if (eq.type === 'shaft') {
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    parent.add(g);
+    box(g, w, H, d, wallMat, 0, 0, 0);
+    // Subtle recessed vertical access trim panel
+    const trimMat = pool.mat('#d6d9dc', { roughness: 0.72 });
+    const panelW = Math.max(0.12, Math.min(w, d) * 0.62);
+    if (w >= d) {
+      box(g, panelW, Math.min(1.1, H * 0.45), 0.014, trimMat, 0, 0.85, d / 2 + 0.004);
+      box(g, w + 0.012, 0.07, d + 0.012, frameMat, 0, 0.01, 0);
+    } else {
+      box(g, 0.014, Math.min(1.1, H * 0.45), panelW, trimMat, w / 2 + 0.004, 0.85, 0);
+      box(g, w + 0.012, 0.07, d + 0.012, frameMat, 0, 0.01, 0);
+    }
+    return { blocksWalk: true };
+  }
+
+  if (eq.type === 'indoor_ac') {
+    const eh = eq.h ?? 0.3;
+    const isHor = w >= d;
+    const unitW = isHor ? w : d;
+    const unitD = isHor ? d : w;
+
+    // Detect which wall side the AC hugs so the airflow louver faces into the room.
+    let rotY = 0; // local +Z faces into room
+    const tol = 0.14;
+    const touchesZ0 = lv.walls.some(
+      (wl) => Math.abs(wl.z1 - eq.z0) <= tol && wl.x1 > eq.x0 + 0.05 && wl.x0 < eq.x1 - 0.05,
+    );
+    const touchesZ1 = lv.walls.some(
+      (wl) => Math.abs(wl.z0 - eq.z1) <= tol && wl.x1 > eq.x0 + 0.05 && wl.x0 < eq.x1 - 0.05,
+    );
+    const touchesX0 = lv.walls.some(
+      (wl) => Math.abs(wl.x1 - eq.x0) <= tol && wl.z1 > eq.z0 + 0.05 && wl.z0 < eq.z1 - 0.05,
+    );
+    const touchesX1 = lv.walls.some(
+      (wl) => Math.abs(wl.x0 - eq.x1) <= tol && wl.z1 > eq.z0 + 0.05 && wl.z0 < eq.z1 - 0.05,
+    );
+
+    if (isHor) {
+      if (touchesZ0 && !touchesZ1) rotY = 0; // +Z into room
+      else if (touchesZ1 && !touchesZ0) rotY = Math.PI; // -Z into room
+      else {
+        const rm = lv.rooms.find((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
+        rotY = rm && cz > (rm.z0 + rm.z1) / 2 ? Math.PI : 0;
+      }
+    } else {
+      if (touchesX0 && !touchesX1) rotY = Math.PI / 2; // +X into room
+      else if (touchesX1 && !touchesX0) rotY = -Math.PI / 2; // -X into room
+      else {
+        const rm = lv.rooms.find((r) => cx >= r.x0 && cx <= r.x1 && cz >= r.z0 && cz <= r.z1);
+        rotY = rm && cx > (rm.x0 + rm.x1) / 2 ? -Math.PI / 2 : Math.PI / 2;
+      }
+    }
+
+    const g = new THREE.Group();
+    g.position.set(cx, eq.elevation, cz);
+    g.rotation.y = rotY;
+    parent.add(g);
+
+    const bodyMat = pool.mat('#f3f5f7', { roughness: 0.32, metalness: 0.06 });
+    const ventMat = pool.mat('#2f363d', { roughness: 0.6 });
+    const ledMat = pool.mat('#22c55e', { emissive: '#22c55e', emissiveIntensity: 0.9, roughness: 0.2 });
+
+    // Main split indoor unit housing
+    box(g, unitW, eh, unitD, bodyMat, 0, 0, 0);
+    // Subtle front chamfer fascia + bottom airflow slot & vane angled downward into room
+    box(g, unitW - 0.02, eh * 0.62, 0.018, bodyMat, 0, eh * 0.3, unitD / 2 + 0.006);
+    box(g, unitW - 0.06, 0.045, 0.03, ventMat, 0, 0.02, unitD / 2 - 0.004);
+    const vane = box(g, unitW - 0.08, 0.008, 0.036, bodyMat, 0, 0.028, unitD / 2 + 0.015);
+    vane.rotation.x = 0.42;
+    // Top intake grille dark strip
+    box(g, unitW - 0.06, 0.008, unitD * 0.45, ventMat, 0, eh, -unitD * 0.14);
+    // Tiny power indicator LED on right-front
+    box(g, 0.022, 0.01, 0.008, ledMat, unitW * 0.36, eh * 0.24, unitD / 2 + 0.014);
+    return { blocksWalk: false };
+  }
+
+  // `other`: simple labeled technical box
+  const eh = eq.h ?? 0.8;
+  const g = new THREE.Group();
+  g.position.set(cx, eq.elevation, cz);
+  parent.add(g);
+  const boxMat = pool.mat('#cbd2d9', { roughness: 0.72, metalness: 0.12 });
+  box(g, w, eh, d, boxMat, 0, 0, 0);
+  if (typeof document !== 'undefined' && eq.name) {
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 64;
+    const ctx = cv.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#e6eaee';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.strokeStyle = '#6c757d';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+      ctx.fillStyle = '#212529';
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(eq.name.slice(0, 18), cv.width / 2, cv.height / 2);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      pool.texPool.push(tex);
+      const labelMat = new THREE.MeshBasicMaterial({ map: tex });
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w, 0.6), Math.min(eh, 0.18)), labelMat);
+      label.position.set(0, eh / 2, d / 2 + 0.004);
+      g.add(label);
+    }
+  }
+  return { blocksWalk: eq.elevation < 1.8 };
 }
 
 /**

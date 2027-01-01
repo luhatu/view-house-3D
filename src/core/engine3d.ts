@@ -36,7 +36,9 @@ import {
   useOf,
 } from './plan';
 import {
+  applyDoorPose,
   buildDoorAssembly,
+  buildEquipmentAssembly,
   buildExtraProp,
   buildRoofAssembly,
   buildSurroundings,
@@ -44,10 +46,8 @@ import {
   levelFloorThickness,
   levelFloorVoidHoles,
   mergeColumnRuns,
+  resolveDoorMeta,
   DOOR_OPEN_REST_AMT,
-  FOLD_MAX_RAD,
-  SLIDE_OPEN_RATIO,
-  SWING_MAX_RAD,
   SWING_REST_OPEN_AMT,
   voidGuardrailSegments,
   type DoorAnimEntry,
@@ -790,23 +790,7 @@ export class Engine3D {
       const openVal = d.kind === 'swing' ? SWING_REST_OPEN_AMT : DOOR_OPEN_REST_AMT;
       d.openAmt = Math.max(d.openAmt, openVal);
       d.targetAmt = d.openAmt;
-      if (d.kind === 'swing' && d.pivot) {
-        const ang = d.openAmt * SWING_MAX_RAD * d.swingDir;
-        d.pivot.rotation.y = ang;
-        if (d.pivot2) d.pivot2.rotation.y = -ang;
-      } else if (d.kind === 'slide' && d.slideGroup) {
-        d.slideGroup.position.x = d.openAmt * d.len * SLIDE_OPEN_RATIO;
-      } else if (d.kind === 'fold' && d.foldPanels) {
-        const a = d.openAmt * FOLD_MAX_RAD;
-        const run = (d.len / d.foldPanels.length) * Math.cos(a);
-        for (const fp of d.foldPanels) {
-          fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
-          fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
-        }
-      } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
-        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.06);
-        d.rollerCurtain.scale.y = Math.max(0.03, 1 - d.openAmt * 0.97);
-      }
+      applyDoorPose(d);
     }
     this.playback = {
       data: compiled,
@@ -1225,6 +1209,14 @@ export class Engine3D {
         if (ex.type === 'car') continue;
         buildExtraProp(lg, this.pool, ex, wood, frame, ui.carColor);
         blk.push(foot(ex));
+      }
+
+      // Wall-mounted equipment & technical shafts (`indoor_ac`, `shaft`, `other`)
+      for (const eq of lv.equipment || []) {
+        const { blocksWalk } = buildEquipmentAssembly(lg, this.pool, eq, lv, wall, frame);
+        if (blocksWalk) {
+          blk.push({ x0: eq.x0, z0: eq.z0, x1: eq.x1, z1: eq.z1 });
+        }
       }
 
       // Furniture items
@@ -1694,23 +1686,7 @@ export class Engine3D {
         : restAmt;
       if (Math.abs(d.openAmt - d.targetAmt) < 0.002) continue;
       d.openAmt = THREE.MathUtils.damp(d.openAmt, d.targetAmt, inPlayback ? 14.0 : 8.5, dt);
-      if (d.kind === 'swing' && d.pivot) {
-        const ang = d.openAmt * SWING_MAX_RAD * d.swingDir;
-        d.pivot.rotation.y = ang;
-        if (d.pivot2) d.pivot2.rotation.y = -ang;
-      } else if (d.kind === 'slide' && d.slideGroup) {
-        d.slideGroup.position.x = d.openAmt * d.len * SLIDE_OPEN_RATIO;
-      } else if (d.kind === 'fold' && d.foldPanels) {
-        const a = d.openAmt * FOLD_MAX_RAD;
-        const run = (d.len / d.foldPanels.length) * Math.cos(a);
-        for (const fp of d.foldPanels) {
-          fp.group.position.x = -d.len / 2 + run * (fp.index + 0.5);
-          fp.group.rotation.y = (fp.index % 2 ? 1 : -1) * a;
-        }
-      } else if (d.kind === 'rolling' && d.rollerCurtain && d.rollerMaxH) {
-        d.rollerCurtain.position.y = d.openAmt * (d.rollerMaxH - 0.06);
-        d.rollerCurtain.scale.y = Math.max(0.03, 1 - d.openAmt * 0.97);
-      }
+      applyDoorPose(d);
     }
   }
 
@@ -1774,6 +1750,93 @@ export class Engine3D {
     g.fillStyle = '#3c4045';
     for (const r of cut(lv.walls, lv.openings)) {
       g.fillRect(r.x0 * s, r.z0 * s, (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
+    }
+
+    // Equipment blocks on minimap
+    for (const eq of lv.equipment || []) {
+      const ew = Math.max(2, (eq.x1 - eq.x0) * s);
+      const ed = Math.max(2, (eq.z1 - eq.z0) * s);
+      if (eq.type === 'shaft') {
+        g.fillStyle = '#495057';
+        g.fillRect(eq.x0 * s, eq.z0 * s, ew, ed);
+      } else if (eq.type === 'indoor_ac') {
+        g.fillStyle = 'rgba(25,113,194,0.45)';
+        g.fillRect(eq.x0 * s, eq.z0 * s, ew, ed);
+      } else {
+        g.fillStyle = '#868e96';
+        g.fillRect(eq.x0 * s, eq.z0 * s, ew, ed);
+      }
+    }
+
+    // Door swing arcs, hinge dots, slide arrows, and fold zigzags on minimap
+    for (const o of lv.openings) {
+      if (o.type === 'window' || o.type === 'rail' || o.kind === 'rolling') continue;
+      const meta = resolveDoorMeta(o);
+      const len = meta.hor ? o.x1 - o.x0 : o.z1 - o.z0;
+      const cx = ((o.x0 + o.x1) / 2) * s;
+      const cz = ((o.z0 + o.z1) / 2) * s;
+      const px = len * s;
+
+      g.save();
+      g.translate(cx, cz);
+      // Match world-to-canvas orientation: horizontal stays (x, z), vertical rotates +π/2 so local +x = +z, local +z = -x
+      if (!meta.hor) g.rotate(Math.PI / 2);
+
+      if (o.type === 'door') {
+        const drawArc = (hSide: -1 | 1, r: number) => {
+          const hx = hSide * (px / 2);
+          const lDir = -hSide;
+          const oDir = meta.localOpensSign;
+          g.strokeStyle = 'rgba(217,72,15,0.75)';
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(hx, 0);
+          g.lineTo(hx, oDir * r);
+          g.stroke();
+          g.beginPath();
+          const aLeaf = oDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          const aClosed = lDir > 0 ? 0 : Math.PI;
+          const ccw = (lDir > 0 && oDir < 0) || (lDir < 0 && oDir > 0);
+          g.arc(hx, 0, r, aClosed, aLeaf, ccw);
+          g.stroke();
+          g.fillStyle = '#c92a2a';
+          g.beginPath();
+          g.arc(hx, 0, 1.8, 0, Math.PI * 2);
+          g.fill();
+        };
+        if (meta.leaves >= 2) {
+          drawArc(-1, px / 2);
+          drawArc(1, px / 2);
+        } else {
+          drawArc(meta.hingeSide, px);
+        }
+      } else if (o.type === 'slidedoor') {
+        const dir = meta.slideDir;
+        g.strokeStyle = '#c92a2a';
+        g.lineWidth = 1.2;
+        g.beginPath();
+        g.moveTo(-dir * px * 0.35, 0);
+        g.lineTo(dir * px * 0.35, 0);
+        g.lineTo(dir * px * 0.16, -2.2);
+        g.moveTo(dir * px * 0.35, 0);
+        g.lineTo(dir * px * 0.16, 2.2);
+        g.stroke();
+      } else if (o.type === 'fold') {
+        const n = Math.max(2, meta.leaves);
+        const step = px / n;
+        const xEdge = meta.hingeSide * (px / 2);
+        const dirFrom = -meta.hingeSide;
+        const amp = Math.min(5, step * 0.45) * meta.localOpensSign;
+        g.strokeStyle = '#9c36b5';
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.moveTo(xEdge, 0);
+        for (let i = 1; i <= n; i++) {
+          g.lineTo(xEdge + dirFrom * step * i, i % 2 === 1 ? amp : 0);
+        }
+        g.stroke();
+      }
+      g.restore();
     }
 
     const m = isDesktop ? 1.2 : 1;

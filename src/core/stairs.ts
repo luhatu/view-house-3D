@@ -18,6 +18,22 @@ export interface StairSegment {
   nz: number;
 }
 
+export interface WinderInfo {
+  f1: number;
+  winders: number;
+  f2: number;
+  tread: number;
+  f1Len: number;
+  f2StartS: number;
+  f2Len: number;
+  pivotX: number;
+  pivotZ: number;
+  acrossX: number;
+  acrossZ: number;
+  t1X: number;
+  t1Z: number;
+}
+
 export interface CompiledStair {
   id: string;
   fromId: string;
@@ -33,6 +49,11 @@ export interface CompiledStair {
   path: [number, number][];
   segs: StairSegment[];
   totalLen: number;
+  winders?: number;
+  tread?: number;
+  flights?: number[];
+  winderInfo?: WinderInfo;
+  warning?: string;
 }
 
 export interface StairStepSample {
@@ -205,6 +226,76 @@ export function compileStairSpec(spec: StairSpec, plan: Plan): CompiledStair | n
   }
   if (!segs.length || acc < 0.5) return null;
 
+  const width = Math.max(0.55, spec.width || 0.75);
+  let winderInfo: WinderInfo | undefined;
+  let warning: string | undefined;
+
+  if (spec.winders !== undefined || spec.flights !== undefined) {
+    const hasBoth =
+      typeof spec.winders === 'number' &&
+      Number.isInteger(spec.winders) &&
+      spec.winders >= 2 &&
+      Array.isArray(spec.flights) &&
+      spec.flights.length >= 2 &&
+      spec.flights.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1);
+
+    if (!hasBoth) {
+      warning = `Cầu thang "${spec.id}": thiếu hoặc sai winders/flights, dùng cách dựng mặc định.`;
+    } else if (spec.flights!.length !== 2 || segs.length !== 3) {
+      warning = `Cầu thang "${spec.id}": bậc xoay hiện hỗ trợ thang chữ U 2 vế thẳng (3 đoạn), dùng cách dựng mặc định.`;
+    } else {
+      const f1 = spec.flights![0];
+      const f2 = spec.flights![1];
+      const wCount = spec.winders!;
+      const expectedTotal = f1 + wCount + f2;
+      const targetTotal =
+        typeof spec.risersOnDrawing === 'number' && Number.isInteger(spec.risersOnDrawing)
+          ? spec.risersOnDrawing
+          : count;
+      const dotAnti = segs[0].tx * segs[2].tx + segs[0].tz * segs[2].tz;
+      const tread =
+        typeof spec.tread === 'number' && spec.tread > 0
+          ? spec.tread
+          : Math.max(0.2, Math.min(segs[0].len - width / 2, segs[2].len - width / 2) / Math.max(f1, f2));
+      const f1Len = f1 * tread;
+      const f2Len = f2 * tread;
+      const expectedLen1 = f1Len + width / 2;
+      const expectedLen2 = f2Len + width / 2;
+
+      if (expectedTotal !== targetTotal) {
+        warning = `Cầu thang "${spec.id}": tổng bậc (${f1}+${wCount}+${f2}=${expectedTotal}) khác risersOnDrawing (${targetTotal}), dùng cách dựng mặc định.`;
+      } else if (dotAnti > -0.85) {
+        warning = `Cầu thang "${spec.id}": hai vế thang không đối song dạng chữ U, dùng cách dựng mặc định.`;
+      } else if (
+        Math.abs(segs[0].len - expectedLen1) > 0.16 ||
+        Math.abs(segs[2].len - expectedLen2) > 0.16
+      ) {
+        warning = `Cầu thang "${spec.id}": chiều dài vế (${segs[0].len.toFixed(2)}m, ${segs[2].len.toFixed(2)}m) lệch với flights×tread+width/2 (${expectedLen1.toFixed(2)}m, ${expectedLen2.toFixed(2)}m), dùng cách dựng mặc định.`;
+      } else {
+        const midX = (segs[1].x0 + segs[1].x1) / 2;
+        const midZ = (segs[1].z0 + segs[1].z1) / 2;
+        winderInfo = {
+          f1,
+          winders: wCount,
+          f2,
+          tread,
+          f1Len,
+          f2StartS: acc - f2Len,
+          f2Len,
+          pivotX: midX - segs[0].tx * (width / 2),
+          pivotZ: midZ - segs[0].tz * (width / 2),
+          acrossX: segs[1].tx,
+          acrossZ: segs[1].tz,
+          t1X: segs[0].tx,
+          t1Z: segs[0].tz,
+        };
+      }
+    }
+    if (warning) {
+      console.warn(warning);
+    }
+  }
+
   return {
     id: spec.id,
     fromId: spec.from,
@@ -214,13 +305,43 @@ export function compileStairSpec(spec: StairSpec, plan: Plan): CompiledStair | n
     fromY,
     toY,
     rise,
-    riserCount: count,
-    riserH,
-    width: Math.max(0.55, spec.width || 0.75),
+    riserCount: winderInfo ? winderInfo.f1 + winderInfo.winders + winderInfo.f2 : count,
+    riserH: winderInfo ? +(rise / (winderInfo.f1 + winderInfo.winders + winderInfo.f2)).toFixed(4) : riserH,
+    width,
     path: spec.path,
     segs,
     totalLen: acc,
+    ...(spec.winders !== undefined ? { winders: spec.winders } : {}),
+    ...(spec.tread !== undefined ? { tread: spec.tread } : {}),
+    ...(spec.flights !== undefined ? { flights: [...spec.flights] } : {}),
+    ...(winderInfo ? { winderInfo } : {}),
+    ...(warning ? { warning } : {}),
   };
+}
+
+/**
+ * Returns the exact floor elevation along `st` at arc length `s`, matching
+ * piecewise straight flights and winder wedge steps when `winderInfo` is present.
+ */
+export function stairYAtS(st: CompiledStair, s: number): number {
+  const cs = Math.max(0, Math.min(st.totalLen, s));
+  const dy = st.toY - st.fromY;
+  const wi = st.winderInfo;
+  if (!wi) {
+    return st.fromY + (st.totalLen > 1e-4 ? (cs / st.totalLen) * dy : 0);
+  }
+  const N = wi.f1 + wi.winders + wi.f2;
+  if (cs <= wi.f1Len) {
+    const frac = wi.f1Len > 1e-4 ? cs / wi.f1Len : 0;
+    return st.fromY + ((frac * wi.f1) / N) * dy;
+  }
+  if (cs >= wi.f2StartS) {
+    const frac = wi.f2Len > 1e-4 ? (cs - wi.f2StartS) / wi.f2Len : 1;
+    return st.fromY + ((wi.f1 + wi.winders + frac * wi.f2) / N) * dy;
+  }
+  const turnLen = Math.max(1e-4, wi.f2StartS - wi.f1Len);
+  const frac = (cs - wi.f1Len) / turnLen;
+  return st.fromY + ((wi.f1 + frac * wi.winders) / N) * dy;
 }
 
 /**
@@ -241,7 +362,7 @@ export function sampleStairAt(
   const u = seg.len > 1e-5 ? (cs - seg.s0) / seg.len : 0;
   const x = seg.x0 + (seg.x1 - seg.x0) * u;
   const z = seg.z0 + (seg.z1 - seg.z0) * u;
-  const y = st.fromY + (cs / st.totalLen) * (st.toY - st.fromY);
+  const y = stairYAtS(st, cs);
   return { x, z, y, tx: seg.tx, tz: seg.tz, nx: seg.nx, nz: seg.nz };
 }
 
@@ -406,8 +527,7 @@ export function updateStairNavigation(
       };
     }
 
-    const t = st.totalLen > 1e-4 ? s / st.totalLen : 0;
-    const floorY = st.fromY + t * (st.toY - st.fromY);
+    const floorY = stairYAtS(st, s);
     const slopeAngle = Math.atan2(st.toY - st.fromY, st.totalLen) * state.lastDir;
     return {
       x,
@@ -481,7 +601,7 @@ export function updateStairNavigation(
     return {
       x,
       z,
-      floorY: st.fromY + (startS / st.totalLen) * (st.toY - st.fromY),
+      floorY: stairYAtS(st, startS),
       walkLevel: curLevelIdx,
       onStairId: st.id,
       progressS: startS,
@@ -553,10 +673,175 @@ export function buildCompiledStairMesh(
   const W = st.width;
   const N = st.riserCount;
   const totalLen = st.totalLen;
-  const treadLen = totalLen / N;
   const dY = (st.toY - st.fromY) / N;
   const riserMat = pool.mat('#ebe7df', { roughness: 0.9 });
   const stringerMat = pool.mat('#c9c3b8', { roughness: 0.85 });
+
+  // Exact straight flights + 180° fan winder wedges when `winderInfo` validated cleanly
+  if (st.winderInfo) {
+    const wi = st.winderInfo;
+    const railH = 0.9;
+    const offset = W / 2 - 0.015;
+    const innerRailPts: THREE.Vector3[] = [];
+    const outerRailPts: THREE.Vector3[] = [];
+
+    const addStraightTread = (sStart: number, sEnd: number, stepIdx: number) => {
+      const sMid = (sStart + sEnd) / 2;
+      const p = sampleStairAt(st, sMid);
+      const stepTopY = st.fromY + (stepIdx + 1) * dY;
+      const stepBotY = st.fromY + stepIdx * dY;
+      const tg = new THREE.Group();
+      tg.position.set(p.x, 0, p.z);
+      tg.rotation.y = Math.atan2(p.tx, p.tz);
+      g.add(tg);
+      const dT = Math.max(0.18, sEnd - sStart + 0.025);
+      box(tg, W, 0.04, dT, woodMat, 0, stepTopY - 0.04, 0.008);
+      box(tg, W - 0.02, Math.abs(dY), 0.03, riserMat, 0, stepBotY, -dT / 2 + 0.02);
+
+      const dotAcross = p.nx * wi.acrossX + p.nz * wi.acrossZ;
+      const innerSign = stepIdx < wi.f1 ? (dotAcross >= 0 ? 1 : -1) : dotAcross >= 0 ? -1 : 1;
+      innerRailPts.push(new THREE.Vector3(p.x + p.nx * innerSign * offset, stepTopY + railH, p.z + p.nz * innerSign * offset));
+      outerRailPts.push(new THREE.Vector3(p.x - p.nx * innerSign * offset, stepTopY + railH, p.z - p.nz * innerSign * offset));
+      if (stepIdx === 0 || stepIdx === N - 1 || stepIdx % 4 === 0) {
+        cyl(g, 0.009, 0.009, railH, frameMat, p.x + p.nx * offset, stepTopY, p.z + p.nz * offset, 8);
+        cyl(g, 0.009, 0.009, railH, frameMat, p.x - p.nx * offset, stepTopY, p.z - p.nz * offset, 8);
+      }
+    };
+
+    // Flight 1 straight treads
+    for (let k = 0; k < wi.f1; k++) {
+      addStraightTread(k * wi.tread, (k + 1) * wi.tread, k);
+    }
+
+    // 180° fan-shaped winder wedges clipped cleanly to [-W, +W] × [0, +W] around pivot
+    const toWorld = (u: number, v: number): [number, number] => [
+      wi.pivotX + u * wi.acrossX + v * wi.t1X,
+      wi.pivotZ + u * wi.acrossZ + v * wi.t1Z,
+    ];
+    const rayHitBox = (ang: number): [number, number] => {
+      const cu = Math.cos(ang);
+      const sv = Math.sin(ang);
+      const tU = Math.abs(cu) > 1e-6 ? (cu > 0 ? W / cu : -W / cu) : Infinity;
+      const tV = sv > 1e-6 ? W / sv : Infinity;
+      const t = Math.min(tU, tV);
+      return [t * cu, t * sv];
+    };
+    const cornerLeftAng = Math.atan2(W, -W); // 3π/4
+    const cornerRightAng = Math.atan2(W, W); // π/4
+
+    for (let k = 0; k < wi.winders; k++) {
+      const stepIdx = wi.f1 + k;
+      const stepTopY = st.fromY + (stepIdx + 1) * dY;
+      const stepBotY = st.fromY + stepIdx * dY;
+      const ang0 = Math.PI - (k * Math.PI) / wi.winders;
+      const ang1 = Math.PI - ((k + 1) * Math.PI) / wi.winders;
+      const h0 = rayHitBox(ang0);
+      const h1 = rayHitBox(ang1);
+
+      const polyLocal: [number, number][] = [[0, 0], h0];
+      if (cornerLeftAng < ang0 - 1e-4 && cornerLeftAng > ang1 + 1e-4) polyLocal.push([-W, W]);
+      if (cornerRightAng < ang0 - 1e-4 && cornerRightAng > ang1 + 1e-4) polyLocal.push([W, W]);
+      polyLocal.push(h1);
+
+      const worldPts = polyLocal.map(([u, v]) => toWorld(u, v));
+      // Build horizontal tread slab extruded upward by 0.042 m
+      const treadShape = new THREE.Shape();
+      treadShape.moveTo(worldPts[0][0], -worldPts[0][1]);
+      for (let i = 1; i < worldPts.length; i++) {
+        treadShape.lineTo(worldPts[i][0], -worldPts[i][1]);
+      }
+      treadShape.closePath();
+
+      const treadGeo = new THREE.ExtrudeGeometry(treadShape, { depth: 0.042, bevelEnabled: false });
+      treadGeo.rotateX(-Math.PI / 2);
+      const treadMesh = new THREE.Mesh(treadGeo, woodMat);
+      treadMesh.position.y = stepTopY - 0.042;
+      treadMesh.castShadow = true;
+      treadMesh.receiveShadow = true;
+      g.add(treadMesh);
+
+      // Solid closed riser mass underneath wedge so no gaps appear from below
+      const riserGeo = new THREE.ExtrudeGeometry(treadShape, {
+        depth: Math.max(0.04, Math.abs(dY)),
+        bevelEnabled: false,
+      });
+      riserGeo.rotateX(-Math.PI / 2);
+      const riserMesh = new THREE.Mesh(riserGeo, riserMat);
+      riserMesh.position.y = stepBotY - 0.002;
+      riserMesh.receiveShadow = true;
+      g.add(riserMesh);
+
+      // Outer handrail point following the winder arc perimeter
+      const angMid = (ang0 + ang1) / 2;
+      const hm = rayHitBox(angMid);
+      const outerPt = toWorld(hm[0] * 0.96, hm[1] * 0.96);
+      outerRailPts.push(new THREE.Vector3(outerPt[0], stepTopY + railH, outerPt[1]));
+      if (k === 0 || k === wi.winders - 1) {
+        cyl(g, 0.009, 0.009, railH, frameMat, outerPt[0], stepTopY, outerPt[1], 8);
+      }
+    }
+
+    // Flight 2 straight treads
+    for (let k = 0; k < wi.f2; k++) {
+      addStraightTread(wi.f2StartS + k * wi.tread, wi.f2StartS + (k + 1) * wi.tread, wi.f1 + wi.winders + k);
+    }
+
+    // Twin side stringers under each straight flight
+    const stringerOffset = Math.max(0.18, W / 2 - 0.032);
+    const addFlightStringer = (seg: StairSegment, sA: number, sB: number) => {
+      const len = sB - sA;
+      if (len < 0.12) return;
+      const yA = stairYAtS(st, sA);
+      const yB = stairYAtS(st, sB);
+      const pA = sampleStairAt(st, sA);
+      const pB = sampleStairAt(st, sB);
+      const beamLen = Math.hypot(len, yB - yA);
+      const midX = (pA.x + pB.x) / 2;
+      const midZ = (pA.z + pB.z) / 2;
+      const midY = (yA + yB) / 2 - 0.075;
+      const pitch = Math.atan2(yB - yA, len);
+      const yaw = Math.atan2(seg.tx, seg.tz);
+      for (const side of [-1, 1]) {
+        const bg = new THREE.Group();
+        bg.position.set(midX + seg.nx * stringerOffset * side, midY, midZ + seg.nz * stringerOffset * side);
+        bg.rotation.order = 'YXZ';
+        bg.rotation.y = yaw;
+        bg.rotation.x = -pitch;
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.105, beamLen), stringerMat);
+        beam.castShadow = true;
+        beam.receiveShadow = true;
+        bg.add(beam);
+        g.add(bg);
+      }
+    };
+    addFlightStringer(st.segs[0], 0, wi.f1Len);
+    addFlightStringer(st.segs[2], wi.f2StartS, totalLen);
+
+    // Central newel post for the winder pivot
+    const midTurnY = st.fromY + (wi.f1 + wi.winders / 2) * dY;
+    cyl(g, 0.018, 0.018, railH + (wi.winders * Math.abs(dY)) + 0.12, frameMat, wi.pivotX, st.fromY + wi.f1 * dY - 0.06, wi.pivotZ, 10);
+    if (outerRailPts.length >= 2) {
+      const oCurve = new THREE.CatmullRomCurve3(outerRailPts, false, 'catmullrom', 0.12);
+      const oTube = new THREE.Mesh(new THREE.TubeGeometry(oCurve, Math.max(24, N * 2), 0.014, 8, false), frameMat);
+      oTube.castShadow = true;
+      g.add(oTube);
+    }
+    if (innerRailPts.length >= 2) {
+      const iPts = [
+        ...innerRailPts.slice(0, wi.f1),
+        new THREE.Vector3(wi.pivotX, midTurnY + railH, wi.pivotZ),
+        ...innerRailPts.slice(wi.f1),
+      ];
+      const iCurve = new THREE.CatmullRomCurve3(iPts, false, 'catmullrom', 0.1);
+      const iTube = new THREE.Mesh(new THREE.TubeGeometry(iCurve, Math.max(24, N * 2), 0.014, 8, false), frameMat);
+      iTube.castShadow = true;
+      g.add(iTube);
+    }
+
+    return g;
+  }
+
+  const treadLen = totalLen / N;
 
   // Detect sharp corner arc lengths so we can widen landing / winder treads cleanly
   const cornerArcS: number[] = [];
