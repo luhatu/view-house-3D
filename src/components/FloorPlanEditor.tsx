@@ -341,11 +341,13 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
           cx.fillStyle = '#212529';
           cx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
           cx.fillText(eq.name || 'gen', ecx, ecz);
+        } else if (/kính|glass/i.test(eq.name || '')) {
+          rr(eq, 'rgba(25,113,194,0.18)', '#5c7cfa');
         } else {
           rr(eq, 'rgba(134,142,150,0.2)', '#495057');
           cx.fillStyle = '#343a40';
           cx.font = '600 10px "Plus Jakarta Sans", system-ui, sans-serif';
-          cx.fillText(eq.name || 'TB', ecx, ecz);
+          cx.fillText((eq.name || 'TB').slice(0, 14), ecx, ecz);
         }
       }
     }

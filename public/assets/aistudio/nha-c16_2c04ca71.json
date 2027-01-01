@@ -1,0 +1,530 @@
+{
+ "schema": "canho3d/2",
+ "name": "Căn C-16 tháp C - hồ sơ v1",
+ "unit": "m",
+ "ceil": 3.0,
+ "walls": [],
+ "openings": [],
+ "rooms": [],
+ "items": [],
+ "activeLevel": 0,
+ "levels": [
+  {
+   "id": "can",
+   "name": "Căn hộ C-16",
+   "elevation": 0.0,
+   "floorHeight": 3.15,
+   "ceil": 3.0,
+   "walls": [
+    {
+     "x0": 0.45,
+     "z0": 0.0,
+     "x1": 5.45,
+     "z1": 0.2
+    },
+    {
+     "x0": 0.0,
+     "z0": 1.8,
+     "x1": 0.2,
+     "z1": 8.0
+    },
+    {
+     "x0": 5.45,
+     "z0": 1.8,
+     "x1": 5.65,
+     "z1": 7.4
+    },
+    {
+     "x0": 0.35,
+     "z0": 9.2,
+     "x1": 3.7,
+     "z1": 9.4
+    },
+    {
+     "x0": 3.5,
+     "z0": 0.2,
+     "x1": 3.6,
+     "z1": 7.1
+    },
+    {
+     "x0": 3.5,
+     "z0": 7.1,
+     "x1": 3.7,
+     "z1": 9.2
+    },
+    {
+     "x0": 3.6,
+     "z0": 2.7,
+     "x1": 5.45,
+     "z1": 2.8
+    },
+    {
+     "x0": 3.7,
+     "z0": 7.1,
+     "x1": 5.45,
+     "z1": 7.3
+    },
+    {
+     "x0": 2.9,
+     "z0": 6.0,
+     "x1": 3.5,
+     "z1": 6.1
+    }
+   ],
+   "openings": [
+    {
+     "id": "D1",
+     "type": "door",
+     "kind": "swing",
+     "x0": 2.48,
+     "z0": 0.0,
+     "x1": 3.42,
+     "z1": 0.2,
+     "hinge": "x1",
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": 1,
+     "desc": "Cửa vào, bản lề phải, mở vào nhà"
+    },
+    {
+     "id": "D2",
+     "type": "door",
+     "kind": "swing",
+     "x0": 3.76,
+     "z0": 2.7,
+     "x1": 4.46,
+     "z1": 2.8,
+     "hinge": "x0",
+     "opensTo": "z-",
+     "leaves": 1,
+     "h": 2.1,
+     "swing": -1,
+     "desc": "Cửa WC, bản lề trái, mở vào WC"
+    },
+    {
+     "id": "D3",
+     "type": "door",
+     "kind": "swing",
+     "x0": 3.86,
+     "z0": 7.1,
+     "x1": 4.56,
+     "z1": 7.3,
+     "hinge": "x0",
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.2,
+     "swing": 1,
+     "desc": "Bếp ra lô gia, bản lề trái, mở ra lô gia"
+    },
+    {
+     "id": "D4",
+     "type": "slidedoor",
+     "kind": "slide",
+     "x0": 3.5,
+     "z0": 3.19,
+     "x1": 3.6,
+     "z1": 4.31,
+     "opensTo": "z+",
+     "leaves": 1,
+     "h": 2.55,
+     "desc": "Kính cường lực khung nhôm; cánh 1200 chạy phía bếp, trượt về mặt C7"
+    },
+    {
+     "id": "D5",
+     "type": "fold",
+     "kind": "fold",
+     "x0": 0.2,
+     "z0": 6.0,
+     "x1": 2.9,
+     "z1": 6.1,
+     "hinge": "x0",
+     "opensTo": "z-",
+     "leaves": 4,
+     "h": 2.55,
+     "desc": "4 cánh 675, dồn trái, gập về phòng khách"
+    },
+    {
+     "id": "S1",
+     "type": "window",
+     "x0": 0.65,
+     "z0": 9.2,
+     "x1": 3.05,
+     "z1": 9.4,
+     "leaves": 3,
+     "sill": 0.9,
+     "head": 2.5,
+     "desc": "Lùa 3 cánh, cánh giữa trượt"
+    },
+    {
+     "type": "rail",
+     "x0": 3.7,
+     "z0": 9.25,
+     "x1": 5.45,
+     "z1": 9.35
+    }
+   ],
+   "rooms": [
+    {
+     "name": "Khu vào + ăn",
+     "use": "kitchen",
+     "floor": "wood",
+     "x0": 0.2,
+     "z0": 0.2,
+     "x1": 3.5,
+     "z1": 3.0,
+     "autoFurnish": false
+    },
+    {
+     "name": "Phòng khách",
+     "use": "living",
+     "floor": "wood",
+     "x0": 0.2,
+     "z0": 3.0,
+     "x1": 3.5,
+     "z1": 6.0,
+     "autoFurnish": false
+    },
+    {
+     "name": "Phòng ngủ",
+     "use": "bed",
+     "floor": "wood",
+     "x0": 0.2,
+     "z0": 6.1,
+     "x1": 3.5,
+     "z1": 9.2,
+     "autoFurnish": false
+    },
+    {
+     "name": "WC",
+     "use": "wc",
+     "floor": "tile",
+     "x0": 3.6,
+     "z0": 0.2,
+     "x1": 5.45,
+     "z1": 2.7,
+     "autoFurnish": false
+    },
+    {
+     "name": "Bếp",
+     "use": "kitchen",
+     "floor": "tile",
+     "x0": 3.6,
+     "z0": 2.8,
+     "x1": 5.45,
+     "z1": 7.1,
+     "autoFurnish": false
+    },
+    {
+     "name": "Lô gia",
+     "use": "balcony",
+     "floor": "tile",
+     "x0": 3.7,
+     "z0": 7.3,
+     "x1": 5.45,
+     "z1": 9.25,
+     "autoFurnish": false
+    }
+   ],
+   "items": [
+    {
+     "type": "shoecab",
+     "x": 1.395,
+     "z": 0.45,
+     "w": 1.89,
+     "d": 0.5,
+     "rot": 0,
+     "fixed": false
+    },
+    {
+     "type": "dining",
+     "x": 1.11,
+     "z": 2.1,
+     "w": 1.3,
+     "d": 1.4,
+     "rot": 0,
+     "fixed": false
+    },
+    {
+     "type": "sofa",
+     "x": 0.795,
+     "z": 4.4,
+     "w": 1.9,
+     "d": 0.9,
+     "rot": 90,
+     "fixed": false
+    },
+    {
+     "type": "coffee",
+     "x": 1.95,
+     "z": 4.4,
+     "w": 0.8,
+     "d": 0.8,
+     "rot": 90,
+     "fixed": false
+    },
+    {
+     "type": "tvunit",
+     "x": 3.325,
+     "z": 5.245,
+     "w": 1.5,
+     "d": 0.35,
+     "rot": 270,
+     "fixed": false
+    },
+    {
+     "type": "bed",
+     "x": 1.39,
+     "z": 7.7,
+     "w": 1.62,
+     "d": 2.0,
+     "rot": 90,
+     "fixed": false
+    },
+    {
+     "type": "nightstand",
+     "x": 0.52,
+     "z": 6.66,
+     "w": 0.34,
+     "d": 0.34,
+     "rot": 90,
+     "fixed": false
+    },
+    {
+     "type": "nightstand",
+     "x": 0.52,
+     "z": 8.73,
+     "w": 0.34,
+     "d": 0.34,
+     "rot": 90,
+     "fixed": false
+    },
+    {
+     "type": "wardrobe",
+     "x": 3.25,
+     "z": 8.65,
+     "w": 1.1,
+     "d": 0.5,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "basin",
+     "x": 4.075,
+     "z": 0.9,
+     "w": 0.66,
+     "d": 0.5,
+     "rot": 0,
+     "fixed": true
+    },
+    {
+     "type": "shower",
+     "x": 5.0,
+     "z": 1.0,
+     "w": 0.9,
+     "d": 1.6,
+     "rot": 0,
+     "fixed": true
+    },
+    {
+     "type": "toilet",
+     "x": 5.06,
+     "z": 2.26,
+     "w": 0.52,
+     "d": 0.78,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "fridge",
+     "x": 5.125,
+     "z": 3.225,
+     "w": 0.85,
+     "d": 0.65,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "counter",
+     "x": 5.15,
+     "z": 5.375,
+     "w": 3.45,
+     "d": 0.6,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "sink",
+     "x": 5.15,
+     "z": 4.64,
+     "w": 1.0,
+     "d": 0.5,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "stove",
+     "x": 5.15,
+     "z": 5.945,
+     "w": 0.61,
+     "d": 0.5,
+     "rot": 270,
+     "fixed": true
+    },
+    {
+     "type": "washer",
+     "x": 5.085,
+     "z": 7.895,
+     "w": 0.55,
+     "d": 0.625,
+     "rot": 270,
+     "fixed": false
+    },
+    {
+     "type": "acunit",
+     "x": 5.275,
+     "z": 8.68,
+     "w": 0.82,
+     "d": 0.35,
+     "rot": 270,
+     "fixed": false
+    }
+   ],
+   "columns": [
+    {
+     "x0": 0.0,
+     "z0": 0.0,
+     "x1": 0.45,
+     "z1": 1.8
+    },
+    {
+     "x0": 5.45,
+     "z0": 0.0,
+     "x1": 5.65,
+     "z1": 1.8
+    },
+    {
+     "x0": 0.0,
+     "z0": 8.0,
+     "x1": 0.35,
+     "z1": 9.4
+    },
+    {
+     "x0": 5.45,
+     "z0": 7.4,
+     "x1": 5.65,
+     "z1": 9.4
+    }
+   ],
+   "voids": [],
+   "roofs": [],
+   "extras": [],
+   "equipment": [
+    {
+     "type": "shaft",
+     "name": "hộp gen WC",
+     "x0": 3.6,
+     "z0": 0.2,
+     "x1": 4.55,
+     "z1": 0.65,
+     "elevation": 0.0,
+     "h": 3.0
+    },
+    {
+     "type": "shaft",
+     "name": "hộp gen lô gia",
+     "x0": 4.95,
+     "z0": 7.3,
+     "x1": 5.35,
+     "z1": 7.5,
+     "elevation": 0.0,
+     "h": 3.0
+    },
+    {
+     "type": "other",
+     "name": "vách kính tắm (dọc)",
+     "x0": 4.545,
+     "z0": 0.2,
+     "x1": 4.555,
+     "z1": 1.2,
+     "elevation": 0.0,
+     "h": 2.0
+    },
+    {
+     "type": "other",
+     "name": "vách kính tắm (ngang)",
+     "x0": 4.55,
+     "z0": 1.795,
+     "x1": 5.45,
+     "z1": 1.805,
+     "elevation": 0.0,
+     "h": 2.0
+    },
+    {
+     "type": "other",
+     "name": "cửa kính tắm, bản lề z1, mở x-",
+     "x0": 4.545,
+     "z0": 1.2,
+     "x1": 4.555,
+     "z1": 1.8,
+     "elevation": 0.0,
+     "h": 2.0
+    },
+    {
+     "type": "indoor_ac",
+     "name": "máy lạnh phòng khách (trên sofa)",
+     "x0": 0.2,
+     "z0": 4.0,
+     "x1": 0.42,
+     "z1": 4.8,
+     "elevation": 2.4,
+     "h": 0.3
+    },
+    {
+     "type": "indoor_ac",
+     "name": "máy lạnh phòng ngủ (trên tủ áo)",
+     "x0": 3.28,
+     "z0": 8.25,
+     "x1": 3.5,
+     "z1": 9.05,
+     "elevation": 2.4,
+     "h": 0.3
+    },
+    {
+     "type": "other",
+     "name": "TV treo tường phòng ngủ",
+     "x0": 3.45,
+     "z0": 6.64,
+     "x1": 3.5,
+     "z1": 7.64,
+     "elevation": 0.9,
+     "h": 0.6
+    },
+    {
+     "type": "other",
+     "name": "bình nóng lạnh 30 lít",
+     "x0": 5.23,
+     "z0": 1.95,
+     "x1": 5.45,
+     "z1": 2.55,
+     "elevation": 2.1,
+     "h": 0.35
+    }
+   ]
+  }
+ ],
+ "stairs": [],
+ "notes": [],
+ "assumptions": [
+  "Kích thước ngang ước theo tỷ lệ bản vẽ, chưa đo thực tế.",
+  "Cao tầng 3,15 m (trần 3,0 m, sàn giả định 0,15 m).",
+  "Mặt C7 hướng Nam; hai bên giáp căn khác.",
+  "WC và lô gia thấp hơn sàn 50 mm.",
+  "Quạt hút trên trần WC, chưa có tọa độ."
+ ],
+ "conflicts": [
+  "Vách xếp khi gập chỉ cách sofa 25 mm.",
+  "Khách, bếp, WC không có cửa sổ trực tiếp.",
+  "Cần kỹ sư xác nhận C1–C4, dầm, chống thấm, điện, phòng cháy."
+ ]
+}

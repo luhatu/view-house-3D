@@ -1162,7 +1162,10 @@ export class Engine3D {
           const pane = box(g, len, top - sill, 0.02, glass, 0, sill);
           pane.castShadow = false;
           pane.userData.pane = true;
-          const n = Math.max(2, Math.round(len / 0.8));
+          const n =
+            typeof o.leaves === 'number' && Number.isInteger(o.leaves) && o.leaves >= 1
+              ? o.leaves
+              : Math.max(2, Math.round(len / 0.8));
           for (let i = 0; i <= n; i++) box(g, 0.04, top - sill, 0.06, frame, -len / 2 + (len * i) / n, sill);
           box(g, len, 0.05, 0.06, frame, 0, top - 0.05);
           box(g, len, 0.04, 0.06, frame, 0, sill + 0.01);

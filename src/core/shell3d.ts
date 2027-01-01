@@ -1255,13 +1255,36 @@ export function buildEquipmentAssembly(
     return { blocksWalk: false };
   }
 
-  // `other`: simple labeled technical box
+  // `other`: preserve real thin thickness (e.g. 1 cm glass partitions, 5 cm wall TVs)
+  const rawW = Math.max(0.008, eq.x1 - eq.x0);
+  const rawD = Math.max(0.008, eq.z1 - eq.z0);
   const eh = eq.h ?? 0.8;
   const g = new THREE.Group();
   g.position.set(cx, eq.elevation, cz);
   parent.add(g);
+
+  const isGlassPart = /kính|glass/i.test(eq.name || '');
+  if (isGlassPart) {
+    const partGlass = pool.mat('#d9eff7', {
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.08,
+      metalness: 0.05,
+      depthWrite: false,
+    });
+    const pane = box(g, rawW, eh, rawD, partGlass, 0, 0, 0);
+    pane.castShadow = false;
+    pane.userData.pane = true;
+    const isHorPart = rawW >= rawD;
+    const railW = isHorPart ? rawW : Math.max(0.024, rawW);
+    const railD = isHorPart ? Math.max(0.024, rawD) : rawD;
+    box(g, railW, 0.028, railD, frameMat, 0, eh - 0.028, 0);
+    box(g, railW, 0.022, railD, frameMat, 0, 0, 0);
+    return { blocksWalk: eq.elevation < 1.8 };
+  }
+
   const boxMat = pool.mat('#cbd2d9', { roughness: 0.72, metalness: 0.12 });
-  box(g, w, eh, d, boxMat, 0, 0, 0);
+  box(g, rawW, eh, rawD, boxMat, 0, 0, 0);
   if (typeof document !== 'undefined' && eq.name) {
     const cv = document.createElement('canvas');
     cv.width = 256;
@@ -1282,8 +1305,34 @@ export function buildEquipmentAssembly(
       tex.colorSpace = THREE.SRGBColorSpace;
       pool.texPool.push(tex);
       const labelMat = new THREE.MeshBasicMaterial({ map: tex });
-      const label = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w, 0.6), Math.min(eh, 0.18)), labelMat);
-      label.position.set(0, eh / 2, d / 2 + 0.004);
+      const isHor = rawW >= rawD;
+      const span = isHor ? rawW : rawD;
+      const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.min(span, 0.6), Math.min(eh, 0.18)),
+        labelMat,
+      );
+      const tol = 0.14;
+      if (isHor) {
+        const touchesZ1 = lv.walls.some(
+          (wl) => Math.abs(wl.z0 - eq.z1) <= tol && wl.x1 > eq.x0 + 0.05 && wl.x0 < eq.x1 - 0.05,
+        );
+        const touchesZ0 = lv.walls.some(
+          (wl) => Math.abs(wl.z1 - eq.z0) <= tol && wl.x1 > eq.x0 + 0.05 && wl.x0 < eq.x1 - 0.05,
+        );
+        const faceNegZ = touchesZ1 && !touchesZ0;
+        label.position.set(0, eh / 2, faceNegZ ? -(rawD / 2 + 0.004) : rawD / 2 + 0.004);
+        if (faceNegZ) label.rotation.y = Math.PI;
+      } else {
+        const touchesX1 = lv.walls.some(
+          (wl) => Math.abs(wl.x0 - eq.x1) <= tol && wl.z1 > eq.z0 + 0.05 && wl.z0 < eq.z1 - 0.05,
+        );
+        const touchesX0 = lv.walls.some(
+          (wl) => Math.abs(wl.x1 - eq.x0) <= tol && wl.z1 > eq.z0 + 0.05 && wl.z0 < eq.z1 - 0.05,
+        );
+        const faceNegX = touchesX1 && !touchesX0;
+        label.position.set(faceNegX ? -(rawW / 2 + 0.004) : rawW / 2 + 0.004, eh / 2, 0);
+        label.rotation.y = faceNegX ? -Math.PI / 2 : Math.PI / 2;
+      }
       g.add(label);
     }
   }
