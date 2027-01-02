@@ -39,8 +39,6 @@ import {
   levelFloorY,
   levelsOf,
   normalizeToV2,
-  sampleC16,
-  sampleTownhouse3F,
   toMultiPlan,
   validatePlanSchema,
 } from './core/plan';
@@ -52,11 +50,15 @@ import {
   isPointExteriorToPlan,
   PLAYBACK_EYE_Y,
 } from './core/routes';
-import { sampleHouseA } from './core/sampleHouseA';
 import {
   deleteSavedPlan,
+  findSavedPlanByName,
+  loadLastPlanId,
   loadSavedPlans,
+  makeUniquePlanName,
+  MAX_SAVED_PLANS,
   renameSavedPlan,
+  saveLastPlanId,
   savePlanToLibrary,
   type SavedPlanEntry,
 } from './core/savedPlans';
@@ -238,17 +240,60 @@ function buildUnifiedNotes(plan: Plan, checkIssues: PlanCheckIssue[]): UnifiedPl
   return out;
 }
 
+const EMPTY_PLAN: Plan = {
+  schema: 'canho3d/2',
+  name: '',
+  unit: 'm',
+  ceil: 3,
+  walls: [],
+  openings: [],
+  rooms: [],
+  items: [],
+  activeLevel: 0,
+  levels: [
+    {
+      id: 't1',
+      name: 'Tầng 1',
+      elevation: 0,
+      floorHeight: 3.15,
+      ceil: 3,
+      walls: [],
+      openings: [],
+      rooms: [],
+      items: [],
+    },
+  ],
+};
+
+function deriveProjectName(normalized: Plan, sourceLabel: string): string {
+  const fromPlan = (normalized.name || '').trim();
+  if (fromPlan) return fromPlan;
+  const fromSource = sourceLabel
+    .replace(/^mặt bằng từ\s+/i, '')
+    .replace(/\.json$/i, '')
+    .trim();
+  if (fromSource && fromSource.toLowerCase() !== 'mặt bằng') return fromSource;
+  return 'Dự án mới';
+}
+
 function loadInitialState() {
-  let plan = sampleC16();
+  const savedPlans = loadSavedPlans();
+  const lastId = loadLastPlanId();
+  const recentEntry =
+    (lastId ? savedPlans.find((e) => e.id === lastId) : undefined) ||
+    [...savedPlans].sort((a, b) => b.updatedAt - a.updatedAt)[0] ||
+    null;
+
+  const plan = recentEntry ? clonePlan(recentEntry.plan) : EMPTY_PLAN;
+  const activeProjectId = recentEntry?.id ?? null;
+  const hasProject = Boolean(recentEntry);
+
   let styleId = 'scandi';
   let custom: Record<string, ColorOverride> = {};
   let ui: UiPrefs = { ...INITIAL_UI };
   try {
     const saved = JSON.parse(localStorage.getItem(STATE_KEY) || 'null');
     if (saved) {
-      if (saved.plan && (Array.isArray(saved.plan.walls) || isMulti(saved.plan))) {
-        plan = saved.plan;
-      }
       if (saved.ui && typeof saved.ui === 'object') {
         ui = { ...ui, ...saved.ui };
         if (ui.graphics !== 'lite' && ui.graphics !== 'high') ui.graphics = DEFAULT_GRAPHICS;
@@ -272,7 +317,7 @@ function loadInitialState() {
   } catch {
     // ignore corrupted localStorage
   }
-  return { plan, styleId, custom, ui };
+  return { plan, activeProjectId, hasProject, savedPlans, styleId, custom, ui };
 }
 
 export default function App() {
@@ -286,6 +331,13 @@ export default function App() {
   const toastTimerRef = useRef<number>(0);
 
   const [plan, setPlan] = useState<Plan>(initial.plan);
+  const [hasProject, setHasProject] = useState<boolean>(initial.hasProject);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(initial.activeProjectId);
+  const [dupPrompt, setDupPrompt] = useState<{
+    plan: Plan;
+    existing: SavedPlanEntry;
+    note: string;
+  } | null>(null);
   const [canUndo, setCanUndo] = useState(false);
 
   const [fetchedStyles, setFetchedStyles] = useState<Map<string, InteriorStyle>>(new Map());
@@ -332,7 +384,7 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
   const [focusRect, setFocusRect] = useState<Rect | null>(null);
-  const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(() => loadSavedPlans());
+  const [savedPlans, setSavedPlans] = useState<SavedPlanEntry[]>(initial.savedPlans);
   const [editMessage, setEditMessage] = useState('Bấm để chọn, kéo để dời. Phím R xoay, Delete xóa.');
   const [resetViewSignal, setResetViewSignal] = useState(0);
 
@@ -461,21 +513,25 @@ export default function App() {
     ui.graphics === 'lite' || ui.graphics === 'high' ? ui.graphics : DEFAULT_GRAPHICS;
 
   useEffect(() => {
+    saveLastPlanId(activeProjectId);
+  }, [activeProjectId]);
+
+  useEffect(() => {
     try {
-      localStorage.setItem(
-        STATE_KEY,
-        JSON.stringify({
-          plan,
-          style: activeStyle.id,
-          custom: customColors,
-          ui,
-          stylesVersion: STYLES_SCHEMA_VERSION,
-        }),
-      );
+      const payload: Record<string, unknown> = {
+        style: activeStyle.id,
+        custom: customColors,
+        ui,
+        stylesVersion: STYLES_SCHEMA_VERSION,
+      };
+      if (hasProject) {
+        payload.plan = plan;
+      }
+      localStorage.setItem(STATE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage quota errors
     }
-  }, [plan, activeStyle.id, customColors, ui]);
+  }, [plan, hasProject, activeStyle.id, customColors, ui]);
 
   const reloadBuiltIn = useCallback(async (silentOk = false) => {
     const res = await fetchBuiltInStyles();
@@ -531,6 +587,7 @@ export default function App() {
         const f = files[0];
         const lower = f.name.toLowerCase();
         if (f.type.startsWith('image/') || f.type === 'application/pdf' || lower.endsWith('.pdf')) {
+          setHasProject(true);
           setWorkMode('design');
           setActiveStep('floorplan');
           setEditSubMode('plan');
@@ -1010,18 +1067,31 @@ export default function App() {
     img.src = c.toDataURL();
   };
 
-  const applyLoadedPlan = (loaded: Plan, note: string, targetLevelIdx = 0, switchToView3D = true) => {
+  const applyLoadedPlan = (
+    loaded: Plan,
+    note: string,
+    targetLevelIdx = 0,
+    switchToView3D = true,
+    resetHistory = false,
+  ) => {
     clearOptions();
     setFocusRect(null);
     setRoutePoints([]);
     setSelectedRouteId(null);
     setRouteName('');
     setRouteLvIdx(targetLevelIdx);
-    setPlan((prev) => {
-      histRef.current.push(JSON.stringify(prev));
-      return loaded;
-    });
-    setCanUndo(true);
+    setHasProject(true);
+    if (resetHistory) {
+      histRef.current = [];
+      setPlan(loaded);
+      setCanUndo(false);
+    } else {
+      setPlan((prev) => {
+        if (hasProject) histRef.current.push(JSON.stringify(prev));
+        return loaded;
+      });
+      setCanUndo(histRef.current.length > 0);
+    }
     setSelected(null);
     setWalkLevel(targetLevelIdx);
     setResetViewSignal((n) => n + 1);
@@ -1037,6 +1107,17 @@ export default function App() {
     }
   };
 
+  const openLoadedEntry = (entry: SavedPlanEntry, note: string) => {
+    setBgsByLevel({});
+    setActiveProjectId(entry.id);
+    saveLastPlanId(entry.id);
+    applyLoadedPlan(clonePlan(entry.plan), note, 0, true, true);
+    const nextNotes = buildUnifiedNotes(entry.plan, runPlanChecks(entry.plan));
+    if (nextNotes.some((n) => !n.acked && n.severity === 'error')) {
+      setNotesModalOpen(true);
+    }
+  };
+
   const handleValidatedPlan = (parsed: unknown, sourceLabel: string): boolean => {
     const check = validatePlanSchema(parsed);
     if (!check.ok) {
@@ -1045,6 +1126,9 @@ export default function App() {
     }
     const normalized = normalizeToV2(parsed as Plan);
     normalized.isImported = true;
+    const projName = deriveProjectName(normalized, sourceLabel);
+    normalized.name = projName;
+
     const noteParts = [
       `Đã nạp ${sourceLabel} (${check.schema === 'canho3d/2' ? 'canho3d/2' : 'chuyển từ bản cũ sang canho3d/2'}).`,
     ];
@@ -1054,14 +1138,76 @@ export default function App() {
     if (normalized.conflicts?.length) {
       noteParts.push(`${normalized.conflicts.length} mâu thuẫn cần kiểm tra trong dữ liệu.`);
     }
-    setBgsByLevel({});
-    applyLoadedPlan(normalized, noteParts.join(' '), 0, true);
-    showToast(`Đã mở ${sourceLabel}`);
-    const nextNotes = buildUnifiedNotes(normalized, runPlanChecks(normalized));
-    if (nextNotes.some((n) => !n.acked && n.severity === 'error')) {
-      setNotesModalOpen(true);
+    const note = noteParts.join(' ');
+
+    const currentList = loadSavedPlans();
+    const dup = findSavedPlanByName(currentList, projName);
+    if (dup) {
+      setDupPrompt({ plan: normalized, existing: dup, note });
+      return true;
     }
+
+    const saved = savePlanToLibrary(normalized, projName);
+    if (!saved.ok || !saved.entry) {
+      const msg =
+        saved.reason === 'full'
+          ? `Đã đủ ${MAX_SAVED_PLANS} dự án trong Dự án của tôi. Hãy xóa bớt trước khi nạp dự án mới.`
+          : 'Bộ nhớ đầy — không thể lưu dự án mới. Hãy xóa bớt hoặc tải JSON để sao lưu.';
+      setEditMessage(msg);
+      showToast(msg);
+      return false;
+    }
+
+    setSavedPlans(saved.list);
+    openLoadedEntry(saved.entry, note);
+    showToast(`Đã lưu & mở “${saved.entry.name}”`);
     return true;
+  };
+
+  const handleDupOverwrite = () => {
+    if (!dupPrompt) return;
+    const saved = savePlanToLibrary(dupPrompt.plan, dupPrompt.existing.name, dupPrompt.existing.id);
+    if (!saved.ok || !saved.entry) {
+      const msg = 'Bộ nhớ đầy — không thể ghi đè dự án. Hãy tải JSON để sao lưu.';
+      setEditMessage(msg);
+      showToast(msg);
+      setDupPrompt(null);
+      return;
+    }
+    setSavedPlans(saved.list);
+    openLoadedEntry(saved.entry, dupPrompt.note);
+    showToast(`Đã ghi đè “${saved.entry.name}”`);
+    setDupPrompt(null);
+  };
+
+  const handleDupSaveNew = () => {
+    if (!dupPrompt) return;
+    const currentList = loadSavedPlans();
+    if (currentList.length >= MAX_SAVED_PLANS) {
+      const msg = `Đã đủ ${MAX_SAVED_PLANS} dự án trong Dự án của tôi. Hãy xóa bớt trước khi lưu thêm bản mới.`;
+      setEditMessage(msg);
+      showToast(msg);
+      setDupPrompt(null);
+      return;
+    }
+    const uniqueName = makeUniquePlanName(currentList, dupPrompt.existing.name);
+    const copy = clonePlan(dupPrompt.plan);
+    copy.name = uniqueName;
+    const saved = savePlanToLibrary(copy, uniqueName);
+    if (!saved.ok || !saved.entry) {
+      const msg =
+        saved.reason === 'full'
+          ? `Đã đủ ${MAX_SAVED_PLANS} dự án trong Dự án của tôi. Hãy xóa bớt trước khi lưu thêm bản mới.`
+          : 'Bộ nhớ đầy — không thể lưu thêm bản mới.';
+      setEditMessage(msg);
+      showToast(msg);
+      setDupPrompt(null);
+      return;
+    }
+    setSavedPlans(saved.list);
+    openLoadedEntry(saved.entry, dupPrompt.note);
+    showToast(`Đã lưu bản mới “${saved.entry.name}”`);
+    setDupPrompt(null);
   };
 
   const handleImportJsonText = (txt: string): boolean => {
@@ -1246,17 +1392,6 @@ export default function App() {
     });
   };
 
-  const handleLoadSampleHouseA = () => {
-    setBgsByLevel({});
-    applyLoadedPlan(
-      sampleHouseA(),
-      'Đã nạp mẫu Nhà phố 5x10 – phương án A (canho3d/2).',
-      0,
-      true,
-    );
-    showToast('Đã mở Nhà phố 5×10 (PA A)');
-  };
-
   const handleImportPlanFile = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text());
@@ -1267,24 +1402,35 @@ export default function App() {
   };
 
   const handleSaveToLibrary = () => {
-    const saved = savePlanToLibrary(plan, plan.name || 'Mặt bằng mới');
+    if (!hasProject) return;
+    const targetName = (plan.name || 'Dự án mới').trim();
+    const saved = savePlanToLibrary(plan, targetName, activeProjectId || undefined);
     setSavedPlans(saved.list);
-    showToast(
-      saved.ok
-        ? 'Đã lưu vào Thư viện'
-        : 'Bộ nhớ đầy — hãy tải JSON dự án để sao lưu.',
-    );
+    if (saved.ok && saved.entry) {
+      setActiveProjectId(saved.entry.id);
+      saveLastPlanId(saved.entry.id);
+      showToast(`Đã lưu “${saved.entry.name}”`);
+    } else if (saved.reason === 'full') {
+      showToast(`Đã đủ ${MAX_SAVED_PLANS} dự án trong Dự án của tôi. Hãy xóa bớt trước khi lưu dự án mới.`);
+    } else {
+      showToast('Bộ nhớ đầy — hãy tải JSON dự án để sao lưu.');
+    }
   };
 
-  const handleDownloadJson = () => {
-    const blob = new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' });
+  const downloadPlanJson = (targetPlan: Plan, name?: string) => {
+    const blob = new Blob([JSON.stringify(targetPlan, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(plan.name || 'mat-bang').toLowerCase().replace(/\s+/g, '-')}.json`;
+    a.download = `${(name || targetPlan.name || 'du-an').toLowerCase().replace(/\s+/g, '-')}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Đã tải JSON dự án');
+  };
+
+  const handleDownloadJson = () => {
+    if (!hasProject) return;
+    downloadPlanJson(plan, plan.name);
   };
 
   // Route planner callbacks
@@ -1453,30 +1599,41 @@ export default function App() {
     activeStep === 'project' ? (
       <ProjectPanel
         savedPlans={savedPlans}
+        activeProjectId={activeProjectId}
         onOpenImport={() => setImportModalOpen(true)}
-        onLoadSampleHouseA={handleLoadSampleHouseA}
-        onLoadSampleTownhouse={() => {
-          setBgsByLevel({});
-          applyLoadedPlan(sampleTownhouse3F(), 'Đã nạp mẫu Nhà phố 3 tầng cũ.', 0, true);
-          showToast('Đã mở Nhà phố 3 tầng cũ');
-        }}
-        onLoadSampleC16={() => {
-          setBgsByLevel({});
-          applyLoadedPlan(sampleC16(), 'Đã khôi phục mẫu căn hộ C-16.', 0, true);
-          showToast('Đã mở Căn hộ C-16');
-        }}
         onOpenSaved={(entry) => {
-          setBgsByLevel({});
-          applyLoadedPlan(entry.plan, `Đã mở “${entry.name}” từ Thư viện.`, 0, true);
+          openLoadedEntry(entry, `Đã mở “${entry.name}”.`);
           showToast(`Đã mở “${entry.name}”`);
         }}
         onRenameSaved={(id, name) => {
           setSavedPlans(renameSavedPlan(id, name));
+          if (id === activeProjectId) {
+            setPlan((prev) => ({ ...prev, name }));
+          }
           showToast('Đã đổi tên dự án');
         }}
+        onDownloadSaved={(entry) => downloadPlanJson(entry.plan, entry.name)}
         onDeleteSaved={(id) => {
-          setSavedPlans(deleteSavedPlan(id));
-          showToast('Đã xóa bản lưu');
+          const next = deleteSavedPlan(id);
+          setSavedPlans(next);
+          if (id === activeProjectId) {
+            const fallback = [...next].sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+            if (fallback) {
+              openLoadedEntry(fallback, `Đã mở “${fallback.name}”.`);
+            } else {
+              setActiveProjectId(null);
+              setHasProject(false);
+              setPlan(EMPTY_PLAN);
+              setSelected(null);
+              setWorkMode('view');
+              setActiveStep(null);
+              setDrawerOpen(false);
+              setMobileSheetOpen(false);
+              setMode('orbit');
+              saveLastPlanId(null);
+            }
+          }
+          showToast('Đã xóa dự án');
         }}
       />
     ) : activeStep === 'style' ? (
@@ -1687,50 +1844,61 @@ export default function App() {
               setMobileMoreOpen(false);
               handleOpenLibrary();
             }}
-            aria-label="Mở thư viện dự án"
+            aria-label="Mở Dự án của tôi"
             className="font-display group flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg px-1 text-left text-sm font-bold tracking-tight text-[var(--ink)] active:bg-[var(--surface-muted)]"
           >
-            <span className="truncate">{plan.name || 'Căn hộ & Nhà 3D'}</span>
+            <span className="truncate">{hasProject ? plan.name || 'Dự án' : 'Căn hộ & Nhà 3D'}</span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <div
-              role="group"
-              aria-label="Chuyển chế độ Xem hoặc Thiết kế"
-              className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
-            >
+            {hasProject ? (
+              <div
+                role="group"
+                aria-label="Chuyển chế độ Xem hoặc Thiết kế"
+                className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleWorkModeChange('view');
+                  }}
+                  aria-pressed={workMode === 'view'}
+                  className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                    workMode === 'view'
+                      ? 'bg-white text-[var(--accent)] shadow-xs'
+                      : 'text-[var(--mute)]'
+                  }`}
+                >
+                  Xem
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleWorkModeChange('design');
+                  }}
+                  aria-pressed={workMode === 'design'}
+                  className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                    workMode === 'design'
+                      ? 'bg-white text-[var(--accent)] shadow-xs'
+                      : 'text-[var(--mute)]'
+                  }`}
+                >
+                  Thiết kế
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  handleWorkModeChange('view');
-                }}
-                aria-pressed={workMode === 'view'}
-                className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                  workMode === 'view'
-                    ? 'bg-white text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--mute)]'
-                }`}
+                onClick={() => setImportModalOpen(true)}
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white"
               >
-                Xem
+                <Upload className="h-3.5 w-3.5" />
+                <span>Nạp JSON</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  handleWorkModeChange('design');
-                }}
-                aria-pressed={workMode === 'design'}
-                className={`h-8 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                  workMode === 'design'
-                    ? 'bg-white text-[var(--accent)] shadow-xs'
-                    : 'text-[var(--mute)]'
-                }`}
-              >
-                Thiết kế
-              </button>
-            </div>
+            )}
 
             <div ref={mobileMoreRef} className="relative">
               <button
@@ -1808,17 +1976,19 @@ export default function App() {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMoreOpen(false);
-                        handleSaveToLibrary();
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
-                    >
-                      <Save className="h-4 w-4 text-[var(--accent)]" />
-                      <span>Lưu vào thư viện</span>
-                    </button>
+                    {hasProject && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          handleSaveToLibrary();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-2 rounded-xl px-3 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+                      >
+                        <Save className="h-4 w-4 text-[var(--accent)]" />
+                        <span>Lưu dự án</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-2 border-t border-[var(--line)] pt-2">
@@ -1851,52 +2021,54 @@ export default function App() {
         {/* Desktop Full Header (>= md) */}
         <div className="hidden min-h-[52px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-3.5 py-1.5 md:flex">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-          {/* Clickable project name opens Library */}
+          {/* Clickable project name opens Dự án của tôi */}
           <button
             type="button"
             onClick={handleOpenLibrary}
-            aria-label="Mở thư viện dự án"
-            title={`${plan.name || 'Căn hộ & Nhà 3D'} — Bấm để mở thư viện dự án`}
+            aria-label="Mở Dự án của tôi"
+            title={`${hasProject ? plan.name || 'Dự án' : 'Căn hộ & Nhà 3D'} — Bấm để mở Dự án của tôi`}
             className="font-display group flex h-9 min-w-0 max-w-[210px] items-center gap-1 rounded-lg px-2 text-left text-[15px] font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--accent)]"
           >
-            <span className="truncate">{plan.name || 'Căn hộ & Nhà 3D'}</span>
+            <span className="truncate">{hasProject ? plan.name || 'Dự án' : 'Căn hộ & Nhà 3D'}</span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)] transition-colors group-hover:text-[var(--accent)]" />
           </button>
 
           {/* Mode switch [Xem | Thiết kế] right after project name */}
-          <div
-            role="group"
-            aria-label="Chuyển chế độ Xem hoặc Thiết kế"
-            className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => handleWorkModeChange('view')}
-              aria-pressed={workMode === 'view'}
-              className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
-                workMode === 'view'
-                  ? 'bg-white text-[var(--accent)] shadow-xs'
-                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
-              }`}
+          {hasProject && (
+            <div
+              role="group"
+              aria-label="Chuyển chế độ Xem hoặc Thiết kế"
+              className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
             >
-              Xem
-            </button>
-            <button
-              type="button"
-              onClick={() => handleWorkModeChange('design')}
-              aria-pressed={workMode === 'design'}
-              className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
-                workMode === 'design'
-                  ? 'bg-white text-[var(--accent)] shadow-xs'
-                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
-              }`}
-            >
-              Thiết kế
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => handleWorkModeChange('view')}
+                aria-pressed={workMode === 'view'}
+                className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
+                  workMode === 'view'
+                    ? 'bg-white text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Xem
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWorkModeChange('design')}
+                aria-pressed={workMode === 'design'}
+                className={`h-8 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${
+                  workMode === 'design'
+                    ? 'bg-white text-[var(--accent)] shadow-xs'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Thiết kế
+              </button>
+            </div>
+          )}
 
           {/* Desktop 5 Design tabs placed on the same row (wrap cleanly to row 2 if viewport is narrow) */}
-          {workMode === 'design' && (
+          {hasProject && workMode === 'design' && (
             <nav
               aria-label="Các công cụ thiết kế"
               className="hidden flex-wrap items-center gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5 md:flex"
@@ -2040,7 +2212,7 @@ export default function App() {
             </button>
           )}
 
-          {workMode === 'design' && (
+          {hasProject && workMode === 'design' && (
             <button
               type="button"
               onClick={() => handleStepClick('export')}
@@ -2057,16 +2229,28 @@ export default function App() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleSaveToLibrary}
-            title="Lưu vào Thư viện"
-            aria-label="Lưu vào Thư viện"
-            className="flex h-9 items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-          >
-            <Save className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span className="hidden sm:inline">Lưu</span>
-          </button>
+          {hasProject && (
+            <button
+              type="button"
+              onClick={handleSaveToLibrary}
+              title="Lưu vào Dự án của tôi"
+              aria-label="Lưu vào Dự án của tôi"
+              className="flex h-9 items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Save className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="hidden sm:inline">Lưu</span>
+            </button>
+          )}
+          {!hasProject && (
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-95"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Nạp bản vẽ / JSON</span>
+            </button>
+          )}
 
           <div ref={gearMenuRef} className="relative">
             <button
@@ -2121,69 +2305,95 @@ export default function App() {
             workMode === 'design' && drawerOpen ? 'md:pr-[320px]' : ''
           }`}
         >
-          <Viewport3D
-            ref={viewportRef}
-            plan={plan}
-            palette={palette}
-            ui={ui}
-            mode={mode}
-            night={night}
-            graphics={graphics}
-            foldOpen={foldOpen}
-            slideOpen={slideOpen}
-            walkLevel={walkLevel}
-            orbitView={orbitView}
-            resetOverviewSignal={resetOverviewSignal}
-            drawerOpen={workMode === 'design' && drawerOpen}
-            mobileSheetOpen={workMode === 'design' && mobileSheetOpen}
-            workMode={workMode}
-            onWalkLevelChange={setWalkLevel}
-            onSelectLevel={handleSelectLevel}
-            onOrbitViewChange={setOrbitView}
-            onSwitchMode={handleModeChange}
-            onToggleNight={() => setNight((v) => !v)}
-            onToggleFold={() => setFoldOpen((v) => !v)}
-            onToggleSlide={() => setSlideOpen((v) => !v)}
-            onStartAutoTour={routeControls.onAutoPlay}
-            onOpenEdit={() => handleStepClick('floorplan')}
-          />
+          {!hasProject ? (
+            <div className="flex h-full w-full items-center justify-center bg-[var(--bg)] p-6">
+              <div className="flex w-full max-w-md flex-col items-center rounded-2xl border border-[var(--line)] bg-white px-6 py-8 text-center shadow-sm">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <FolderOpen className="h-6 w-6" />
+                </div>
+                <h1 className="font-display text-lg font-bold text-[var(--ink)]">
+                  Chưa có dự án nào
+                </h1>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--mute)]">
+                  Nạp file JSON mặt bằng (<code className="rounded bg-[var(--surface-muted)] px-1 py-0.5 text-xs text-[var(--ink)]">canho3d/2</code>) hoặc ảnh/PDF bản vẽ để bắt đầu dựng mô hình 3D.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(true)}
+                  className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>Nạp bản vẽ / JSON</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <Viewport3D
+                ref={viewportRef}
+                plan={plan}
+                palette={palette}
+                ui={ui}
+                mode={mode}
+                night={night}
+                graphics={graphics}
+                foldOpen={foldOpen}
+                slideOpen={slideOpen}
+                walkLevel={walkLevel}
+                orbitView={orbitView}
+                resetOverviewSignal={resetOverviewSignal}
+                drawerOpen={workMode === 'design' && drawerOpen}
+                mobileSheetOpen={workMode === 'design' && mobileSheetOpen}
+                workMode={workMode}
+                onWalkLevelChange={setWalkLevel}
+                onSelectLevel={handleSelectLevel}
+                onOrbitViewChange={setOrbitView}
+                onSwitchMode={handleModeChange}
+                onToggleNight={() => setNight((v) => !v)}
+                onToggleFold={() => setFoldOpen((v) => !v)}
+                onToggleSlide={() => setSlideOpen((v) => !v)}
+                onStartAutoTour={routeControls.onAutoPlay}
+                onOpenEdit={() => handleStepClick('floorplan')}
+              />
 
-          {mode === 'edit' && (
-            <FloorPlanEditor
-              plan={plan}
-              tool={tool}
-              furnType={furnType}
-              selected={selected}
-              bg={bg}
-              bgAlpha={bgAlpha}
-              resetViewSignal={resetViewSignal}
-              focusRect={focusRect}
-              onSelect={setSelected}
-              onToolChange={setTool}
-              onMutate={mutatePlan}
-              onScaleBg={(multiplier) => {
-                const idx = activeIdx(plan);
-                setBgsByLevel((prev) => {
-                  const cur = prev[idx];
-                  if (!cur) return prev;
-                  return { ...prev, [idx]: { ...cur, m: cur.m * multiplier } };
-                });
-              }}
-              onMessage={setEditMessage}
-            />
-          )}
+              {mode === 'edit' && (
+                <FloorPlanEditor
+                  plan={plan}
+                  tool={tool}
+                  furnType={furnType}
+                  selected={selected}
+                  bg={bg}
+                  bgAlpha={bgAlpha}
+                  resetViewSignal={resetViewSignal}
+                  focusRect={focusRect}
+                  onSelect={setSelected}
+                  onToolChange={setTool}
+                  onMutate={mutatePlan}
+                  onScaleBg={(multiplier) => {
+                    const idx = activeIdx(plan);
+                    setBgsByLevel((prev) => {
+                      const cur = prev[idx];
+                      if (!cur) return prev;
+                      return { ...prev, [idx]: { ...cur, m: cur.m * multiplier } };
+                    });
+                  }}
+                  onMessage={setEditMessage}
+                />
+              )}
 
-          {mode === 'route' && (
-            <RoutePlannerCanvas
-              plan={plan}
-              lvIdx={routeLvIdx}
-              drawMode={routeDrawMode}
-              points={routePoints}
-              segs={routeSegs}
-              stairs={routeStairs}
-              onLvIdxChange={setRouteLvIdx}
-              onAddPoint={handleAddRoutePoint}
-            />
+              {mode === 'route' && (
+                <RoutePlannerCanvas
+                  plan={plan}
+                  lvIdx={routeLvIdx}
+                  drawMode={routeDrawMode}
+                  points={routePoints}
+                  segs={routeSegs}
+                  stairs={routeStairs}
+                  onLvIdxChange={setRouteLvIdx}
+                  onAddPoint={handleAddRoutePoint}
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -2273,7 +2483,7 @@ export default function App() {
       </main>
 
       {/* Mobile 5-tab Bottom Navigation Bar (only in Thiết kế mode so Xem mode stays clean & unobstructed) */}
-      {workMode === 'design' && (
+      {hasProject && workMode === 'design' && (
         <nav
           aria-label="Điều hướng thiết kế"
           className="z-30 grid h-14 shrink-0 grid-cols-5 border-t border-[var(--line)] bg-white md:hidden"
@@ -2300,13 +2510,58 @@ export default function App() {
       <ImportModal
         open={importModalOpen}
         levelCount={ls.length}
+        hasActivePlan={hasProject}
         onClose={() => setImportModalOpen(false)}
         onImportFullJsonText={handleImportJsonText}
         onImportSingleLevelJsonText={handleImportSingleLevelJsonText}
         onImportJsonFile={handleImportPlanFile}
-        onLoadSampleHouseA={handleLoadSampleHouseA}
         onStartManualFloor={handleStartManualFloor}
       />
+
+      {dupPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dup-plan-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+          onClick={() => setDupPrompt(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--line)] bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="dup-plan-title" className="font-display text-base font-bold text-[var(--ink)]">
+              Trùng tên dự án
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--mute)]">
+              Đã có dự án <strong className="font-semibold text-[var(--ink)]">“{dupPrompt.existing.name}”</strong> trong Dự án của tôi. Bạn muốn ghi đè lên bản cũ hay lưu thành bản mới?
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleDupOverwrite}
+                className="min-h-[42px] w-full rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+              >
+                Ghi đè
+              </button>
+              <button
+                type="button"
+                onClick={handleDupSaveNew}
+                className="min-h-[42px] w-full rounded-xl border border-[var(--line)] bg-white px-4 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--surface-muted)]"
+              >
+                Lưu thành bản mới
+              </button>
+              <button
+                type="button"
+                onClick={() => setDupPrompt(null)}
+                className="min-h-[38px] w-full rounded-xl px-4 text-sm font-medium text-[var(--mute)] hover:bg-[var(--surface-muted)] hover:text-[var(--ink)]"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <NotesModal
         open={notesModalOpen}

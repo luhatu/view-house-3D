@@ -4,7 +4,6 @@ import {
   Copy,
   FileJson,
   Image as ImageIcon,
-  Layers,
   PauseCircle,
   PenTool,
   Upload,
@@ -15,11 +14,11 @@ import { loadFloorplanReadingPrompt } from '../core/sampleHouseA';
 interface ImportModalProps {
   open: boolean;
   levelCount: number;
+  hasActivePlan?: boolean;
   onClose: () => void;
   onImportFullJsonText: (txt: string) => boolean;
   onImportSingleLevelJsonText: (txt: string) => boolean;
   onImportJsonFile: (file: File) => void;
-  onLoadSampleHouseA: () => void;
   onStartManualFloor: (opts: {
     file?: File;
     levelName: string;
@@ -32,11 +31,11 @@ interface ImportModalProps {
 export const ImportModal: React.FC<ImportModalProps> = ({
   open,
   levelCount,
+  hasActivePlan = true,
   onClose,
   onImportFullJsonText,
   onImportSingleLevelJsonText,
   onImportJsonFile,
-  onLoadSampleHouseA,
   onStartManualFloor,
 }) => {
   const [jsonInput, setJsonInput] = useState('');
@@ -107,15 +106,22 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <button
                 onClick={() => setJsonMode('full')}
                 className={`rounded-md py-1.5 font-semibold transition-colors ${
-                  jsonMode === 'full' ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
+                  jsonMode === 'full' || !hasActivePlan
+                    ? 'bg-white text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--mute)]'
                 }`}
               >
                 Cả nhà (canho3d/2)
               </button>
               <button
-                onClick={() => setJsonMode('level')}
-                className={`rounded-md py-1.5 font-semibold transition-colors ${
-                  jsonMode === 'level' ? 'bg-white text-[var(--ink)] shadow-xs' : 'text-[var(--mute)]'
+                onClick={() => {
+                  if (hasActivePlan) setJsonMode('level');
+                }}
+                disabled={!hasActivePlan}
+                className={`rounded-md py-1.5 font-semibold transition-colors disabled:opacity-45 ${
+                  jsonMode === 'level' && hasActivePlan
+                    ? 'bg-white text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--mute)]'
                 }`}
               >
                 Thêm 1 tầng mới
@@ -161,34 +167,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </button>
               <button
                 onClick={() => {
+                  const effectiveMode = hasActivePlan ? jsonMode : 'full';
                   const ok =
-                    jsonMode === 'full'
+                    effectiveMode === 'full'
                       ? onImportFullJsonText(jsonInput)
                       : onImportSingleLevelJsonText(jsonInput);
                   if (ok) {
                     setJsonInput('');
                     onClose();
                   } else {
-                    setLocalError('Vui lòng kiểm tra thông báo lỗi trường JSON trong bảng Sửa.');
+                    setLocalError('Vui lòng kiểm tra thông báo lỗi trường JSON.');
                   }
                 }}
                 disabled={!jsonInput.trim()}
                 className="rounded-lg bg-[var(--accent)] py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-45"
               >
-                {jsonMode === 'full' ? 'Kiểm tra & Nạp' : 'Thêm tầng & Kiểm tra'}
+                {hasActivePlan && jsonMode === 'level' ? 'Thêm tầng & Kiểm tra' : 'Kiểm tra & Nạp'}
               </button>
             </div>
-
-            <button
-              onClick={() => {
-                onLoadSampleHouseA();
-                onClose();
-              }}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] py-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Mở mẫu Nhà phố 5x10 – PA A (21 bậc, cột thẳng trục)
-            </button>
           </section>
 
           {/* Cách B - Từ bản vẽ */}
