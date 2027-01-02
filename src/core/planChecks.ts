@@ -1,4 +1,5 @@
 import type { ExtraProp, FurnitureItem, LevelPlan, Opening, Plan, Rect } from '../types/app';
+import { computeLevelDoorClearance } from './doorAngle';
 import { foot, grow, hit, levelsOf, MAX_RISER_HEIGHT, SOLID } from './plan';
 
 export type PlanCheckKind =
@@ -8,7 +9,8 @@ export type PlanCheckKind =
   | 'riser'
   | 'no_access'
   | 'orphan_opening'
-  | 'blocked_door';
+  | 'blocked_door'
+  | 'door_clearance';
 
 export interface PlanCheckIssue {
   id: string;
@@ -184,8 +186,24 @@ export function runPlanChecks(plan: Plan): PlanCheckIssue[] {
       }
     }
 
-    // 6. Solid furniture / extras blocking doors
-    for (const o of entryOpenings) {
+    // 6. Solid furniture / extras blocking doors + exact door angle / passage / slide / fold checks
+    const doorClearance = computeLevelDoorClearance(lv);
+    for (const w of doorClearance.warnings) {
+      issues.push({
+        id: `chk_${seq++}`,
+        kind: 'door_clearance',
+        severity: w.kind === 'override_collision' ? 'error' : 'warning',
+        levelIdx: li,
+        levelName: lvName,
+        message: w.message,
+        rect: w.rect,
+      });
+    }
+    const flaggedDoorIndices = new Set(doorClearance.warnings.map((w) => w.openingIndex));
+    for (let oi = 0; oi < lv.openings.length; oi++) {
+      const o = lv.openings[oi];
+      if (o.type !== 'door' && o.type !== 'slidedoor' && o.type !== 'fold') continue;
+      if (flaggedDoorIndices.has(oi)) continue;
       const clr = openingClearRect(o);
       const blocker = lv.items.find((it: FurnitureItem) => SOLID.has(it.type) && hit(foot(it), clr));
       if (blocker) {

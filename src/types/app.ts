@@ -137,6 +137,8 @@ export interface Opening extends Rect {
   swing?: number;
   hinge?: OpeningHinge;
   opensTo?: OpeningDir;
+  face?: OpeningDir;
+  openAngle?: number;
   leaves?: number;
   desc?: string;
 }

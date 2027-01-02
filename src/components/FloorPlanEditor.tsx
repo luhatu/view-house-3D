@@ -418,7 +418,7 @@ export const FloorPlanEditor: React.FC<FloorPlanEditorProps> = ({
         }
       } else if (o.type === 'slidedoor') {
         const dir = meta.slideDir;
-        const off = 9;
+        const off = meta.faceSign * 9;
         cx.strokeStyle = '#c92a2a';
         cx.lineWidth = 1.8;
         if (meta.leaves >= 2) {

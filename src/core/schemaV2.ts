@@ -264,6 +264,43 @@ function checkOpening(
       }
     }
   }
+  if (obj.face !== undefined) {
+    if (!isNonEmptyStr(obj.face) || !OPENING_DIRS.has(obj.face as OpeningDir)) {
+      errors.push({
+        path: `${path}.face`,
+        message: `giá trị face không hợp lệ (${String(obj.face)}); chấp nhận: x+, x-, z+, z-`,
+        severity: 'error',
+        levelId,
+      });
+    } else {
+      const fAxisX = obj.face === 'x+' || obj.face === 'x-';
+      if (hor && fAxisX) {
+        errors.push({
+          path: `${path}.face`,
+          message: `cửa nằm ngang nên face (mặt tường treo ray) phải là "z+" hoặc "z-", đang nhận "${obj.face}"`,
+          severity: 'error',
+          levelId,
+        });
+      } else if (!hor && !fAxisX) {
+        errors.push({
+          path: `${path}.face`,
+          message: `cửa nằm dọc nên face (mặt tường treo ray) phải là "x+" hoặc "x-", đang nhận "${obj.face}"`,
+          severity: 'error',
+          levelId,
+        });
+      }
+    }
+  }
+  if (obj.openAngle !== undefined) {
+    if (!isNum(obj.openAngle) || obj.openAngle < 0 || obj.openAngle > 180) {
+      errors.push({
+        path: `${path}.openAngle`,
+        message: `góc mở cửa (openAngle) phải là số trong khoảng 0..180°, đang nhận ${String(obj.openAngle)}`,
+        severity: 'error',
+        levelId,
+      });
+    }
+  }
 }
 
 function checkRoom(

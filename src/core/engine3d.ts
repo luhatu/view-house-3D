@@ -21,6 +21,7 @@ import type {
   UiPrefs,
 } from '../types/app';
 import { addContactShadow, addMesh, box, buildFurniture, buildLushPlant, buildWallGreenPanel, cyl } from './furniture';
+import { computeLevelDoorClearance } from './doorAngle';
 import { hasFeature } from './styles';
 import {
   activeIdx,
@@ -1143,7 +1144,9 @@ export class Engine3D {
       }
 
       // Openings (door, rolling, slide door, fold, window, rail)
-      for (const o of lv.openings) {
+      const doorClearance = computeLevelDoorClearance(lv);
+      for (let oi = 0; oi < lv.openings.length; oi++) {
+        const o = lv.openings[oi];
         const hor = o.x1 - o.x0 >= o.z1 - o.z0;
         const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
         const th = hor ? o.z1 - o.z0 : o.x1 - o.x0;
@@ -1197,6 +1200,7 @@ export class Engine3D {
             glass,
             foldOpen,
             slideOpen,
+            doorClearance.byIndex.get(oi),
           );
           this.doorEntries.push(entry);
         }
@@ -1815,14 +1819,15 @@ export class Engine3D {
         }
       } else if (o.type === 'slidedoor') {
         const dir = meta.slideDir;
+        const off = meta.faceSign * 3.2;
         g.strokeStyle = '#c92a2a';
         g.lineWidth = 1.2;
         g.beginPath();
-        g.moveTo(-dir * px * 0.35, 0);
-        g.lineTo(dir * px * 0.35, 0);
-        g.lineTo(dir * px * 0.16, -2.2);
-        g.moveTo(dir * px * 0.35, 0);
-        g.lineTo(dir * px * 0.16, 2.2);
+        g.moveTo(-dir * px * 0.35, off);
+        g.lineTo(dir * px * 0.35, off);
+        g.lineTo(dir * px * 0.16, off - 2.2);
+        g.moveTo(dir * px * 0.35, off);
+        g.lineTo(dir * px * 0.16, off + 2.2);
         g.stroke();
       } else if (o.type === 'fold') {
         const n = Math.max(2, meta.leaves);
@@ -2351,7 +2356,9 @@ export class Engine3D {
         slab(lg, r, 0, H, wallMat);
         slab(lg, { x0: r.x0 - 0.008, z0: r.z0 - 0.008, x1: r.x1 + 0.008, z1: r.z1 + 0.008 }, 0.012, 0.07, snapPool.mat(pal.wood));
       }
-      for (const o of lv.openings) {
+      const snapDoorClearance = computeLevelDoorClearance(lv);
+      for (let oi = 0; oi < lv.openings.length; oi++) {
+        const o = lv.openings[oi];
         const hor = o.x1 - o.x0 >= o.z1 - o.z0;
         const len = hor ? o.x1 - o.x0 : o.z1 - o.z0;
         const th = hor ? o.z1 - o.z0 : o.x1 - o.x0;
@@ -2371,7 +2378,22 @@ export class Engine3D {
           box(og, len, 0.12, th, wallMat);
           box(og, len, 0.05, 0.075, frameMat, 0, 1.05);
         } else {
-          buildDoorAssembly(og, snapPool, o, len, th, H, lvIdx, wallMat, woodMat, frameMat, glassMat, foldOpen, slideOpen);
+          buildDoorAssembly(
+            og,
+            snapPool,
+            o,
+            len,
+            th,
+            H,
+            lvIdx,
+            wallMat,
+            woodMat,
+            frameMat,
+            glassMat,
+            foldOpen,
+            slideOpen,
+            snapDoorClearance.byIndex.get(oi),
+          );
         }
       }
 
