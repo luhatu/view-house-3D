@@ -71,6 +71,7 @@ import {
   type CompiledStair,
 } from './stairs';
 import { MaterialPool } from './textures';
+import { applyLookDelta, SPRINT_MULT } from './walkRooms';
 
 export interface SceneConfig {
   plan: Plan;
@@ -299,6 +300,7 @@ export class Engine3D {
   private onWalkLevelChange: (lv: number) => void;
   private onBeautyShotChange: (id: string | null) => void;
   private onPlaybackStateChange: (state: PlaybackHudState) => void;
+  private onAutoWalkChange: (active: boolean) => void;
   private onContextLost: () => void;
   private onContextRestored: () => void;
   private playback: {
@@ -324,12 +326,17 @@ export class Engine3D {
   private orbTarget = { th: 0.58, ph: 0.68, r: 9.5, px: 0, py: 0, pz: 0 };
   private orbAnimating = false;
   keys: Record<string, boolean> = {};
+  private walkVec = { x: 0, z: 0 };
+  private walkSprint = false;
+  private autoWalk = false;
+  private autoWalkSprint = false;
 
   // Pointer tracking
   private pts = new Map<number, [number, number]>();
   private panPointerId: number | null = null;
   private prevTwoFingerMid: [number, number] | null = null;
   private prevTwoFingerDist: number | null = null;
+  private downMousePos: { x: number; y: number } | null = null;
   private frameId = 0;
   private lastTime = performance.now();
   private disposed = false;
@@ -359,6 +366,7 @@ export class Engine3D {
       onWalkLevelChange: (lv: number) => void;
       onBeautyShotChange?: (id: string | null) => void;
       onPlaybackStateChange?: (state: PlaybackHudState) => void;
+      onAutoWalkChange?: (active: boolean) => void;
       onContextLost?: () => void;
       onContextRestored?: () => void;
     },
@@ -368,6 +376,7 @@ export class Engine3D {
     this.onWalkLevelChange = callbacks.onWalkLevelChange;
     this.onBeautyShotChange = callbacks.onBeautyShotChange || (() => {});
     this.onPlaybackStateChange = callbacks.onPlaybackStateChange || (() => {});
+    this.onAutoWalkChange = callbacks.onAutoWalkChange || (() => {});
     this.onContextLost = callbacks.onContextLost || (() => {});
     this.onContextRestored = callbacks.onContextRestored || (() => {});
     this.isMobileGpu = isMobileTouchDevice();
@@ -500,6 +509,7 @@ export class Engine3D {
       this.rebuild();
     }
     if (next.mode !== 'walk' && prevMode === 'walk') {
+      this.clearWalkControls(true);
       this.camAnim = null;
       if (this.activeBeautyShot) {
         this.activeBeautyShot = null;
@@ -646,6 +656,80 @@ export class Engine3D {
     this.eye.pitch = DEFAULT_PITCH;
   }
 
+  setWalkInput(x: number, z: number, sprint: boolean): void {
+    this.walkVec.x = Math.max(-1, Math.min(1, x));
+    this.walkVec.z = Math.max(-1, Math.min(1, z));
+    this.walkSprint = sprint;
+    if (this.autoWalk && z < -0.2) {
+      this.setAutoWalk(false);
+    }
+  }
+
+  setAutoWalk(active: boolean, sprint = false): void {
+    const next = Boolean(active);
+    this.autoWalkSprint = next ? sprint : false;
+    if (this.autoWalk === next) return;
+    this.autoWalk = next;
+    this.onAutoWalkChange(next);
+  }
+
+  isAutoWalkActive(): boolean {
+    return this.autoWalk;
+  }
+
+  isPlaybackActive(): boolean {
+    return this.playback !== null;
+  }
+
+  private clearWalkControls(exitPointerLock = false): void {
+    this.keys = {};
+    this.walkVec.x = 0;
+    this.walkVec.z = 0;
+    this.walkSprint = false;
+    this.setAutoWalk(false);
+    if (exitPointerLock && typeof document !== 'undefined' && document.pointerLockElement === this.canvas) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore pointer lock exit errors
+      }
+    }
+  }
+
+  jumpToWalkRoom(x: number, z: number, yaw: number, lvIdx: number): void {
+    const clamped = Math.max(0, Math.min(levelsOf(this.config.plan).length - 1, lvIdx));
+    this.setAutoWalk(false);
+    if (this.playback) this.stopPlayback();
+    if (clamped !== this.config.walkLevel) {
+      this.config.walkLevel = clamped;
+      this.onWalkLevelChange(clamped);
+    }
+    this.stairNav = createStairNavState();
+    this.camAnim = null;
+    if (this.activeBeautyShot) {
+      this.activeBeautyShot = null;
+      this.applyHiddenBackWalls(null);
+      this.onBeautyShotChange(null);
+    }
+    this.curEyeY = DEFAULT_EYE_Y;
+    this.camera.fov = DEFAULT_FOV;
+    this.camera.updateProjectionMatrix();
+
+    let tx = x;
+    let tz = z;
+    if (!this.free(tx, tz, clamped)) {
+      const nudged = this.findNearestWalkableFloor(tx, tz, clamped);
+      if (nudged) {
+        tx = nudged[0];
+        tz = nudged[1];
+      }
+    }
+    this.eye.x = tx;
+    this.eye.z = tz;
+    this.eye.yaw = yaw;
+    this.eye.pitch = DEFAULT_PITCH;
+  }
+
   private getOrbitPresetState(preset: OrbitPreset): { th: number; ph: number; r: number } {
     const ls = levelsOf(this.config.plan);
     const bAll = bounds(this.config.plan);
@@ -779,6 +863,10 @@ export class Engine3D {
   startPlayback(route: SavedRoute): boolean {
     const compiled = compileRoutePlayback(route, this.config.plan);
     if (!compiled) return false;
+    this.setAutoWalk(false);
+    this.walkVec.x = 0;
+    this.walkVec.z = 0;
+    this.walkSprint = false;
     this.stairNav = createStairNavState();
     this.camAnim = null;
     if (this.activeBeautyShot) {
@@ -1698,10 +1786,29 @@ export class Engine3D {
   }
 
   private moveWalk(dt: number): void {
-    const f = (this.keys.f ? 1 : 0) - (this.keys.b ? 1 : 0);
-    const s = (this.keys.r ? 1 : 0) - (this.keys.l ? 1 : 0);
+    const kf = (this.keys.f ? 1 : 0) - (this.keys.b ? 1 : 0);
+    const ks = (this.keys.r ? 1 : 0) - (this.keys.l ? 1 : 0);
     const turn = (this.keys.ql ? 1 : 0) - (this.keys.qr ? 1 : 0);
-    if (!f && !s && !turn) return;
+    const jx = this.walkVec.x;
+    const jz = this.walkVec.z;
+    const manualMove = kf !== 0 || ks !== 0 || Math.hypot(jx, jz) > 0.001;
+
+    if (this.autoWalk && kf < 0) {
+      this.setAutoWalk(false);
+    }
+
+    let moveF = kf + jz;
+    let moveS = ks + jx;
+    let autoStep = false;
+    if (!manualMove && this.autoWalk) {
+      moveF = 1;
+      moveS = 0;
+      autoStep = true;
+    }
+
+    const rawMag = Math.hypot(moveF, moveS);
+    if (rawMag < 0.001 && !turn) return;
+
     if (this.activeBeautyShot) {
       this.exitBeautyShot(false);
     } else if (this.camAnim && this.camAnim.toY !== DEFAULT_EYE_Y) {
@@ -1710,15 +1817,30 @@ export class Engine3D {
     if (turn) {
       this.eye.yaw += turn * 1.75 * dt;
     }
-    if (f || s) {
-      const v = (1.65 * dt) / Math.hypot(f, s);
+    if (rawMag >= 0.001) {
+      const sprint = Boolean(
+        this.keys.sprint || this.walkSprint || (autoStep && this.autoWalkSprint),
+      );
+      const speedMag = Math.min(1, rawMag);
+      const baseSpeed = 1.65 * (sprint ? SPRINT_MULT : 1);
+      const dist = baseSpeed * speedMag * dt;
+      const df = moveF / rawMag;
+      const ds = moveS / rawMag;
       const sn = Math.sin(this.eye.yaw);
       const cs = Math.cos(this.eye.yaw);
-      const nx = this.eye.x + (-sn * f + cs * s) * v;
-      const nz = this.eye.z + (-cs * f - sn * s) * v;
-      const stuck = !this.free(this.eye.x, this.eye.z);
-      if (stuck || this.free(nx, this.eye.z)) this.eye.x = nx;
+      const prevX = this.eye.x;
+      const prevZ = this.eye.z;
+      const nx = prevX + (-sn * df + cs * ds) * dist;
+      const nz = prevZ + (-cs * df - sn * ds) * dist;
+      const stuck = !this.free(prevX, prevZ);
+      if (stuck || this.free(nx, prevZ)) this.eye.x = nx;
       if (stuck || this.free(this.eye.x, nz)) this.eye.z = nz;
+      if (autoStep && !stuck && dist > 0.002) {
+        const moved = Math.hypot(this.eye.x - prevX, this.eye.z - prevZ);
+        if (moved < dist * 0.25) {
+          this.setAutoWalk(false);
+        }
+      }
     }
   }
 
@@ -2808,9 +2930,22 @@ export class Engine3D {
     e.preventDefault();
   };
 
+  private isPointerLocked(): boolean {
+    return typeof document !== 'undefined' && document.pointerLockElement === this.canvas;
+  }
+
   private onPointerDown = (e: PointerEvent) => {
-    this.canvas.setPointerCapture(e.pointerId);
-    this.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      this.downMousePos = { x: e.clientX, y: e.clientY };
+    }
+    if (!this.isPointerLocked()) {
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer capture is unavailable
+      }
+      this.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    }
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
       this.panPointerId = e.pointerId;
     }
@@ -2833,8 +2968,35 @@ export class Engine3D {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.photoJob) return;
+
+    // Pointer Lock look in walk mode (mouse move right -> look right, up -> look up)
+    if (this.config.mode === 'walk' && this.isPointerLocked()) {
+      const dx = e.movementX || 0;
+      const dy = e.movementY || 0;
+      if (dx === 0 && dy === 0) return;
+      if (this.playback) {
+        const next = applyLookDelta(
+          this.playback.lookYawOffset,
+          this.playback.lookPitchOffset,
+          dx,
+          dy,
+          0.0028,
+          0.0024,
+          0.95,
+        );
+        this.playback.lookYawOffset = next.yaw;
+        this.playback.lookPitchOffset = next.pitch;
+      } else {
+        const next = applyLookDelta(this.eye.yaw, this.eye.pitch, dx, dy, 0.0028, 0.0024, 1.2);
+        this.eye.yaw = next.yaw;
+        this.eye.pitch = next.pitch;
+      }
+      return;
+    }
+
     const p = this.pts.get(e.pointerId);
-    if (!p || this.photoJob) return;
+    if (!p) return;
     const dx = e.clientX - p[0];
     const dy = e.clientY - p[1];
     p[0] = e.clientX;
@@ -2855,14 +3017,21 @@ export class Engine3D {
       this.prevTwoFingerDist = distNow;
     } else if (this.config.mode === 'walk') {
       if (this.playback) {
-        this.playback.lookYawOffset += dx * 0.005;
-        this.playback.lookPitchOffset = Math.max(
-          -0.95,
-          Math.min(0.95, this.playback.lookPitchOffset + dy * 0.004),
+        const next = applyLookDelta(
+          this.playback.lookYawOffset,
+          this.playback.lookPitchOffset,
+          dx,
+          dy,
+          0.005,
+          0.004,
+          0.95,
         );
+        this.playback.lookYawOffset = next.yaw;
+        this.playback.lookPitchOffset = next.pitch;
       } else {
-        this.eye.yaw += dx * 0.005;
-        this.eye.pitch = Math.max(-1.2, Math.min(1.2, this.eye.pitch + dy * 0.004));
+        const next = applyLookDelta(this.eye.yaw, this.eye.pitch, dx, dy, 0.005, 0.004, 1.2);
+        this.eye.yaw = next.yaw;
+        this.eye.pitch = next.pitch;
       }
     } else if (this.panPointerId === e.pointerId || e.shiftKey) {
       this.panOrbit(dx, dy);
@@ -2871,6 +3040,11 @@ export class Engine3D {
       this.orb.ph = Math.max(0.06, Math.min(1.38, this.orb.ph - dy * 0.005));
     }
   };
+
+  wasRecentCanvasClick(clientX: number, clientY: number): boolean {
+    if (!this.downMousePos) return false;
+    return Math.hypot(clientX - this.downMousePos.x, clientY - this.downMousePos.y) < 6;
+  }
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();

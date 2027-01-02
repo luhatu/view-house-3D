@@ -1,21 +1,16 @@
-import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   DoorOpen,
   Download,
   Eye,
   Footprints,
-  Gamepad2,
   Home,
   Map as MapIcon,
   Moon,
   Pause,
   Play,
   RotateCcw,
-  RotateCw,
   Route,
   Square,
   Sun,
@@ -26,6 +21,13 @@ import {
 } from 'lucide-react';
 import { Engine3D, PLAYBACK_SPEEDS, type PlaybackHudState } from '../core/engine3d';
 import { activeIdx, levelsOf } from '../core/plan';
+import {
+  AUTOWALK_HOLD_MS,
+  computeJoystickInput,
+  getWalkQuickRooms,
+  JOY_RADIUS,
+  type WalkQuickRoom,
+} from '../core/walkRooms';
 import {
   CanvasVideoRecorder,
   formatDuration,
@@ -145,7 +147,22 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const [viewPresetMenuOpen, setViewPresetMenuOpen] = useState(false);
     const [mobileMapOpen, setMobileMapOpen] = useState(false);
     const [activeOrbitPreset, setActiveOrbitPreset] = useState<OrbitPreset>('iso');
-    const [padOpen, setPadOpen] = useState<boolean>(true);
+    const [autoWalkActive, setAutoWalkActive] = useState<boolean>(false);
+    const [pointerLocked, setPointerLocked] = useState<boolean>(false);
+    const [pointerLockNotice, setPointerLockNotice] = useState<string>('');
+    const [showWalkHint, setShowWalkHint] = useState<boolean>(false);
+    const [isTouchUI, setIsTouchUI] = useState<boolean>(() => {
+      if (typeof window === 'undefined') return false;
+      return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+    });
+    const [joyVisual, setJoyVisual] = useState<{
+      active: boolean;
+      originX: number;
+      originY: number;
+      knobX: number;
+      knobY: number;
+      sprint: boolean;
+    }>({ active: false, originX: 0, originY: 0, knobX: 0, knobY: 0, sprint: false });
     const [playbackHud, setPlaybackHud] = useState<PlaybackHudState>({
       active: false,
       name: '',
@@ -153,6 +170,101 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       speed: 1,
       progress: 0,
     });
+
+    const joyZoneRef = useRef<HTMLDivElement | null>(null);
+    const joyPointerIdRef = useRef<number | null>(null);
+    const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const autoWalkTimerRef = useRef<number | null>(null);
+    const lockNoticeTimerRef = useRef<number | null>(null);
+    const walkHintTimerRef = useRef<number | null>(null);
+    const shiftTapRef = useRef<{ down: boolean; dirty: boolean }>({ down: false, dirty: false });
+
+    const quickRooms = useMemo<WalkQuickRoom[]>(
+      () => getWalkQuickRooms(plan, walkLevel, 4),
+      [plan, walkLevel],
+    );
+
+    const walkLatestRef = useRef({
+      mode,
+      playbackActive: playbackHud.active,
+      quickRooms,
+      onStartAutoTour,
+      walkLevel,
+    });
+    walkLatestRef.current = {
+      mode,
+      playbackActive: playbackHud.active,
+      quickRooms,
+      onStartAutoTour,
+      walkLevel,
+    };
+
+    const showLockNotice = (msg: string) => {
+      setPointerLockNotice(msg);
+      if (lockNoticeTimerRef.current) window.clearTimeout(lockNoticeTimerRef.current);
+      lockNoticeTimerRef.current = window.setTimeout(() => {
+        setPointerLockNotice('');
+        lockNoticeTimerRef.current = null;
+      }, 3600);
+    };
+
+    const clearAutoWalkTimer = () => {
+      if (autoWalkTimerRef.current !== null) {
+        window.clearTimeout(autoWalkTimerRef.current);
+        autoWalkTimerRef.current = null;
+      }
+    };
+
+    const requestCanvasPointerLock = () => {
+      const cv = canvasRef.current;
+      if (!cv || typeof document === 'undefined') return;
+      if (document.pointerLockElement === cv) return;
+      if (!cv.requestPointerLock) {
+        showLockNotice('Bấm vào hình để nhìn quanh');
+        return;
+      }
+      try {
+        const res = cv.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            showLockNotice('Bấm vào hình để nhìn quanh');
+          });
+        }
+      } catch {
+        showLockNotice('Bấm vào hình để nhìn quanh');
+      }
+    };
+
+    const toggleCanvasPointerLock = () => {
+      const cv = canvasRef.current;
+      if (!cv || typeof document === 'undefined') return;
+      if (document.pointerLockElement === cv) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // ignore
+        }
+      } else {
+        requestCanvasPointerLock();
+      }
+    };
+
+    const handleJumpRoom = (room: WalkQuickRoom) => {
+      clearAutoWalkTimer();
+      engineRef.current?.jumpToWalkRoom(room.x, room.z, room.yaw, walkLevel);
+    };
+
+    const handleToggleAutoTour = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      if (eng.isPlaybackActive()) {
+        eng.stopPlayback();
+      } else {
+        eng.setAutoWalk(false);
+        clearAutoWalkTimer();
+        walkLatestRef.current.onStartAutoTour?.();
+      }
+    };
 
     const dismissOrbitHint = () => {
       setOrbitHintDismissed(true);
@@ -175,6 +287,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           {
             onWalkLevelChange,
             onPlaybackStateChange: (state) => setPlaybackHud(state),
+            onAutoWalkChange: (active) => setAutoWalkActive(active),
             onContextLost: () => {
               setContextLost(true);
               if (recorderRef.current?.getStatus() === 'recording') {
@@ -236,11 +349,63 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         KeyD: 'r',
         ArrowLeft: 'ql',
         ArrowRight: 'qr',
-        KeyQ: 'ql',
-        KeyE: 'qr',
+        KeyQ: 'sprint',
       };
+      const digitMap: Record<string, number> = {
+        Digit1: 0,
+        Digit2: 1,
+        Digit3: 2,
+        Digit4: 3,
+      };
+      const isTypingTarget = (target: EventTarget | null) =>
+        /INPUT|TEXTAREA|SELECT/.test((target as HTMLElement)?.tagName || '') ||
+        Boolean((target as HTMLElement)?.isContentEditable);
+
       const onKeyDown = (e: KeyboardEvent) => {
-        if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName || '')) return;
+        if (isTypingTarget(e.target)) return;
+
+        // Track tap-only Shift to toggle Pointer Lock on keyup
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+          if (!e.repeat && !shiftTapRef.current.down) {
+            shiftTapRef.current = { down: true, dirty: false };
+          }
+          return;
+        }
+        if (shiftTapRef.current.down) {
+          shiftTapRef.current.dirty = true;
+        }
+
+        const st = walkLatestRef.current;
+        if (st.mode !== 'walk') return;
+
+        if (e.code === 'Escape') {
+          setPointerLockNotice('');
+          return;
+        }
+
+        if (e.code === 'KeyG' && !e.repeat) {
+          e.preventDefault();
+          if (engine.isPlaybackActive()) {
+            engine.stopPlayback();
+          } else {
+            engine.setAutoWalk(false);
+            clearAutoWalkTimer();
+            st.onStartAutoTour?.();
+          }
+          return;
+        }
+
+        const slotIdx = digitMap[e.code];
+        if (slotIdx !== undefined && !e.repeat && !st.playbackActive) {
+          const targetRoom = st.quickRooms[slotIdx];
+          if (targetRoom) {
+            e.preventDefault();
+            clearAutoWalkTimer();
+            engine.jumpToWalkRoom(targetRoom.x, targetRoom.z, targetRoom.yaw, st.walkLevel);
+          }
+          return;
+        }
+
         const k = keyMap[e.code];
         if (k) {
           engine.keys[k] = true;
@@ -248,27 +413,102 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         }
       };
       const onKeyUp = (e: KeyboardEvent) => {
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+          const wasTap = shiftTapRef.current.down && !shiftTapRef.current.dirty;
+          shiftTapRef.current = { down: false, dirty: false };
+          if (wasTap && !isTypingTarget(e.target) && walkLatestRef.current.mode === 'walk') {
+            toggleCanvasPointerLock();
+          }
+          return;
+        }
         const k = keyMap[e.code];
         if (k) engine.keys[k] = false;
       };
       const onBlur = () => {
         engine.keys = {};
+        shiftTapRef.current = { down: false, dirty: false };
+      };
+      const onPointerLockChange = () => {
+        const locked = document.pointerLockElement === cv;
+        setPointerLocked(locked);
+        if (locked) setPointerLockNotice('');
+      };
+      const onPointerLockError = () => {
+        if (walkLatestRef.current.mode === 'walk') {
+          showLockNotice('Bấm vào hình để nhìn quanh');
+        }
       };
 
       window.addEventListener('keydown', onKeyDown);
       window.addEventListener('keyup', onKeyUp);
       window.addEventListener('blur', onBlur);
+      document.addEventListener('pointerlockchange', onPointerLockChange);
+      document.addEventListener('pointerlockerror', onPointerLockError);
 
       return () => {
         window.cancelAnimationFrame(raf1);
+        clearAutoWalkTimer();
+        if (lockNoticeTimerRef.current) window.clearTimeout(lockNoticeTimerRef.current);
+        if (walkHintTimerRef.current) window.clearTimeout(walkHintTimerRef.current);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', onBlur);
+        document.removeEventListener('pointerlockchange', onPointerLockChange);
+        document.removeEventListener('pointerlockerror', onPointerLockError);
         engine.dispose();
         engineRef.current = null;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [retryTick]);
+
+    // Detect touch / compact viewport for virtual joystick & first-time walk hint copy
+    useEffect(() => {
+      if (typeof window === 'undefined') return;
+      const mq = window.matchMedia('(pointer: coarse)');
+      const update = () => setIsTouchUI(mq.matches || window.innerWidth < 768);
+      update();
+      mq.addEventListener?.('change', update);
+      window.addEventListener('resize', update);
+      return () => {
+        mq.removeEventListener?.('change', update);
+        window.removeEventListener('resize', update);
+      };
+    }, []);
+
+    // First-time walk hint (auto-hides after 4.5s)
+    useEffect(() => {
+      if (mode !== 'walk' || playbackHud.active) {
+        setShowWalkHint(false);
+        return;
+      }
+      let seen = false;
+      try {
+        seen = window.localStorage.getItem('canho3d.walkHintSeen') === '1';
+      } catch {
+        seen = false;
+      }
+      if (seen) return;
+      setShowWalkHint(true);
+      try {
+        window.localStorage.setItem('canho3d.walkHintSeen', '1');
+      } catch {
+        // ignore storage errors
+      }
+      if (walkHintTimerRef.current) window.clearTimeout(walkHintTimerRef.current);
+      walkHintTimerRef.current = window.setTimeout(() => {
+        setShowWalkHint(false);
+        walkHintTimerRef.current = null;
+      }, 4500);
+    }, [mode, playbackHud.active]);
+
+    // Reset joystick visual if leaving walk mode or starting playback
+    useEffect(() => {
+      if (mode === 'walk' && !playbackHud.active) return;
+      clearAutoWalkTimer();
+      joyPointerIdRef.current = null;
+      setJoyVisual((v) => (v.active ? { ...v, active: false, knobX: 0, knobY: 0, sprint: false } : v));
+      engineRef.current?.setWalkInput(0, 0, false);
+    }, [mode, playbackHud.active]);
 
     // Keep minimap canvas reference synced
     useEffect(() => {
@@ -486,18 +726,80 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         engineRef.current?.captureStyleSnapshot(pal, area, width, height) ?? null,
     }));
 
-    const bindPad = (key: string) => ({
-      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+    const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      if (joyPointerIdRef.current !== null) return;
+      const zone = joyZoneRef.current;
+      if (!zone) return;
+      const rect = zone.getBoundingClientRect();
+      const ox = e.clientX - rect.left;
+      const oy = e.clientY - rect.top;
+
+      // Tap while auto-walking stops auto-walk immediately
+      if (engineRef.current?.isAutoWalkActive()) {
+        engineRef.current.setAutoWalk(false);
+      }
+
+      joyPointerIdRef.current = e.pointerId;
+      joyOriginRef.current = { x: e.clientX, y: e.clientY };
+      try {
         e.currentTarget.setPointerCapture(e.pointerId);
-        if (engineRef.current) engineRef.current.keys[key] = true;
-      },
-      onPointerUp: () => {
-        if (engineRef.current) engineRef.current.keys[key] = false;
-      },
-      onPointerCancel: () => {
-        if (engineRef.current) engineRef.current.keys[key] = false;
-      },
-    });
+      } catch {
+        // ignore if unsupported
+      }
+      clearAutoWalkTimer();
+      engineRef.current?.setWalkInput(0, 0, false);
+      setJoyVisual({
+        active: true,
+        originX: ox,
+        originY: oy,
+        knobX: 0,
+        knobY: 0,
+        sprint: false,
+      });
+    };
+
+    const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (joyPointerIdRef.current !== e.pointerId) return;
+      e.stopPropagation();
+      const dx = e.clientX - joyOriginRef.current.x;
+      const dy = e.clientY - joyOriginRef.current.y;
+      const out = computeJoystickInput(dx, dy, JOY_RADIUS);
+
+      engineRef.current?.setWalkInput(out.x, out.z, out.sprint);
+      setJoyVisual((prev) => ({
+        ...prev,
+        knobX: out.clampedX,
+        knobY: out.clampedY,
+        sprint: out.sprint,
+      }));
+
+      if (out.inAutoZone) {
+        if (autoWalkTimerRef.current === null && !engineRef.current?.isAutoWalkActive()) {
+          autoWalkTimerRef.current = window.setTimeout(() => {
+            autoWalkTimerRef.current = null;
+            engineRef.current?.setAutoWalk(true, true);
+          }, AUTOWALK_HOLD_MS);
+        }
+      } else {
+        clearAutoWalkTimer();
+      }
+    };
+
+    const handleJoyPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (joyPointerIdRef.current !== e.pointerId) return;
+      e.stopPropagation();
+      joyPointerIdRef.current = null;
+      clearAutoWalkTimer();
+      engineRef.current?.setWalkInput(0, 0, false);
+      setJoyVisual((prev) => ({
+        ...prev,
+        active: false,
+        knobX: 0,
+        knobY: 0,
+        sprint: false,
+      }));
+    };
 
     const ls = levelsOf(plan);
     const lvIdx = mode === 'walk' ? walkLevel : activeIdx(plan);
@@ -528,7 +830,20 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           onPointerDown={() => {
             if (mode === 'orbit' && !orbitHintDismissed) dismissOrbitHint();
           }}
-          className="block h-full w-full touch-none"
+          onPointerUp={(e) => {
+            if (
+              mode === 'walk' &&
+              e.pointerType === 'mouse' &&
+              e.button === 0 &&
+              !pointerLocked &&
+              engineRef.current?.wasRecentCanvasClick(e.clientX, e.clientY)
+            ) {
+              requestCanvasPointerLock();
+            }
+          }}
+          className={`block h-full w-full touch-none ${
+            mode === 'walk' && !pointerLocked ? 'cursor-grab' : ''
+          }`}
         />
 
         {/* Scene loading overlay */}
@@ -639,7 +954,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                 }}
                 aria-expanded={mobileViewMenuOpen}
                 aria-label="Chọn tầng"
-                className="flex h-10 max-w-[138px] items-center gap-1 rounded-xl border border-black/10 bg-white/88 px-2.5 text-xs font-semibold text-[var(--ink)] shadow-sm backdrop-blur-md"
+                className={`flex h-11 items-center gap-1 rounded-xl border border-black/10 bg-white/88 px-2.5 text-xs font-semibold text-[var(--ink)] shadow-sm backdrop-blur-md ${
+                  mode === 'walk' ? 'max-w-[112px]' : 'max-w-[138px]'
+                }`}
               >
                 <span className="truncate">{activeViewLabel}</span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--mute)]" />
@@ -709,7 +1026,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           <>
 
             {/* Desktop vertical floor selector stack */}
-            <div className="pointer-events-none absolute top-3 left-3 z-10 hidden items-start gap-1.5 md:flex">
+            <div className="pointer-events-none absolute top-3 left-3 z-10 hidden items-start gap-2 md:flex">
               <div className="pointer-events-auto flex w-fit flex-col gap-1 rounded-xl border border-[var(--line)] bg-[var(--panel)]/94 p-1.5 shadow-sm backdrop-blur-sm">
                 <button
                   type="button"
@@ -752,8 +1069,33 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
                   );
                 })}
               </div>
+
+              {mode === 'walk' && !playbackHud.active && !contextLost && !webglError && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchMode('orbit')}
+                  className="pointer-events-auto flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#14493c] px-3.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/20 transition-colors hover:bg-[#103c31]"
+                >
+                  <X className="h-4 w-4 shrink-0" />
+                  <span>Thoát đi bộ</span>
+                </button>
+              )}
             </div>
           </>
+        )}
+
+        {/* Desktop top-left Thoát đi bộ when house has only 1 floor */}
+        {ls.length <= 1 && mode === 'walk' && !playbackHud.active && !contextLost && !webglError && (
+          <div className="pointer-events-none absolute top-3 left-3 z-10 hidden md:flex">
+            <button
+              type="button"
+              onClick={() => onSwitchMode('orbit')}
+              className="pointer-events-auto flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#14493c] px-3.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/20 transition-colors hover:bg-[#103c31]"
+            >
+              <X className="h-4 w-4 shrink-0" />
+              <span>Thoát đi bộ</span>
+            </button>
+          </div>
         )}
 
         {/* Top-Right: Ngày/Đêm & Cửa (grouped into one sleek capsule on mobile, clean on desktop) */}
@@ -814,10 +1156,14 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         </div>
 
-        {/* Subtle desktop hint */}
-        {mode === 'walk' && !playbackHud.active && !drawerOpen && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--panel)] px-3 py-1.5 text-xs text-[var(--mute)] shadow-xs xl:block">
-            W/S hoặc ↑/↓ đi · A/D đi ngang · ←/→ hoặc Q/E xoay · Kéo nhìn quanh
+        {/* First-time walk hint (auto-hides after 4.5s) or Pointer Lock notice */}
+        {mode === 'walk' && !playbackHud.active && !contextLost && !webglError && (pointerLockNotice || showWalkHint) && (
+          <div className="pointer-events-none absolute top-14 left-1/2 z-20 max-w-[92%] -translate-x-1/2 whitespace-nowrap rounded-xl border border-[var(--line)] bg-white/95 px-3.5 py-2 text-center text-xs font-medium text-[var(--ink)] shadow-md backdrop-blur-sm md:top-3">
+            {pointerLockNotice
+              ? pointerLockNotice
+              : isTouchUI
+                ? 'Trái để đi · phải để nhìn'
+                : 'WASD để đi · bấm vào hình để nhìn · Esc để thoát'}
           </div>
         )}
 
@@ -871,12 +1217,10 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Bottom-Center Bar in Xem mode: single sleek row flanked by Map & Home on mobile (no double borders) */}
-        {workMode === 'view' && !playbackHud.active && !contextLost && !webglError && (
+        {/* Bottom-Center Bar in Orbit (Xem) mode */}
+        {workMode === 'view' && mode === 'orbit' && !playbackHud.active && !contextLost && !webglError && (
           <div
-            className={`pointer-events-none absolute inset-x-14 bottom-2 z-20 justify-center md:inset-x-2 md:bottom-3 ${
-              mode === 'walk' ? 'hidden md:flex' : hideBottomMobile
-            }`}
+            className={`pointer-events-none absolute inset-x-14 bottom-2 z-20 justify-center md:inset-x-2 md:bottom-3 ${hideBottomMobile}`}
           >
             <div className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white/92 p-1 shadow-md backdrop-blur-md md:h-auto md:gap-2 md:border-[var(--line)] md:bg-[var(--panel)]/95 md:p-1.5">
               <div ref={presetMenuRef} className="relative shrink-0">
@@ -930,16 +1274,12 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
               <button
                 type="button"
-                onClick={() => onSwitchMode(mode === 'walk' ? 'orbit' : 'walk')}
-                aria-pressed={mode === 'walk'}
-                className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] font-bold shadow-xs transition-colors md:h-10 md:px-4 ${
-                  mode === 'walk'
-                    ? 'bg-[#14493c] text-white ring-2 ring-[var(--accent)]/30'
-                    : 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
-                }`}
+                onClick={() => onSwitchMode('walk')}
+                aria-pressed={false}
+                className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent)] px-3 text-[13px] font-bold text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)] md:h-10 md:px-4"
               >
                 <Footprints className="h-4 w-4 shrink-0" />
-                <span>{mode === 'walk' ? 'Thoát đi bộ' : 'Đi bộ'}</span>
+                <span>Đi bộ</span>
               </button>
 
               {onStartAutoTour && (
@@ -1079,72 +1419,129 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           </div>
         )}
 
-        {/* Interactive Walk Navigation Pad (compact & collapsible; Ẩn phím button kept beside pad) */}
-        {mode === 'walk' && !playbackHud.active && (
+        {/* Virtual Touch Joystick (lower-left half, strictly above bottom bar & below top-left button) */}
+        {mode === 'walk' && !playbackHud.active && !contextLost && !webglError && isTouchUI && !mobileMapOpen && (
           <div
-            className={`absolute right-2 bottom-2 z-10 ${hideBottomMobile} flex-col items-end gap-1.5 md:right-3 md:bottom-3`}
+            ref={joyZoneRef}
+            onPointerDown={handleJoyPointerDown}
+            onPointerMove={handleJoyPointerMove}
+            onPointerUp={handleJoyPointerUp}
+            onPointerCancel={handleJoyPointerUp}
+            aria-label="Cần điều khiển di chuyển"
+            className={`absolute bottom-[60px] left-0 z-10 h-[calc(50%-60px)] min-h-[124px] max-h-[250px] w-[46%] max-w-[240px] touch-none select-none ${
+              mobileSheetOpen ? 'hidden md:block' : 'block'
+            }`}
           >
-            {padOpen && (
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  {...bindPad('ql')}
-                  aria-label="Xoay trái"
-                  title="Xoay trái (← / Q)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
+            {/* Subtle faint ring when idle */}
+            {!joyVisual.active && (
+              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1">
+                {autoWalkActive && (
+                  <span className="rounded-md bg-[#14493c]/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm">
+                    Đang tự đi · chạm để dừng
+                  </span>
+                )}
+                <div
+                  className={`flex h-[88px] w-[88px] items-center justify-center rounded-full border-2 border-dashed transition-colors ${
+                    autoWalkActive
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/12'
+                      : 'border-white/60 bg-black/15'
+                  }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  {...bindPad('f')}
-                  aria-label="Đi tới"
-                  title="Đi tới (W / ↑)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
-                >
-                  <ChevronUp className="h-4 w-4" />
-                </button>
-                <button
-                  {...bindPad('qr')}
-                  aria-label="Xoay phải"
-                  title="Xoay phải (→ / E)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
-                >
-                  <RotateCw className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  {...bindPad('l')}
-                  aria-label="Sang trái"
-                  title="Đi ngang trái (A)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  {...bindPad('b')}
-                  aria-label="Đi lùi"
-                  title="Đi lùi (S / ↓)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
-                >
-                  <ChevronDown className="h-4 w-4" />
-                </button>
-                <button
-                  {...bindPad('r')}
-                  aria-label="Sang phải"
-                  title="Đi ngang phải (D)"
-                  className="flex h-10 w-10 touch-none select-none items-center justify-center rounded-lg border border-[var(--line)] bg-white/85 text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] active:bg-[var(--accent)] active:text-white md:h-9 md:w-9"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+                  <span
+                    className={`h-3 w-3 rounded-full ${
+                      autoWalkActive ? 'bg-[var(--accent)]' : 'bg-white/60'
+                    }`}
+                  />
+                </div>
               </div>
             )}
+
+            {/* Dynamic joystick spawned at touch point */}
+            {joyVisual.active && (
+              <div
+                style={{
+                  left: `${joyVisual.originX}px`,
+                  top: `${joyVisual.originY}px`,
+                }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              >
+                <div
+                  style={{ width: `${JOY_RADIUS * 2}px`, height: `${JOY_RADIUS * 2}px` }}
+                  className={`relative flex items-center justify-center rounded-full border-2 backdrop-blur-[2px] ${
+                    joyVisual.sprint
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/18'
+                      : 'border-white/80 bg-black/20'
+                  }`}
+                >
+                  {joyVisual.sprint && (
+                    <span className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#14493c] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      Chạy nhanh 1,8×
+                    </span>
+                  )}
+                  <div
+                    style={{
+                      transform: `translate(${joyVisual.knobX}px, ${joyVisual.knobY}px)`,
+                    }}
+                    className={`h-10 w-10 rounded-full border border-white/90 shadow-md ${
+                      joyVisual.sprint ? 'bg-[var(--accent)]' : 'bg-white/85'
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Walk mode bottom row: up to 4 quick-jump room buttons + single auto-tour ▶ button */}
+        {mode === 'walk' && !playbackHud.active && !contextLost && !webglError && (
+          <div
+            className={`pointer-events-none absolute bottom-2 z-20 items-center justify-center md:bottom-3 md:left-[188px] md:right-3 md:translate-x-0 lg:right-auto lg:left-1/2 lg:-translate-x-1/2 ${hideBottomMobile} ${
+              onStartAutoTour ? 'right-[56px] left-[56px]' : 'right-2 left-[56px]'
+            }`}
+          >
+            <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-black/10 bg-white/92 p-1 shadow-md backdrop-blur-md md:gap-1.5 md:border-[var(--line)] md:bg-[var(--panel)]/95">
+              {quickRooms.map((room) => (
+                <button
+                  key={`${walkLevel}-${room.roomIndex}`}
+                  type="button"
+                  onClick={() => handleJumpRoom(room)}
+                  title={`${room.slot}. ${room.name}`}
+                  className="flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--line)] bg-white px-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] active:bg-[var(--accent)] active:text-white md:px-3"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[11px] font-bold text-[var(--accent)]">
+                    {room.slot}
+                  </span>
+                  <span className="max-w-[96px] truncate sm:max-w-[130px]">{room.name}</span>
+                </button>
+              ))}
+
+              {/* Desktop inline ▶ auto-tour button */}
+              {onStartAutoTour && (
+                <button
+                  type="button"
+                  onClick={handleToggleAutoTour}
+                  aria-label="Chạy lộ trình tự động"
+                  title="Chạy lộ trình tự động (G)"
+                  className="hidden min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-3 text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)] md:flex"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Mobile bottom-right ▶ auto-tour button (matches Map button size, never overlaps room bar or Quay) */}
+        {mode === 'walk' && !playbackHud.active && !contextLost && !webglError && onStartAutoTour && (
+          <div className={`pointer-events-none absolute right-2 bottom-2 z-20 md:hidden ${hideBottomMobile}`}>
             <button
               type="button"
-              onClick={() => setPadOpen((v) => !v)}
-              aria-pressed={padOpen}
-              title={padOpen ? 'Ẩn nút di chuyển' : 'Hiện nút di chuyển'}
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--panel)]/95 px-3 text-xs font-semibold text-[var(--ink)] shadow-xs backdrop-blur-sm hover:border-[var(--accent)] md:h-9 md:px-2.5"
+              onClick={handleToggleAutoTour}
+              aria-label="Chạy lộ trình tự động"
+              title="Chạy lộ trình tự động (G)"
+              className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-md active:scale-[0.98]"
             >
-              <Gamepad2 className="h-4 w-4 text-[var(--accent)]" />
-              <span>{padOpen ? 'Ẩn phím' : 'Di chuyển'}</span>
+              <Play className="h-4 w-4 fill-current" />
             </button>
           </div>
         )}
