@@ -2709,7 +2709,7 @@ export class Engine3D {
         // Exterior aerial orbit uses responsive center-tracking gimbal; interior keeps calm steady rate
         const dYaw = Math.atan2(Math.sin(sp.yaw - pb.smoothYaw), Math.cos(sp.yaw - pb.smoothYaw));
         const maxYawRate = (sp.exterior ? 1.05 : 0.42) * pb.speed;
-        const yawGain = sp.exterior ? 2.6 : 1.35;
+        const yawGain = sp.exterior ? 2.6 : 3.2;
         const yawStep = Math.min(Math.abs(dYaw) * yawGain, maxYawRate) * dt;
         pb.smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
 

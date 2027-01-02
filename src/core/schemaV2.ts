@@ -177,6 +177,9 @@ function checkOpening(
   if (obj.closed !== undefined && typeof obj.closed !== 'boolean') {
     errors.push({ path: `${path}.closed`, message: 'phải là boolean (true/false)', severity: 'error', levelId });
   }
+  if (obj.main !== undefined && typeof obj.main !== 'boolean') {
+    errors.push({ path: `${path}.main`, message: 'phải là boolean (true/false)', severity: 'error', levelId });
+  }
   if (obj.swing !== undefined && !isNum(obj.swing)) {
     errors.push({ path: `${path}.swing`, message: 'phải là số hữu hạn', severity: 'error', levelId });
   }

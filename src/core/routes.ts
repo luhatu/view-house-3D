@@ -1,4 +1,5 @@
-import type { Plan, Rect, RoutePoint, SavedRoute } from '../types/app';
+import type { LevelPlan, Opening, Plan, Rect, RoutePoint, SavedRoute } from '../types/app';
+import { computeLevelDoorClearance, DOOR_JAMB_INSET, resolveDoorMeta } from './doorAngle';
 import { bounds, cut, foot, levelFloorY, levelsOf, SOLID, useOf } from './plan';
 import { resolvePlanStairs, sampleStairAt } from './stairs';
 
@@ -61,54 +62,106 @@ export function findFrontDoorInfo(plan: Plan): FrontDoorInfo {
   const cz = (b.z0 + b.z1) / 2;
 
   const isDoorType = (t: string) => t === 'door' || t === 'fold' || t === 'slidedoor';
-  let bestScore = -Infinity;
-  let best: FrontDoorInfo | null = null;
+  const isSwingOrRolling = (o: Opening) =>
+    o.type === 'door' && (o.kind === 'rolling' || o.kind === 'swing' || !o.kind);
+  const insideAnyRoom = (px: number, pz: number) =>
+    lv0.rooms.some((r) => px > r.x0 + 0.01 && px < r.x1 - 0.01 && pz > r.z0 + 0.01 && pz < r.z1 - 0.01);
 
-  for (const o of lv0.openings) {
-    if (!isDoorType(o.type)) continue;
-    const dZ0 = Math.abs(o.z0 - b.z0);
-    const dZ1 = Math.abs(o.z1 - b.z1);
-    const dX0 = Math.abs(o.x0 - b.x0);
-    const dX1 = Math.abs(o.x1 - b.x1);
-    const minDist = Math.min(dZ0, dZ1, dX0, dX1);
-    if (minDist > 0.35) continue;
-
-    let nx = 0;
-    let nz = 0;
-    if (minDist === dZ1) nz = 1;
-    else if (minDist === dZ0) nz = -1;
-    else if (minDist === dX0) nx = -1;
-    else nx = 1;
-
-    const len = Math.max(o.x1 - o.x0, o.z1 - o.z0);
+  const probeSides = (o: Opening) => {
+    const hor = o.x1 - o.x0 >= o.z1 - o.z0;
     const ocx = (o.x0 + o.x1) / 2;
     const ocz = (o.z0 + o.z1) / 2;
-    const touchesEntry = lv0.rooms.some((r) => {
-      if (useOf(r) !== 'entry') return false;
-      const dx = ocx - Math.max(r.x0, Math.min(ocx, r.x1));
-      const dz = ocz - Math.max(r.z0, Math.min(ocz, r.z1));
-      return Math.hypot(dx, dz) < 0.45;
-    });
-    const score =
-      len * 2 +
-      (o.kind === 'rolling' ? 3 : 0) +
-      (touchesEntry ? 2.5 : 0) +
-      (o.type === 'door' ? 1 : 0) -
-      minDist * 4;
-    if (score > bestScore) {
-      bestScore = score;
-      best = {
-        found: true,
-        frontTh: Math.atan2(nx, nz),
-        outwardX: nx,
-        outwardZ: nz,
-        doorCenterX: ocx,
-        doorCenterZ: ocz,
-      };
+    const probe = 0.28;
+    if (hor) {
+      const negIn = insideAnyRoom(ocx, o.z0 - probe);
+      const posIn = insideAnyRoom(ocx, o.z1 + probe);
+      const oneSideOut = negIn !== posIn;
+      const nx = 0;
+      const nz = oneSideOut ? (negIn ? 1 : -1) : Math.abs(o.z1 - b.z1) <= Math.abs(o.z0 - b.z0) ? 1 : -1;
+      return { oneSideOut, nx, nz, ocx, ocz, len: o.x1 - o.x0 };
     }
+    const negIn = insideAnyRoom(o.x0 - probe, ocz);
+    const posIn = insideAnyRoom(o.x1 + probe, ocz);
+    const oneSideOut = negIn !== posIn;
+    const nx = oneSideOut ? (negIn ? 1 : -1) : Math.abs(o.x1 - b.x1) <= Math.abs(o.x0 - b.x0) ? 1 : -1;
+    const nz = 0;
+    return { oneSideOut, nx, nz, ocx, ocz, len: o.z1 - o.z0 };
+  };
+
+  // Explicit `main: true` override in JSON always wins.
+  const explicitMain = lv0.openings.find((o) => isDoorType(o.type) && o.main === true);
+  if (explicitMain) {
+    const p = probeSides(explicitMain);
+    return {
+      found: true,
+      frontTh: Math.atan2(p.nx, p.nz),
+      outwardX: p.nx,
+      outwardZ: p.nz,
+      doorCenterX: p.ocx,
+      doorCenterZ: p.ocz,
+    };
   }
 
-  if (best) return best;
+  const pickBest = (candidates: { o: Opening; p: ReturnType<typeof probeSides>; minDist: number }[]) => {
+    let bestScore = -Infinity;
+    let best: FrontDoorInfo | null = null;
+    for (const { o, p, minDist } of candidates) {
+      const touchesEntry = lv0.rooms.some((r) => {
+        if (useOf(r) !== 'entry') return false;
+        const dx = p.ocx - Math.max(r.x0, Math.min(p.ocx, r.x1));
+        const dz = p.ocz - Math.max(r.z0, Math.min(p.ocz, r.z1));
+        return Math.hypot(dx, dz) < 0.45;
+      });
+      const score =
+        p.len * 2 +
+        (o.kind === 'rolling' ? 3 : 0) +
+        (touchesEntry ? 2.5 : 0) +
+        (o.type === 'door' ? 1 : 0) -
+        minDist * 4;
+      if (score > bestScore) {
+        bestScore = score;
+        best = {
+          found: true,
+          frontTh: Math.atan2(p.nx, p.nz),
+          outwardX: p.nx,
+          outwardZ: p.nz,
+          doorCenterX: p.ocx,
+          doorCenterZ: p.ocz,
+        };
+      }
+    }
+    return best;
+  };
+
+  const doorList = lv0.openings.filter((o) => isDoorType(o.type));
+  const distToOuter = (o: Opening) =>
+    Math.min(
+      Math.abs(o.z0 - b.z0),
+      Math.abs(o.z1 - b.z1),
+      Math.abs(o.x0 - b.x0),
+      Math.abs(o.x1 - b.x1),
+    );
+
+  // Strictly select ground-floor doors where EXACTLY ONE side lies outside all rooms.
+  const exteriorCandidates = doorList
+    .map((o) => ({ o, p: probeSides(o), minDist: distToOuter(o) }))
+    .filter((c) => c.p.oneSideOut);
+
+  if (exteriorCandidates.length > 0) {
+    const primary = exteriorCandidates.filter((c) => isSwingOrRolling(c.o));
+    const chosen = pickBest(primary.length > 0 ? primary : exteriorCandidates);
+    if (chosen) return chosen;
+  }
+
+  // Fallback for legacy plans without room rectangles covering the entrance: near outer bounds.
+  const edgeCandidates = doorList
+    .map((o) => ({ o, p: probeSides(o), minDist: distToOuter(o) }))
+    .filter((c) => c.minDist <= 0.35);
+  if (edgeCandidates.length > 0) {
+    const primary = edgeCandidates.filter((c) => isSwingOrRolling(c.o));
+    const chosen = pickBest(primary.length > 0 ? primary : edgeCandidates);
+    if (chosen) return chosen;
+  }
 
   const entryRoom = lv0.rooms.find((r) => useOf(r) === 'entry');
   if (entryRoom) {
@@ -226,6 +279,9 @@ function getLevelObstacles(lvIdx: number, plan: Plan): Rect[] {
   for (const ex of lv.extras || []) {
     if (ex.type === 'car') continue;
     obs.push(foot(ex));
+  }
+  for (const eq of lv.equipment || []) {
+    if (eq.type === 'shaft') obs.push(eq);
   }
   return obs;
 }
@@ -1043,7 +1099,6 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
       }
     }
     const isStationaryPan = len < 0.05 && Boolean(aLookEff && b.lookAt);
-    const n = isStationaryPan ? 10 : Math.max(1, Math.ceil(len / 0.18));
     const aSp = a.speedScale ?? 1;
     const bSp = b.speedScale ?? 1;
     const panY0 =
@@ -1057,13 +1112,17 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     const panDy = isStationaryPan
       ? Math.atan2(Math.sin(panY1 - panY0), Math.cos(panY1 - panY0))
       : 0;
+    const n = isStationaryPan
+      ? Math.max(16, Math.ceil(Math.abs(panDy) / 0.06))
+      : Math.max(1, Math.ceil(len / 0.18));
     const panR0 =
       isStationaryPan && aLookEff ? Math.hypot(aLookEff[0] - a.x, aLookEff[2] - a.z) : 0;
     const panR1 =
       isStationaryPan && b.lookAt ? Math.hypot(b.lookAt[0] - a.x, b.lookAt[2] - a.z) : 0;
     for (let k = 0; k <= n; k++) {
       const t = k / n;
-      const eT = isStationaryPan ? t * t * (3 - 2 * t) : t;
+      // Uniform linear sweep for stationary room pans so left→right motion feels continuous and even.
+      const eT = t;
       let lookAt: [number, number, number] | undefined;
       if (isStationaryPan && aLookEff && b.lookAt) {
         const y = panY0 + panDy * eT;
@@ -1123,7 +1182,8 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
         }
       }
       const dAng = Math.abs(Math.atan2(Math.sin(y1 - y0), Math.cos(y1 - y0)));
-      ds = Math.max(ds, dAng * 1.15);
+      // Slightly generous virtual arc so engine3d maxYawRate (0.42 rad/s) tracks the full sweep cleanly.
+      ds = Math.max(ds, dAng * 1.45);
     }
     arcS.push(arcS[i - 1] + ds);
   }
@@ -1230,30 +1290,69 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     return out;
   };
 
+  // Symmetric Gaussian smoothing restricted to contiguous matching segments so hallway headings
+  // never bleed into or truncate explicit indoor room-peek pans.
+  const smoothLookAtByArc = (vals: number[], sigma: number): number[] => {
+    const out: number[] = new Array(vals.length);
+    const inv2s2 = 1 / (2 * sigma * sigma);
+    const maxW = sigma * 3.0;
+    for (let i = 0; i < vals.length; i++) {
+      if (!rawPts[i].lookAt || rawPts[i].exterior) {
+        out[i] = vals[i];
+        continue;
+      }
+      const si = arcS[i];
+      let wSum = 0;
+      let vSum = 0;
+      for (let j = i; j >= 0 && si - arcS[j] <= maxW; j--) {
+        if (!rawPts[j].lookAt || rawPts[j].exterior) break;
+        const d = si - arcS[j];
+        const w = Math.exp(-d * d * inv2s2);
+        wSum += w;
+        vSum += vals[j] * w;
+      }
+      for (let j = i + 1; j < vals.length && arcS[j] - si <= maxW; j++) {
+        if (!rawPts[j].lookAt || rawPts[j].exterior) break;
+        const d = arcS[j] - si;
+        const w = Math.exp(-d * d * inv2s2);
+        wSum += w;
+        vSum += vals[j] * w;
+      }
+      out[i] = wSum > 0 ? vSum / wSum : vals[i];
+    }
+    return out;
+  };
+
   const yawWide = smoothByArc(unwrappedYaw, 1.55);
-  const yawTight = smoothByArc(unwrappedYaw, 0.34);
-  let yawProfile = yawWide.map((v, i) => (rawPts[i].lookAt ? yawTight[i] : v));
+  const yawTight = smoothByArc(unwrappedYaw, 0.14);
+  const yawIndoorLook = smoothLookAtByArc(unwrappedYaw, 0.08);
+  let yawProfile = yawWide.map((v, i) =>
+    rawPts[i].lookAt ? (rawPts[i].exterior ? yawTight[i] : yawIndoorLook[i]) : v,
+  );
   // Forward-backward curvature limiter so indoor corners stay calm while explicit lookAt peeks/pans stay crisp
   const maxRadPerM = 0.46;
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 1; i < yawProfile.length; i++) {
+      if (rawPts[i].lookAt && !rawPts[i].exterior) continue;
       const ds = Math.max(1e-3, arcS[i] - arcS[i - 1]);
-      const cap = rawPts[i].lookAt && !rawPts[i].exterior ? 0.95 : maxRadPerM;
-      const lim = cap * ds;
+      const lim = maxRadPerM * ds;
       const d = yawProfile[i] - yawProfile[i - 1];
       if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i - 1] + Math.sign(d) * lim;
     }
     for (let i = yawProfile.length - 2; i >= 0; i--) {
+      if (rawPts[i].lookAt && !rawPts[i].exterior) continue;
       const ds = Math.max(1e-3, arcS[i + 1] - arcS[i]);
-      const cap = rawPts[i].lookAt && !rawPts[i].exterior ? 0.95 : maxRadPerM;
-      const lim = cap * ds;
+      const lim = maxRadPerM * ds;
       const d = yawProfile[i] - yawProfile[i + 1];
       if (Math.abs(d) > lim) yawProfile[i] = yawProfile[i + 1] + Math.sign(d) * lim;
     }
   }
   const yawWideFinal = smoothByArc(yawProfile, 0.85);
-  const yawTightFinal = smoothByArc(yawProfile, 0.24);
-  yawProfile = yawWideFinal.map((v, i) => (rawPts[i].lookAt ? yawTightFinal[i] : v));
+  const yawTightFinal = smoothByArc(yawProfile, 0.1);
+  const yawIndoorLookFinal = smoothLookAtByArc(yawProfile, 0.06);
+  yawProfile = yawWideFinal.map((v, i) =>
+    rawPts[i].lookAt ? (rawPts[i].exterior ? yawTightFinal[i] : yawIndoorLookFinal[i]) : v,
+  );
   const pitchProfile = smoothByArc(rawPitches, 1.05);
   const speedProfile = smoothByArc(
     rawPts.map((p) => p.speedScale),
@@ -1294,7 +1393,85 @@ export function compileRoutePlayback(route: SavedRoute, plan: Plan): CompiledPla
     };
   });
 
-  return { name: route.name, samples, totalLen };
+  const compiled: CompiledPlayback = { name: route.name, samples, totalLen };
+
+  // Cap exterior fly-in time (at 1× speed) without altering shorter tours or door-entry deceleration.
+  const entryIdx = samples.findIndex((sp) => !sp.exterior);
+  if (samples[0]?.exterior && entryIdx > 0) {
+    const maxSec = maxExteriorTourSeconds(env.levelsCount);
+    const baseSec = measureExteriorTourSeconds(compiled);
+    if (baseSec > maxSec) {
+      const targetSec = Math.max(2, maxSec - 0.25);
+      const baseSpeeds = samples.map((sp) => sp.speedScale);
+      const entryDist = samples[entryIdx].s;
+      const applyBoost = (boost: number) => {
+        for (let i = 0; i < entryIdx; i++) {
+          const u = entryDist > 1e-4 ? samples[i].s / entryDist : 1;
+          let w = 1;
+          if (u > 0.72) {
+            const t = Math.min(1, (u - 0.72) / 0.24);
+            w = 1 - t * t * (3 - 2 * t);
+          }
+          samples[i].speedScale = baseSpeeds[i] * (1 + (boost - 1) * w);
+        }
+      };
+      let lo = 1.0;
+      let hi = 4.5;
+      for (let it = 0; it < 20; it++) {
+        const mid = (lo + hi) * 0.5;
+        applyBoost(mid);
+        if (measureExteriorTourSeconds(compiled) > targetSec) lo = mid;
+        else hi = mid;
+      }
+      applyBoost(hi);
+    }
+  }
+
+  return compiled;
+}
+
+/**
+ * Maximum allowed real-time exterior fly-in duration (at 1× speed) before crossing the main door.
+ */
+export function maxExteriorTourSeconds(levelsCount: number): number {
+  if (levelsCount >= 3) return 60;
+  if (levelsCount === 2) return 40;
+  return 20;
+}
+
+/**
+ * Deterministically simulates `engine3d.ts` playback at 1× speed to measure exact elapsed
+ * seconds from tour start until stepping from exterior into the building.
+ */
+export function measureExteriorTourSeconds(pb: CompiledPlayback, dt = 1 / 60): number {
+  let dist = 0;
+  let elapsed = 0;
+  const start = samplePlaybackAt(pb, 0);
+  if (!start.exterior) return 0;
+  let smoothYaw = start.yaw;
+  while (dist < pb.totalLen - 0.01 && elapsed < 600) {
+    const previewSp = samplePlaybackAt(pb, dist);
+    if (!previewSp.exterior) return elapsed;
+    const turnDelta = Math.atan2(
+      Math.sin(previewSp.yaw - smoothYaw),
+      Math.cos(previewSp.yaw - smoothYaw),
+    );
+    elapsed += dt;
+    const u = Math.min(1, elapsed / 1.2);
+    const ramp = u * u * (3 - 2 * u);
+    const turnEase = previewSp.exterior
+      ? 1 - 0.15 * Math.min(1, Math.abs(turnDelta) / 0.85)
+      : 1 - 0.5 * Math.min(1, Math.abs(turnDelta) / 0.65);
+    const moveSpeed = 0.54 * ramp * turnEase * previewSp.speedScale;
+    dist = Math.min(pb.totalLen, dist + moveSpeed * dt);
+    const sp = samplePlaybackAt(pb, dist);
+    const dYaw = Math.atan2(Math.sin(sp.yaw - smoothYaw), Math.cos(sp.yaw - smoothYaw));
+    const maxYawRate = sp.exterior ? 1.05 : 0.42;
+    const yawGain = sp.exterior ? 2.6 : 1.35;
+    const yawStep = Math.min(Math.abs(dYaw) * yawGain, maxYawRate) * dt;
+    smoothYaw += Math.sign(dYaw) * Math.min(Math.abs(dYaw), yawStep);
+  }
+  return elapsed;
 }
 
 /**
@@ -1653,11 +1830,78 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       outside: [number, number];
       door: [number, number];
       shallow: [number, number];
-      lookCenter: [number, number, number];
       lookLeft: [number, number, number];
       lookRight: [number, number, number];
     };
   }
+
+  const distPointToSeg = (
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+  ): number => {
+    const vx = bx - ax;
+    const vz = bz - az;
+    const l2 = vx * vx + vz * vz;
+    if (l2 < 1e-8) return Math.hypot(px - ax, pz - az);
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / l2));
+    return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+  };
+
+  const getDoorLeafSegments = (
+    lv: LevelPlan,
+    opening: Opening,
+    openingIndex: number,
+    doorClearanceMap: Map<number, { restDeg: number; restDeg2?: number }>,
+  ): [number, number, number, number][] => {
+    if (opening.type !== 'door' || opening.kind === 'rolling') return [];
+    const meta = resolveDoorMeta(opening);
+    const len = meta.hor ? opening.x1 - opening.x0 : opening.z1 - opening.z0;
+    const info = doorClearanceMap.get(openingIndex);
+    const segs: [number, number, number, number][] = [];
+
+    const addLeaf = (side: -1 | 1, restDeg: number, leafLen: number) => {
+      const th = (restDeg * Math.PI) / 180;
+      if (meta.hor) {
+        const hx = side < 0 ? opening.x0 + DOOR_JAMB_INSET : opening.x1 - DOOR_JAMB_INSET;
+        const hz = meta.localOpensSign > 0 ? opening.z1 : opening.z0;
+        const tx = hx + -side * leafLen * Math.cos(th);
+        const tz = hz + meta.localOpensSign * leafLen * Math.sin(th);
+        segs.push([hx, hz, tx, tz]);
+      } else {
+        const wNormX = -meta.localOpensSign;
+        const hx = wNormX > 0 ? opening.x1 : opening.x0;
+        const hz = side < 0 ? opening.z0 + DOOR_JAMB_INSET : opening.z1 - DOOR_JAMB_INSET;
+        const tx = hx + wNormX * leafLen * Math.sin(th);
+        const tz = hz + -side * leafLen * Math.cos(th);
+        segs.push([hx, hz, tx, tz]);
+      }
+    };
+
+    const usable = Math.max(0.2, len - DOOR_JAMB_INSET * 2);
+    if (meta.leaves === 2) {
+      addLeaf(1, info?.restDeg ?? 110, usable / 2);
+      addLeaf(-1, info?.restDeg2 ?? 110, usable / 2);
+    } else {
+      addLeaf(meta.hingeSide, info?.restDeg ?? 110, usable);
+    }
+    return segs;
+  };
+
+  const levelDoorClearanceCache = new Map<number, Map<number, { restDeg: number; restDeg2?: number }>>();
+  const getDoorClearanceMap = (lvIdx: number) => {
+    let m = levelDoorClearanceCache.get(lvIdx);
+    if (!m) {
+      m = new Map();
+      const res = computeLevelDoorClearance(ls[lvIdx]);
+      for (const r of res.byIndex.values()) m.set(r.openingIndex, { restDeg: r.restDeg, restDeg2: r.restDeg2 });
+      levelDoorClearanceCache.set(lvIdx, m);
+    }
+    return m;
+  };
 
   const findCompactRoomPeek = (
     lvIdx: number,
@@ -1679,11 +1923,9 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
     const isCompact = isWc || (!isTransitOrOpen && area <= 5.5);
     if (!isCompact) return undefined;
 
-    const rcx = (room.x0 + room.x1) / 2;
-    const rcz = (room.z0 + room.z1) / 2;
-    const passable = lv.openings.filter(
-      (o) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold',
-    );
+    const passable = lv.openings
+      .map((o, idx) => ({ o, idx }))
+      .filter(({ o }) => o.type === 'door' || o.type === 'slidedoor' || o.type === 'fold');
     const primaryGrid = grids[lvIdx];
     const isFree = (x: number, z: number, clr = OBSTACLE_CLR): boolean => {
       const g = clr === OBSTACLE_CLR ? primaryGrid : buildWalkGrid(lvIdx, plan, GRID_RES, clr);
@@ -1697,6 +1939,8 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       );
 
     let bestDoor: {
+      opening: Opening;
+      openingIndex: number;
       ox: number;
       oz: number;
       ix: number;
@@ -1706,7 +1950,7 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
       score: number;
     } | null = null;
 
-    for (const o of passable) {
+    for (const { o, idx } of passable) {
       const ox = (o.x0 + o.x1) / 2;
       const oz = (o.z0 + o.z1) / 2;
       const dx = ox - Math.max(room.x0, Math.min(ox, room.x1));
@@ -1744,7 +1988,6 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
           const tx = ox - ix * off;
           const tz = oz - iz * off;
           if (adj) {
-            // Keep outside point strictly inside adj room with margin from its far wall so we never back into an opposite door
             const margin = 0.22;
             if (
               tx < adj.x0 + margin ||
@@ -1773,52 +2016,110 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
             : 0;
       const score = adjBonus * 10 - dist * 4;
       if (!bestDoor || score > bestDoor.score) {
-        bestDoor = { ox, oz, ix, iz, depth, outside, score };
+        bestDoor = { opening: o, openingIndex: idx, ox, oz, ix, iz, depth, outside, score };
       }
     }
     if (!bestDoor) return undefined;
 
-    const { ox, oz, ix, iz, depth, outside } = bestDoor;
+    const { opening, openingIndex, ox, oz, ix, iz, depth, outside } = bestDoor;
+    // Right-hand unit vector when walking inward along (ix, iz) in Three.js (+Y up): forward × up = (-iz, ix).
+    const rx = -iz;
+    const rz = ix;
 
-    // Shallow inside spot (at most 36% of room depth, never deep into the back wall)
-    const maxShallow = Math.min(0.62, Math.max(0.32, depth * 0.36));
+    const obs = getLevelObstacles(lvIdx, plan);
+    const doorClearMap = getDoorClearanceMap(lvIdx);
+    const leafSegs = getDoorLeafSegments(lv, opening, openingIndex, doorClearMap);
+    const doorHalfSpan =
+      Math.abs(rx) > 0.5
+        ? (opening.x1 - opening.x0) * 0.5
+        : (opening.z1 - opening.z0) * 0.5;
+    const maxJambShift = Math.max(0, doorHalfSpan - 0.16);
+
+    const pointClearRaw = (px: number, pz: number, clr: number): boolean => {
+      for (const rect of obs) {
+        const dx = px - Math.max(rect.x0, Math.min(px, rect.x1));
+        const dz = pz - Math.max(rect.z0, Math.min(pz, rect.z1));
+        if (dx * dx + dz * dz < clr * clr) return false;
+      }
+      for (const [ax, az, bx, bz] of leafSegs) {
+        if (distPointToSeg(px, pz, ax, az, bx, bz) < Math.min(clr, 0.14)) return false;
+      }
+      return true;
+    };
+
+    const maxShallow = Math.min(0.58, Math.max(0.32, depth * 0.34));
+    const shallowOffsets = [maxShallow, Math.max(0.3, maxShallow * 0.78), 0.28];
+    const rightOffsets = [0.18, 0.15, 0.12, 0.1, 0.06, 0.03, 0];
+
     let shallow: [number, number] | null = null;
-    for (const off of [maxShallow, Math.max(0.3, maxShallow * 0.78), 0.28]) {
-      const tx = ox + ix * off;
-      const tz = oz + iz * off;
-      for (const clr of CLEARANCE_TIERS) {
-        if (isFree(tx, tz, clr)) {
-          shallow = [+tx.toFixed(2), +tz.toFixed(2)];
-          break;
+    let chosenShift = 0;
+    for (const clr of [0.18, 0.14, 0.1]) {
+      for (const off of shallowOffsets) {
+        for (const ro of rightOffsets) {
+          // Keep shift inside the doorway frame clearance if standing near the doorway wall
+          if (ro > 0 && off < 0.45 && ro > maxJambShift + 0.04) continue;
+          const tx = ox + ix * off + rx * ro;
+          const tz = oz + iz * off + rz * ro;
+          if (
+            tx < room.x0 + 0.18 ||
+            tx > room.x1 - 0.18 ||
+            tz < room.z0 + 0.18 ||
+            tz > room.z1 - 0.18
+          ) {
+            continue;
+          }
+          const doorPx = ox + rx * Math.min(ro, maxJambShift);
+          const doorPz = oz + rz * Math.min(ro, maxJambShift);
+          if (
+            pointClearRaw(tx, tz, clr) &&
+            !segmentBlocked(lvIdx, plan, outside[0], outside[1], doorPx, doorPz, 0.08) &&
+            !segmentBlocked(lvIdx, plan, doorPx, doorPz, tx, tz, 0.08)
+          ) {
+            shallow = [+tx.toFixed(2), +tz.toFixed(2)];
+            chosenShift = Math.min(ro, maxJambShift);
+            break;
+          }
         }
+        if (shallow) break;
       }
       if (shallow) break;
     }
+
     if (!shallow) {
       shallow = [+(ox + ix * 0.32).toFixed(2), +(oz + iz * 0.32).toFixed(2)];
+      chosenShift = 0;
     }
 
+    const doorPt: [number, number] = [
+      +(ox + rx * chosenShift).toFixed(2),
+      +(oz + rz * chosenShift).toFixed(2),
+    ];
+
     const eyeY = levelFloorY(lvIdx, plan) + PLAYBACK_EYE_Y;
-    // Aim toward the far half of the room so the whole interior fits cleanly in frame
-    const lookX = rcx + ix * depth * 0.18;
-    const lookZ = rcz + iz * depth * 0.18;
-    const baseYaw = Math.atan2(-(lookX - shallow[0]), -(lookZ - shallow[1]));
-    const panRad = area < 3.0 ? 0.66 : 0.76; // ~38°–43° gentle left/right sweep (no dizzy 360° spin!)
+    // Aim straight at the real far-left and far-right inner corners of the room (inset 0.18 m from walls).
+    const mInset = 0.18;
+    let farLeft: [number, number];
+    let farRight: [number, number];
+    if (ix === 1) {
+      farLeft = [room.x1 - mInset, room.z0 + mInset];
+      farRight = [room.x1 - mInset, room.z1 - mInset];
+    } else if (ix === -1) {
+      farLeft = [room.x0 + mInset, room.z1 - mInset];
+      farRight = [room.x0 + mInset, room.z0 + mInset];
+    } else if (iz === 1) {
+      farLeft = [room.x1 - mInset, room.z1 - mInset];
+      farRight = [room.x0 + mInset, room.z1 - mInset];
+    } else {
+      farLeft = [room.x0 + mInset, room.z0 + mInset];
+      farRight = [room.x1 - mInset, room.z0 + mInset];
+    }
+
     return {
       outside,
-      door: [+ox.toFixed(2), +oz.toFixed(2)],
+      door: doorPt,
       shallow,
-      lookCenter: [+lookX.toFixed(2), +eyeY.toFixed(2), +lookZ.toFixed(2)],
-      lookLeft: [
-        +(shallow[0] - Math.sin(baseYaw + panRad) * 2.2).toFixed(2),
-        +eyeY.toFixed(2),
-        +(shallow[1] - Math.cos(baseYaw + panRad) * 2.2).toFixed(2),
-      ],
-      lookRight: [
-        +(shallow[0] - Math.sin(baseYaw - panRad) * 2.2).toFixed(2),
-        +eyeY.toFixed(2),
-        +(shallow[1] - Math.cos(baseYaw - panRad) * 2.2).toFixed(2),
-      ],
+      lookLeft: [+farLeft[0].toFixed(2), +eyeY.toFixed(2), +farLeft[1].toFixed(2)],
+      lookRight: [+farRight[0].toFixed(2), +eyeY.toFixed(2), +farRight[1].toFixed(2)],
     };
   };
 
@@ -2067,17 +2368,16 @@ export function buildAutoTourRoute(plan: Plan): RoutePoint[] {
         if (peek) {
           pushWalkSegment(curLv, curRaw, ordered, firstChunk ? arrivalStairId : undefined);
           firstChunk = false;
-          // Frame room from afar (turning smoothly in place if needed) -> glide shallowly inside -> gentle left/right pan -> back out while still looking inside!
+          // Single-pass compact/WC sweep: enter slightly right of door already facing far-left corner →
+          // smooth even pan once from left corner to right corner → back straight out (no pause back at center).
           indoorResult.push(
             { lvIdx: curLv, x: peek.outside[0], z: peek.outside[1], speedScale: 0.9 },
-            { lvIdx: curLv, x: peek.outside[0], z: peek.outside[1], lookAt: peek.lookCenter, speedScale: 0.88 },
-            { lvIdx: curLv, x: peek.door[0], z: peek.door[1], lookAt: peek.lookCenter, speedScale: 0.84 },
-            { lvIdx: curLv, x: peek.shallow[0], z: peek.shallow[1], lookAt: peek.lookCenter, speedScale: 0.78 },
-            { lvIdx: curLv, x: peek.shallow[0], z: peek.shallow[1], lookAt: peek.lookLeft, speedScale: 0.72 },
+            { lvIdx: curLv, x: peek.outside[0], z: peek.outside[1], lookAt: peek.lookLeft, speedScale: 0.88 },
+            { lvIdx: curLv, x: peek.door[0], z: peek.door[1], lookAt: peek.lookLeft, speedScale: 0.84 },
+            { lvIdx: curLv, x: peek.shallow[0], z: peek.shallow[1], lookAt: peek.lookLeft, speedScale: 0.78 },
             { lvIdx: curLv, x: peek.shallow[0], z: peek.shallow[1], lookAt: peek.lookRight, speedScale: 0.72 },
-            { lvIdx: curLv, x: peek.shallow[0], z: peek.shallow[1], lookAt: peek.lookCenter, speedScale: 0.76 },
-            { lvIdx: curLv, x: peek.door[0], z: peek.door[1], lookAt: peek.lookCenter, speedScale: 0.82 },
-            { lvIdx: curLv, x: peek.outside[0], z: peek.outside[1], lookAt: peek.lookCenter, speedScale: 0.9 },
+            { lvIdx: curLv, x: peek.door[0], z: peek.door[1], lookAt: peek.lookRight, speedScale: 0.82 },
+            { lvIdx: curLv, x: peek.outside[0], z: peek.outside[1], lookAt: peek.lookRight, speedScale: 0.9 },
           );
           curRaw = [peek.outside];
         }

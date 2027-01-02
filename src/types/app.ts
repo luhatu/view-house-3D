@@ -140,6 +140,7 @@ export interface Opening extends Rect {
   face?: OpeningDir;
   openAngle?: number;
   leaves?: number;
+  main?: boolean;
   desc?: string;
 }
 
